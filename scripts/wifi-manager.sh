@@ -1,0 +1,467 @@
+#!/usr/bin/env bash
+# Wi-Fi helper for the Quickshell side panel.
+#
+# Everything goes through nmcli, so joining a network never depends on a
+# desktop secret agent (plasma-nm / KDE Wallet / gnome-keyring). When a
+# network needs a passphrase the panel asks for it and pipes it in on stdin,
+# and the secret is stored in the NetworkManager profile itself
+# (psk-flags 0) so later reconnects work with no agent running either.
+#
+# Profiles are created as user-private (connection.permissions user:$USER).
+# NetworkManager's polkit rules let an active session edit its own profiles,
+# while system-wide ones need an administrator, so this is what keeps the panel
+# working without a polkit agent on screen.
+#
+# Output is tab separated records, one per line:
+#   RADIO    <enabled|disabled|unknown>
+#   NETWORK  <active> <saved> <secured> <signal> <security> <ssid>
+#   OK       <message>
+#   NEEDPASS <message>
+#   FAIL     <message>
+#   ERROR    <message>
+# The SSID and the message are always last so a value containing a tab
+# survives the round trip.
+
+set -uo pipefail
+
+export LC_ALL=C
+
+readonly WIRELESS_TYPE=802-11-wireless
+readonly ACTION_TIMEOUT=45
+
+# uuid of the profile created by the last add_private_profile call
+ADDED_UUID=""
+
+record() {
+    local IFS=$'\t'
+    printf '%s\n' "$*"
+}
+
+die() {
+    record ERROR "$1"
+    exit 1
+}
+
+# Turns a multi line nmcli error into the single line the panel shows.
+clean_message() {
+    local raw="$1" fallback="$2" line
+    line=$(printf '%s\n' "$raw" |
+        sed -e 's/^Error:[[:space:]]*//' -e 's/^Connection activation failed:[[:space:]]*//' -e 's/^([0-9]\+)[[:space:]]*//' |
+        grep -v '^[[:space:]]*$' |
+        head -n1)
+    printf '%s' "${line:-$fallback}"
+}
+
+needs_secret() {
+    printf '%s' "$1" | grep -qiE 'secrets were required|secrets are required|no secrets|passwords or encryption keys are required|802-11-wireless-security\.(psk|wep-key0)'
+}
+
+require_nm() {
+    command -v nmcli >/dev/null 2>&1 || die "nmcli is not installed"
+    nmcli -t -f STATE general status >/dev/null 2>&1 || die "NetworkManager is not running"
+}
+
+wifi_device() {
+    nmcli -t -f DEVICE,TYPE,STATE device status 2>/dev/null |
+        awk -F: '$2 == "wifi" && $3 != "unavailable" && $3 != "unmanaged" { print $1; exit }'
+}
+
+radio_state() {
+    nmcli -t -f WIFI general status 2>/dev/null
+}
+
+ensure_radio() {
+    local attempt=0
+
+    if [ "$(radio_state)" != enabled ]; then
+        if rfkill list wifi 2>/dev/null | grep -qi 'hard blocked:[[:space:]]*yes'; then
+            die "Wi-Fi is blocked by a hardware switch"
+        fi
+        nmcli radio wifi on >/dev/null 2>&1 || die "Could not turn Wi-Fi on"
+    fi
+
+    while [ "$attempt" -lt 20 ]; do
+        [ -n "$(wifi_device)" ] && return 0
+        sleep 0.25
+        attempt=$((attempt + 1))
+    done
+
+    die "No Wi-Fi device is available"
+}
+
+# uuid<TAB>private<TAB>ssid for every saved wireless profile, in one nmcli call.
+# "private" marks profiles owned by this user: without a polkit agent running,
+# NetworkManager only lets us edit those (settings.modify.own is allowed for an
+# active session, settings.modify.system needs an administrator).
+saved_profiles() {
+    local uuids=() args=() uuid
+
+    mapfile -t uuids < <(nmcli -g UUID connection show 2>/dev/null)
+    for uuid in "${uuids[@]}"; do
+        [ -n "$uuid" ] && args+=(uuid "$uuid")
+    done
+    [ "${#args[@]}" -gt 0 ] || return 0
+
+    nmcli -t -m multiline --escape no -f connection.uuid,connection.permissions,802-11-wireless.ssid connection show "${args[@]}" 2>/dev/null |
+        awk -v user="$(id -un)" '
+            function value(line) { return substr(line, index(line, ":") + 1) }
+            /^connection\.uuid:/        { uuid = value($0); permissions = ""; next }
+            /^connection\.permissions:/ { permissions = value($0); next }
+            /^802-11-wireless\.ssid:/ {
+                ssid = value($0)
+                if (uuid != "" && ssid != "")
+                    printf "%s\t%s\t%s\n", uuid, (index(permissions, user) ? "yes" : "no"), ssid
+                uuid = ""
+            }
+        '
+}
+
+# Matching profiles, the ones this user can edit first.
+profiles_for_ssid() {
+    saved_profiles |
+        awk -F'\t' -v target="$1" '$3 == target { print $2 "\t" $1 }' |
+        sort -r |
+        cut -f2
+}
+
+# Security of an access point as advertised in the last scan.
+ap_security() {
+    nmcli -t -m multiline --escape no -f SSID,SECURITY device wifi list --rescan no 2>/dev/null |
+        awk -v target="$1" '
+            function value(line) { return substr(line, index(line, ":") + 1) }
+            /^SSID:/     { ssid = value($0); next }
+            /^SECURITY:/ { if (ssid == target) { print value($0); exit } }
+        '
+}
+
+# Device currently carrying $1, empty when that SSID is not up.
+device_for_ssid() {
+    local target="$1" saved
+    saved=$(saved_profiles)
+
+    nmcli -t -f UUID,TYPE,DEVICE connection show --active 2>/dev/null |
+        awk -F: -v type="$WIRELESS_TYPE" -v target="$target" -v saved="$saved" '
+            BEGIN {
+                count = split(saved, lines, "\n")
+                for (i = 1; i <= count; i++) {
+                    if (split(lines[i], parts, "\t") >= 3)
+                        ssid[parts[1]] = parts[3]
+                }
+            }
+            $2 == type && $3 != "" && ssid[$1] == target { print $3; exit }
+        '
+}
+
+not_permitted() {
+    printf '%s' "$1" | grep -qiE 'insufficient privileges|not authorized|permission denied'
+}
+
+# Stores the passphrase in the profile so no secret agent is ever consulted.
+# Returns 2 when the profile belongs to the system and cannot be edited without
+# an administrator, which is the caller's cue to build its own profile instead.
+apply_password() {
+    local uuid="$1" password="$2" keymgmt output status
+
+    keymgmt=$(nmcli -g 802-11-wireless-security.key-mgmt connection show uuid "$uuid" 2>/dev/null)
+    case "$keymgmt" in
+    wpa-eap | wpa-eap-suite-b-192 | ieee8021x)
+        record FAIL "Enterprise networks need a full 802.1X profile"
+        return 1
+        ;;
+    none)
+        output=$(nmcli connection modify uuid "$uuid" \
+            802-11-wireless-security.wep-key0 "$password" \
+            802-11-wireless-security.wep-key-flags 0 2>&1)
+        ;;
+    "")
+        output=$(nmcli connection modify uuid "$uuid" \
+            802-11-wireless-security.key-mgmt wpa-psk \
+            802-11-wireless-security.psk "$password" \
+            802-11-wireless-security.psk-flags 0 2>&1)
+        ;;
+    *)
+        output=$(nmcli connection modify uuid "$uuid" \
+            802-11-wireless-security.psk "$password" \
+            802-11-wireless-security.psk-flags 0 2>&1)
+        ;;
+    esac
+    status=$?
+
+    [ "$status" -eq 0 ] && return 0
+    not_permitted "$output" && return 2
+    record FAIL "$(clean_message "$output" "Could not save the password")"
+    return 1
+}
+
+# Builds a profile owned by this user, used when a system profile for the same
+# SSID exists but cannot be corrected without administrator rights.
+add_private_profile() {
+    local ssid="$1" password="$2" security args=() output status
+
+    security=$(ap_security "$ssid")
+    args=(connection add type wifi con-name "$ssid" ifname '*' ssid "$ssid"
+        connection.permissions "user:$(id -un)")
+
+    if [ -n "$password" ]; then
+        case "$security" in
+        *WPA1* | *WPA2*)
+            args+=(802-11-wireless-security.key-mgmt wpa-psk
+                802-11-wireless-security.psk "$password"
+                802-11-wireless-security.psk-flags 0)
+            ;;
+        *WPA3* | *SAE*)
+            args+=(802-11-wireless-security.key-mgmt sae
+                802-11-wireless-security.psk "$password"
+                802-11-wireless-security.psk-flags 0)
+            ;;
+        *WEP*)
+            args+=(802-11-wireless-security.key-mgmt none
+                802-11-wireless-security.wep-key0 "$password"
+                802-11-wireless-security.wep-key-flags 0)
+            ;;
+        *)
+            args+=(802-11-wireless-security.key-mgmt wpa-psk
+                802-11-wireless-security.psk "$password"
+                802-11-wireless-security.psk-flags 0)
+            ;;
+        esac
+    fi
+
+    output=$(nmcli "${args[@]}" 2>&1)
+    status=$?
+    if [ "$status" -ne 0 ]; then
+        record FAIL "$(clean_message "$output" "Could not create a profile for $ssid")"
+        return 1
+    fi
+
+    # Profile names are not unique, so take the uuid straight out of the
+    # "Connection 'name' (uuid) successfully added." confirmation.
+    ADDED_UUID=$(printf '%s' "$output" | sed -n 's/.*(\([0-9a-fA-F-]\{36\}\)).*/\1/p' | head -n1)
+    [ -n "$ADDED_UUID" ] || {
+        record FAIL "Could not create a profile for $ssid"
+        return 1
+    }
+}
+
+# The caller writes the passphrase to stdin and closes it. The timeout keeps a
+# caller that never writes from leaving this script running forever.
+read_password() {
+    local password=""
+
+    IFS= read -r -t 15 password
+    printf '%s' "$password"
+}
+
+cmd_list() {
+    local rescan="${1:-no}" state saved
+
+    require_nm
+    state=$(radio_state)
+    record RADIO "${state:-unknown}"
+    [ "$state" = enabled ] || return 0
+
+    [ "$rescan" = yes ] && nmcli --wait 10 device wifi rescan >/dev/null 2>&1
+
+    saved=$(saved_profiles)
+
+    nmcli -t -m multiline --escape no -f ACTIVE,SSID,SIGNAL,SECURITY device wifi list --rescan no 2>/dev/null |
+        awk -v saved="$saved" '
+            function value(line) { return substr(line, index(line, ":") + 1) }
+            function reset() { active = ""; ssid = ""; signal = "0"; security = "" }
+            function flush() {
+                if (ssid == "") { reset(); return }
+                if (!(ssid in seen)) {
+                    seen[ssid] = 1
+                    order[++count] = ssid
+                    rowActive[ssid] = (active == "yes")
+                    rowSignal[ssid] = signal + 0
+                    rowSecurity[ssid] = security
+                } else {
+                    if (active == "yes") rowActive[ssid] = 1
+                    if (signal + 0 > rowSignal[ssid]) rowSignal[ssid] = signal + 0
+                }
+                reset()
+            }
+            BEGIN {
+                count = split(saved, lines, "\n")
+                for (i = 1; i <= count; i++) {
+                    if (split(lines[i], parts, "\t") >= 3)
+                        savedSsid[parts[3]] = 1
+                }
+                count = 0
+                reset()
+            }
+            /^ACTIVE:/   { flush(); active = value($0); next }
+            /^SSID:/     { ssid = value($0); next }
+            /^SIGNAL:/   { signal = value($0); next }
+            /^SECURITY:/ { security = value($0); next }
+            END {
+                flush()
+                for (i = 1; i <= count; i++) {
+                    key = order[i]
+                    security = rowSecurity[key]
+                    if (security == "" || security == "--") security = "Open"
+                    printf "NETWORK\t%s\t%s\t%s\t%s\t%s\t%s\n",
+                        (rowActive[key] ? "yes" : "no"),
+                        (key in savedSsid ? "yes" : "no"),
+                        (security == "Open" ? "no" : "yes"),
+                        rowSignal[key], security, key
+                }
+            }
+        '
+}
+
+cmd_connect() {
+    local with_password=no ssid password="" device uuids=() uuid target output status
+
+    if [ "${1:-}" = --password ]; then
+        with_password=yes
+        shift
+    fi
+
+    ssid="${1:-}"
+    [ -n "$ssid" ] || die "No network selected"
+    [ "$with_password" = yes ] && password=$(read_password)
+
+    require_nm
+    ensure_radio
+    device=$(wifi_device)
+
+    mapfile -t uuids < <(profiles_for_ssid "$ssid")
+
+    target=""
+    if [ "${#uuids[@]}" -gt 0 ]; then
+        target="${uuids[0]}"
+        if [ -n "$password" ]; then
+            # Duplicate profiles for one SSID are common; updating every one we
+            # own stops a stale copy from winning the next autoconnect.
+            for uuid in "${uuids[@]}"; do
+                apply_password "$uuid" "$password"
+                case $? in
+                0) ;;
+                2)
+                    # System profile we may not touch. Our own profile wins the
+                    # activation we are about to run either way.
+                    [ "$uuid" = "$target" ] && target=""
+                    ;;
+                *) return 1 ;;
+                esac
+            done
+            if [ -z "$target" ]; then
+                add_private_profile "$ssid" "$password" || return 1
+                target="$ADDED_UUID"
+            fi
+        fi
+    fi
+
+    if [ -n "$target" ]; then
+        output=$(nmcli --wait "$ACTION_TIMEOUT" connection up uuid "$target" ifname "$device" 2>&1)
+        status=$?
+    elif [ -n "$password" ]; then
+        # The passphrase sits on the nmcli command line for the moment it runs;
+        # NetworkManager offers no way to hand a secret over on stdin. "private
+        # yes" keeps the new profile owned by this user so no polkit agent or
+        # administrator password is needed to save it.
+        output=$(nmcli --wait "$ACTION_TIMEOUT" device wifi connect "$ssid" password "$password" ifname "$device" private yes 2>&1)
+        status=$?
+    else
+        output=$(nmcli --wait "$ACTION_TIMEOUT" device wifi connect "$ssid" ifname "$device" private yes 2>&1)
+        status=$?
+    fi
+
+    if [ "$status" -eq 0 ]; then
+        record OK "Connected to $ssid"
+        return 0
+    fi
+
+    # No agent is running to answer a secret request, so bounce it to the panel.
+    if needs_secret "$output"; then
+        record NEEDPASS "$ssid needs a password"
+        return 0
+    fi
+
+    record FAIL "$(clean_message "$output" "Could not connect to $ssid")"
+    return 0
+}
+
+cmd_disconnect() {
+    local ssid="${1:-}" device output
+
+    require_nm
+    device=$(device_for_ssid "$ssid")
+    if [ -z "$device" ]; then
+        device=$(nmcli -t -f DEVICE,TYPE,STATE device status 2>/dev/null |
+            awk -F: '$2 == "wifi" && $3 == "connected" { print $1; exit }')
+    fi
+    [ -n "$device" ] || die "No connected Wi-Fi device found"
+
+    # device disconnect, not connection down, so NetworkManager does not
+    # immediately autoconnect the same profile again.
+    output=$(nmcli device disconnect "$device" 2>&1)
+    if [ $? -eq 0 ]; then
+        record OK "Disconnected from ${ssid:-Wi-Fi}"
+        return 0
+    fi
+
+    record FAIL "$(clean_message "$output" "Could not disconnect")"
+}
+
+cmd_forget() {
+    local ssid="${1:-}" uuids=() uuid output failure=""
+
+    [ -n "$ssid" ] || die "No network selected"
+    require_nm
+    mapfile -t uuids < <(profiles_for_ssid "$ssid")
+    [ "${#uuids[@]}" -gt 0 ] || die "No saved profile for $ssid"
+
+    for uuid in "${uuids[@]}"; do
+        output=$(nmcli connection delete uuid "$uuid" 2>&1)
+        [ $? -eq 0 ] && continue
+        if not_permitted "$output"; then
+            failure="$ssid was saved for every user, so removing it needs an administrator"
+        else
+            failure="$(clean_message "$output" "Could not remove the saved profile for $ssid")"
+        fi
+    done
+
+    [ -z "$failure" ] || die "$failure"
+    record OK "Forgot $ssid"
+}
+
+cmd_radio() {
+    local action="${1:-}" output
+
+    case "$action" in
+    on | off) ;;
+    *) die "Unknown radio action" ;;
+    esac
+
+    require_nm
+    if [ "$action" = on ] && rfkill list wifi 2>/dev/null | grep -qi 'hard blocked:[[:space:]]*yes'; then
+        die "Wi-Fi is blocked by a hardware switch"
+    fi
+
+    output=$(nmcli radio wifi "$action" 2>&1)
+    if [ $? -eq 0 ]; then
+        record OK "Wi-Fi turned $action"
+        return 0
+    fi
+
+    record FAIL "$(clean_message "$output" "Could not turn Wi-Fi $action")"
+}
+
+main() {
+    local command="${1:-}"
+    [ "$#" -gt 0 ] && shift
+
+    case "$command" in
+    list) cmd_list "$@" ;;
+    connect) cmd_connect "$@" ;;
+    disconnect) cmd_disconnect "$@" ;;
+    forget) cmd_forget "$@" ;;
+    radio) cmd_radio "$@" ;;
+    *) die "Usage: wifi-manager.sh list|connect|disconnect|forget|radio" ;;
+    esac
+}
+
+main "$@"

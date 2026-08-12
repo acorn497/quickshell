@@ -1,0 +1,1347 @@
+import QtQuick
+import Quickshell
+import Quickshell.Bluetooth
+import Quickshell.Hyprland
+import Quickshell.Io
+import Quickshell.Services.Pipewire
+import Quickshell.Services.Pam
+import Quickshell.Services.UPower
+import Quickshell.Wayland
+import "components"
+
+Scope {
+    id: root
+
+    property bool settingsOpen: false
+    property string selectedTheme: "current"
+    property bool dynamicAccentEnabled: false
+    property string dynamicAccentMode: "tonal"
+    property color dynamicAccentColor: "#8FEA63"
+    property color dynamicAccentAltColor: "#78E6B0"
+    property color dynamicAccentSecondaryColor: "#78E6B0"
+    property color dynamicAccentTertiaryColor: "#D7A6FF"
+    property color dynamicAccentNeutralColor: "#6D746B"
+    property color dynamicAccentSurfaceColor: "#344039"
+    property string dynamicAccentBaseColor: "#1F2A24"
+    property string dynamicAccentWallpaperTone: "dark"
+    property string dynamicAccentStatus: "Manual"
+    property string dynamicAccentWallpaperPath: ""
+    property string lastWallpaperPath: ""
+    property string wallpaperTransitionType: "fade"
+    property real wallpaperTransitionDuration: 0.7
+    property int wallpaperTransitionFps: 60
+    property int blurStrength: 50
+    property int workspacePreviewScale: 100
+    property int workspaceCanvasOpacity: 22
+    property int workspaceIconSize: 34
+    property int launcherDefaultTab: 0
+    property bool workspaceTileSwapEnabled: true
+    property bool closeWorkspaceManagerOnSwitch: true
+    property bool workspaceWindowDragEnabled: true
+    property string tileSwapTargetMode: "overlap"
+    property string motionLevel: "standard"
+    property bool hyprlandCursorNoWarps: true
+    property int cursorSize: 24
+    property bool weatherVideoEnabled: true
+    property var weatherVideoModes: ({})
+    property var weatherVideoPaths: ({})
+    property int selectedSettingsTab: 0
+    property string expandedWeatherVideoKind: ""
+    property string sidePanelSelectedLaunchPage: "main"
+    property string sidePanelWallpaperDir: "/usr/share/wallpapers"
+    property string sidePanelWallpaperViewMode: "favorites"
+    property var favoriteWallpapers: []
+    property bool preferencesReady: false
+    property bool loadingPreferences: false
+    property bool volumeOsdReady: false
+    property real observedVolume: -1
+    property bool observedMuted: false
+    property bool englishInputCheckPending: false
+    property int englishInputRetryCount: 0
+    readonly property real systemBatteryPercentage: UPower.displayDevice && UPower.displayDevice.ready ? UPower.displayDevice.percentage * 100 : -1
+    readonly property bool systemBatteryPresent: UPower.displayDevice && UPower.displayDevice.ready && UPower.displayDevice.isPresent
+    readonly property bool systemBatteryCharging: UPower.displayDevice && UPower.displayDevice.ready && (UPower.displayDevice.state === UPowerDeviceState.Charging || UPower.displayDevice.state === UPowerDeviceState.PendingCharge)
+    readonly property bool systemOnBattery: UPower.onBattery
+
+    onSystemBatteryPercentageChanged: batteryWarningTimer.restart()
+    onSystemBatteryPresentChanged: batteryWarningTimer.restart()
+    onSystemOnBatteryChanged: batteryWarningTimer.restart()
+
+    function clamp(value, min, max) {
+        return Math.max(min, Math.min(max, value));
+    }
+
+    function closePowerUi() {
+        powerLaunchpad.cancelPendingPowerAction();
+        powerLaunchpad.closeLaunchpad();
+        powerConfirmation.closeConfirmation();
+    }
+
+    function ensureEnglishInput() {
+        if (fcitxEnsureEnglishProcess.running || fcitxToggleProcess.running) {
+            englishInputCheckPending = true;
+            return;
+        }
+
+        englishInputCheckPending = false;
+        fcitxEnsureEnglishProcess.exec([Quickshell.shellDir + "/scripts/ensure-english-input.sh"]);
+    }
+
+    function setQuickshellInputFocused(focused) {
+        if (focused)
+            ensureEnglishInput();
+    }
+
+    function normalizeHexColor(value) {
+        if (typeof value !== "string")
+            return "";
+
+        if (value.match(/^#[0-9A-Fa-f]{6}$/))
+            return value;
+
+        if (value.match(/^#[0-9A-Fa-f]{8}$/))
+            return "#" + value.slice(3);
+
+        return "";
+    }
+
+    function colorHex(value) {
+        return "#" + Math.round(value.r * 255).toString(16).padStart(2, "0") + Math.round(value.g * 255).toString(16).padStart(2, "0") + Math.round(value.b * 255).toString(16).padStart(2, "0");
+    }
+
+    function validDynamicAccentMode(mode) {
+        return mode === "tonal" || mode === "content" || mode === "expressive" || mode === "fidelity" || mode === "fruit" || mode === "monochrome" || mode === "neutral" || mode === "rainbow";
+    }
+
+    function validWallpaperTransitionType(type) {
+        return type === "none" || type === "simple" || type === "fade" || type === "left" || type === "right" || type === "top" || type === "bottom" || type === "wipe" || type === "wave" || type === "grow" || type === "center" || type === "any" || type === "outer" || type === "random";
+    }
+
+    function setWallpaperTransitionType(type) {
+        if (validWallpaperTransitionType(type))
+            wallpaperTransitionType = type;
+    }
+
+    function setWallpaperTransitionDuration(duration) {
+        if (typeof duration !== "number")
+            return;
+
+        wallpaperTransitionDuration = clamp(Math.round(duration * 10) / 10, 0, 5);
+    }
+
+    function setWallpaperTransitionFps(fps) {
+        if (typeof fps !== "number")
+            return;
+
+        wallpaperTransitionFps = clamp(Math.round(fps), 15, 240);
+    }
+
+    function copyWeatherVideoSetting(source) {
+        const result = {};
+        const keys = ["clear", "partly", "cloud", "fog", "rain", "snow", "storm"];
+        if (source && typeof source === "object") {
+            for (let i = 0; i < keys.length; i++) {
+                const key = keys[i];
+                if (typeof source[key] === "string")
+                    result[key] = source[key];
+            }
+        }
+        return result;
+    }
+
+    function setWeatherVideoMode(kind, mode) {
+        const next = copyWeatherVideoSetting(weatherVideoModes);
+        next[kind] = mode === "custom" ? "custom" : "default";
+        weatherVideoModes = next;
+    }
+
+    function setWeatherVideoPath(kind, path) {
+        const next = copyWeatherVideoSetting(weatherVideoPaths);
+        next[kind] = path;
+        weatherVideoPaths = next;
+    }
+
+    function setFavoriteWallpapers(paths) {
+        favoriteWallpapers = paths;
+    }
+
+    function sendBatteryWarning(level) {
+        const critical = level <= 5;
+        const title = critical ? "Critical Battery · 5%" : "Low Battery · 15%";
+        const body = critical ? "Only 5% battery remains. Connect a charger now—your computer may shut down soon." : "Your battery is down to 15%. Connect a charger soon to avoid interrupting your work.";
+        const icon = critical ? "battery-caution-symbolic" : "battery-low-symbolic";
+        Quickshell.execDetached(["/usr/bin/notify-send", "-u", critical ? "critical" : "normal", "-a", "Quickshell", "-i", icon, title, body]);
+    }
+
+    function sendBluetoothConnectionNotification(device, connected) {
+        const deviceName = device && device.name && device.name.length > 0 ? device.name : device && device.deviceName && device.deviceName.length > 0 ? device.deviceName : "Bluetooth device";
+        const icon = device && device.icon && device.icon.length > 0 ? device.icon : "bluetooth-symbolic";
+        const title = connected ? "Bluetooth Connected" : "Bluetooth Disconnected";
+        const body = deviceName + (connected ? " is now connected." : " has been disconnected.");
+        Quickshell.execDetached(["/usr/bin/notify-send", "-u", "normal", "-a", "Quickshell", "-i", icon, title, body]);
+    }
+
+    function captureVolumeState(showChange) {
+        const sink = Pipewire.defaultAudioSink;
+        if (!sink || !sink.audio)
+            return;
+
+        const volume = clamp(sink.audio.volume, 0, 1);
+        const muted = sink.audio.muted;
+        const changed = observedVolume < 0 || Math.abs(volume - observedVolume) > 0.001 || muted !== observedMuted;
+        observedVolume = volume;
+        observedMuted = muted;
+        if (showChange && changed)
+            settingsToast.showVolume(volume, muted);
+    }
+
+    function evaluateBatteryWarnings() {
+        if (!systemBatteryPresent || systemBatteryPercentage < 0)
+            return;
+
+        if (!systemOnBattery) {
+            batteryWarningState.warnedAt15 = false;
+            batteryWarningState.warnedAt5 = false;
+            return;
+        }
+
+        if (systemBatteryPercentage >= 20)
+            batteryWarningState.warnedAt15 = false;
+        if (systemBatteryPercentage >= 8)
+            batteryWarningState.warnedAt5 = false;
+
+        if (systemBatteryPercentage <= 5) {
+            if (!batteryWarningState.warnedAt5) {
+                batteryWarningState.warnedAt15 = true;
+                batteryWarningState.warnedAt5 = true;
+                sendBatteryWarning(5);
+            }
+            return;
+        }
+
+        if (systemBatteryPercentage <= 15 && !batteryWarningState.warnedAt15) {
+            batteryWarningState.warnedAt15 = true;
+            sendBatteryWarning(15);
+        }
+    }
+
+    function loadPreferences(rawText) {
+        if (!rawText || rawText.trim().length === 0)
+            return;
+
+        try {
+            const data = JSON.parse(rawText);
+
+            if (data.selectedTheme === "initial" || data.selectedTheme === "current")
+                selectedTheme = data.selectedTheme;
+
+            if (typeof data.dynamicAccentEnabled === "boolean")
+                dynamicAccentEnabled = data.dynamicAccentEnabled;
+
+            if (validDynamicAccentMode(data.dynamicAccentMode))
+                dynamicAccentMode = data.dynamicAccentMode;
+
+            const loadedDynamicAccentColor = normalizeHexColor(data.dynamicAccentColor);
+            if (loadedDynamicAccentColor.length > 0)
+                dynamicAccentColor = loadedDynamicAccentColor;
+
+            const loadedDynamicAccentAltColor = normalizeHexColor(data.dynamicAccentAltColor);
+            if (loadedDynamicAccentAltColor.length > 0)
+                dynamicAccentAltColor = loadedDynamicAccentAltColor;
+
+            const loadedDynamicAccentSecondaryColor = normalizeHexColor(data.dynamicAccentSecondaryColor);
+            if (loadedDynamicAccentSecondaryColor.length > 0)
+                dynamicAccentSecondaryColor = loadedDynamicAccentSecondaryColor;
+
+            const loadedDynamicAccentTertiaryColor = normalizeHexColor(data.dynamicAccentTertiaryColor);
+            if (loadedDynamicAccentTertiaryColor.length > 0)
+                dynamicAccentTertiaryColor = loadedDynamicAccentTertiaryColor;
+
+            const loadedDynamicAccentNeutralColor = normalizeHexColor(data.dynamicAccentNeutralColor);
+            if (loadedDynamicAccentNeutralColor.length > 0)
+                dynamicAccentNeutralColor = loadedDynamicAccentNeutralColor;
+
+            const loadedDynamicAccentSurfaceColor = normalizeHexColor(data.dynamicAccentSurfaceColor);
+            if (loadedDynamicAccentSurfaceColor.length > 0)
+                dynamicAccentSurfaceColor = loadedDynamicAccentSurfaceColor;
+
+            const loadedDynamicAccentBaseColor = normalizeHexColor(data.dynamicAccentBaseColor);
+            if (loadedDynamicAccentBaseColor.length > 0)
+                dynamicAccentBaseColor = loadedDynamicAccentBaseColor.toUpperCase();
+
+            if (data.dynamicAccentWallpaperTone === "light" || data.dynamicAccentWallpaperTone === "dark")
+                dynamicAccentWallpaperTone = data.dynamicAccentWallpaperTone;
+
+            if (typeof data.dynamicAccentWallpaperPath === "string")
+                dynamicAccentWallpaperPath = data.dynamicAccentWallpaperPath;
+
+            if (typeof data.lastWallpaperPath === "string")
+                lastWallpaperPath = data.lastWallpaperPath;
+            else if (dynamicAccentWallpaperPath.length > 0)
+                lastWallpaperPath = dynamicAccentWallpaperPath;
+
+            if (validWallpaperTransitionType(data.wallpaperTransitionType))
+                wallpaperTransitionType = data.wallpaperTransitionType;
+
+            if (typeof data.wallpaperTransitionDuration === "number")
+                setWallpaperTransitionDuration(data.wallpaperTransitionDuration);
+
+            if (typeof data.wallpaperTransitionFps === "number")
+                setWallpaperTransitionFps(data.wallpaperTransitionFps);
+
+            if (Array.isArray(data.favoriteWallpapers))
+                favoriteWallpapers = data.favoriteWallpapers.filter(function(path) {
+                    return typeof path === "string" && path.length > 0;
+                });
+
+            if (typeof data.blurStrength === "number")
+                blurStrength = clamp(Math.round(data.blurStrength), 0, 100);
+
+            if (typeof data.workspacePreviewScale === "number")
+                workspacePreviewScale = clamp(Math.round(data.workspacePreviewScale), 85, 120);
+
+            if (typeof data.workspaceCanvasOpacity === "number")
+                workspaceCanvasOpacity = clamp(Math.round(data.workspaceCanvasOpacity), 10, 45);
+
+            if (typeof data.workspaceIconSize === "number")
+                workspaceIconSize = clamp(Math.round(data.workspaceIconSize), 24, 44);
+
+            if (typeof data.launcherDefaultTab === "number")
+                launcherDefaultTab = clamp(Math.round(data.launcherDefaultTab), 0, 1);
+
+            if (typeof data.workspaceTileSwapEnabled === "boolean")
+                workspaceTileSwapEnabled = data.workspaceTileSwapEnabled;
+
+            if (typeof data.closeWorkspaceManagerOnSwitch === "boolean")
+                closeWorkspaceManagerOnSwitch = data.closeWorkspaceManagerOnSwitch;
+
+            if (typeof data.workspaceWindowDragEnabled === "boolean")
+                workspaceWindowDragEnabled = data.workspaceWindowDragEnabled;
+
+            if (data.tileSwapTargetMode === "overlap" || data.tileSwapTargetMode === "nearest")
+                tileSwapTargetMode = data.tileSwapTargetMode;
+
+            if (data.motionLevel === "calm" || data.motionLevel === "standard" || data.motionLevel === "fast")
+                motionLevel = data.motionLevel;
+
+            if (typeof data.hyprlandCursorNoWarps === "boolean")
+                hyprlandCursorNoWarps = data.hyprlandCursorNoWarps;
+
+            if (typeof data.cursorSize === "number")
+                cursorSize = clamp(Math.round(data.cursorSize / 2) * 2, 16, 48);
+
+            if (typeof data.weatherVideoEnabled === "boolean")
+                weatherVideoEnabled = data.weatherVideoEnabled;
+
+            if (typeof data.selectedSettingsTab === "number")
+                selectedSettingsTab = clamp(Math.round(data.selectedSettingsTab), 0, 4);
+
+            if (typeof data.expandedWeatherVideoKind === "string")
+                expandedWeatherVideoKind = data.expandedWeatherVideoKind;
+
+            if (data.sidePanelSelectedLaunchPage === "main" || data.sidePanelSelectedLaunchPage === "volume" || data.sidePanelSelectedLaunchPage === "notifications" || data.sidePanelSelectedLaunchPage === "wallpaper" || data.sidePanelSelectedLaunchPage === "activity")
+                sidePanelSelectedLaunchPage = data.sidePanelSelectedLaunchPage;
+
+            if (typeof data.sidePanelWallpaperDir === "string" && data.sidePanelWallpaperDir.length > 0)
+                sidePanelWallpaperDir = data.sidePanelWallpaperDir;
+
+            if (data.sidePanelWallpaperViewMode === "favorites" || data.sidePanelWallpaperViewMode === "explore")
+                sidePanelWallpaperViewMode = data.sidePanelWallpaperViewMode;
+
+            if (data.weatherVideoModes && typeof data.weatherVideoModes === "object")
+                weatherVideoModes = copyWeatherVideoSetting(data.weatherVideoModes);
+            else if (data.weatherVideoMode === "default" || data.weatherVideoMode === "custom") {
+                const migratedModes = {};
+                const keys = ["clear", "partly", "cloud", "fog", "rain", "snow", "storm"];
+                for (let i = 0; i < keys.length; i++)
+                    migratedModes[keys[i]] = data.weatherVideoMode;
+                weatherVideoModes = migratedModes;
+            }
+
+            if (data.weatherVideoPaths && typeof data.weatherVideoPaths === "object")
+                weatherVideoPaths = copyWeatherVideoSetting(data.weatherVideoPaths);
+            else if (typeof data.weatherVideoPath === "string") {
+                const migratedPaths = {};
+                const keys = ["clear", "partly", "cloud", "fog", "rain", "snow", "storm"];
+                for (let i = 0; i < keys.length; i++)
+                    migratedPaths[keys[i]] = data.weatherVideoPath;
+                weatherVideoPaths = migratedPaths;
+            }
+        } catch (error) {
+            console.warn("Failed to load quickshell settings:", error);
+        }
+    }
+
+    function savePreferences() {
+        if (!preferencesReady || loadingPreferences)
+            return;
+
+        preferencesFile.setText(JSON.stringify({
+            "selectedTheme": selectedTheme,
+            "dynamicAccentEnabled": dynamicAccentEnabled,
+            "dynamicAccentMode": dynamicAccentMode,
+            "dynamicAccentColor": colorHex(dynamicAccentColor),
+            "dynamicAccentAltColor": colorHex(dynamicAccentAltColor),
+            "dynamicAccentSecondaryColor": colorHex(dynamicAccentSecondaryColor),
+            "dynamicAccentTertiaryColor": colorHex(dynamicAccentTertiaryColor),
+            "dynamicAccentNeutralColor": colorHex(dynamicAccentNeutralColor),
+            "dynamicAccentSurfaceColor": colorHex(dynamicAccentSurfaceColor),
+            "dynamicAccentBaseColor": dynamicAccentBaseColor,
+            "dynamicAccentWallpaperTone": dynamicAccentWallpaperTone,
+            "dynamicAccentWallpaperPath": dynamicAccentWallpaperPath,
+            "lastWallpaperPath": lastWallpaperPath,
+            "wallpaperTransitionType": wallpaperTransitionType,
+            "wallpaperTransitionDuration": wallpaperTransitionDuration,
+            "wallpaperTransitionFps": wallpaperTransitionFps,
+            "blurStrength": blurStrength,
+            "workspacePreviewScale": workspacePreviewScale,
+            "workspaceCanvasOpacity": workspaceCanvasOpacity,
+            "workspaceIconSize": workspaceIconSize,
+            "launcherDefaultTab": launcherDefaultTab,
+            "workspaceTileSwapEnabled": workspaceTileSwapEnabled,
+            "closeWorkspaceManagerOnSwitch": closeWorkspaceManagerOnSwitch,
+            "workspaceWindowDragEnabled": workspaceWindowDragEnabled,
+            "tileSwapTargetMode": tileSwapTargetMode,
+            "motionLevel": motionLevel,
+            "hyprlandCursorNoWarps": hyprlandCursorNoWarps,
+            "cursorSize": cursorSize,
+            "weatherVideoEnabled": weatherVideoEnabled,
+            "selectedSettingsTab": selectedSettingsTab,
+            "expandedWeatherVideoKind": expandedWeatherVideoKind,
+            "sidePanelSelectedLaunchPage": sidePanelSelectedLaunchPage,
+            "sidePanelWallpaperDir": sidePanelWallpaperDir,
+            "sidePanelWallpaperViewMode": sidePanelWallpaperViewMode,
+            "weatherVideoModes": weatherVideoModes,
+            "weatherVideoPaths": weatherVideoPaths,
+            "favoriteWallpapers": favoriteWallpapers
+        }, null, 2) + "\n");
+    }
+
+    function queueSavePreferences() {
+        if (!preferencesReady || loadingPreferences)
+            return;
+
+        preferencesSaveTimer.restart();
+    }
+
+    onSelectedThemeChanged: queueSavePreferences()
+    onDynamicAccentEnabledChanged: queueSavePreferences()
+    onDynamicAccentModeChanged: queueSavePreferences()
+    onDynamicAccentColorChanged: queueSavePreferences()
+    onDynamicAccentAltColorChanged: queueSavePreferences()
+    onDynamicAccentSecondaryColorChanged: queueSavePreferences()
+    onDynamicAccentTertiaryColorChanged: queueSavePreferences()
+    onDynamicAccentNeutralColorChanged: queueSavePreferences()
+    onDynamicAccentSurfaceColorChanged: queueSavePreferences()
+    onDynamicAccentBaseColorChanged: queueSavePreferences()
+    onDynamicAccentWallpaperToneChanged: queueSavePreferences()
+    onDynamicAccentWallpaperPathChanged: queueSavePreferences()
+    onLastWallpaperPathChanged: queueSavePreferences()
+    onWallpaperTransitionTypeChanged: queueSavePreferences()
+    onWallpaperTransitionDurationChanged: queueSavePreferences()
+    onWallpaperTransitionFpsChanged: queueSavePreferences()
+    onBlurStrengthChanged: queueSavePreferences()
+    onWorkspacePreviewScaleChanged: queueSavePreferences()
+    onWorkspaceCanvasOpacityChanged: queueSavePreferences()
+    onWorkspaceIconSizeChanged: queueSavePreferences()
+    onLauncherDefaultTabChanged: queueSavePreferences()
+    onWorkspaceTileSwapEnabledChanged: queueSavePreferences()
+    onCloseWorkspaceManagerOnSwitchChanged: queueSavePreferences()
+    onWorkspaceWindowDragEnabledChanged: queueSavePreferences()
+    onTileSwapTargetModeChanged: queueSavePreferences()
+    // Tokens carries the motion scale for every overlay. Before this, only
+    // WorkspaceManager derived durations from motionLevel; the power menu,
+    // confirmation dialog and notification toast ignored the setting.
+    onMotionLevelChanged: {
+        Tokens.motionLevel = motionLevel;
+        queueSavePreferences();
+    }
+    onHyprlandCursorNoWarpsChanged: queueSavePreferences()
+    onCursorSizeChanged: queueSavePreferences()
+    onWeatherVideoEnabledChanged: queueSavePreferences()
+    onSelectedSettingsTabChanged: queueSavePreferences()
+    onExpandedWeatherVideoKindChanged: queueSavePreferences()
+    onSidePanelSelectedLaunchPageChanged: queueSavePreferences()
+    onSidePanelWallpaperDirChanged: queueSavePreferences()
+    onSidePanelWallpaperViewModeChanged: queueSavePreferences()
+    onWeatherVideoModesChanged: queueSavePreferences()
+    onWeatherVideoPathsChanged: queueSavePreferences()
+    onFavoriteWallpapersChanged: queueSavePreferences()
+
+    Component.onCompleted: {
+        loadingPreferences = true;
+        loadPreferences(preferencesFile.text());
+        loadingPreferences = false;
+        preferencesReady = true;
+        savePreferences();
+        Tokens.motionLevel = root.motionLevel;
+        settings.applyBlurStrength(root.blurStrength);
+        settings.applyHyprlandCursorNoWarps(root.hyprlandCursorNoWarps);
+        settings.applyCursorSize(root.cursorSize);
+        root.applyLastWallpaper();
+        if (root.dynamicAccentEnabled)
+            root.sampleDynamicAccent(root.dynamicAccentWallpaperPath);
+    }
+
+    function setDynamicAccentEnabled(enabled) {
+        dynamicAccentEnabled = enabled;
+        if (enabled) {
+            sampleDynamicAccent(dynamicAccentWallpaperPath);
+        } else {
+            dynamicAccentStatus = "Manual";
+        }
+    }
+
+    function setDynamicAccentMode(mode) {
+        if (!validDynamicAccentMode(mode))
+            return;
+
+        dynamicAccentMode = mode;
+        if (dynamicAccentEnabled)
+            sampleDynamicAccent(dynamicAccentWallpaperPath);
+    }
+
+    function setDynamicAccentBaseColor(value) {
+        const normalized = normalizeHexColor(value);
+        if (normalized.length === 0)
+            return;
+
+        const nextBaseColor = normalized.toUpperCase();
+        if (dynamicAccentBaseColor === nextBaseColor)
+            return;
+
+        dynamicAccentBaseColor = nextBaseColor;
+        if (dynamicAccentEnabled)
+            sampleDynamicAccent(dynamicAccentWallpaperPath);
+    }
+
+    function sampleDynamicAccent(path) {
+        if (!dynamicAccentEnabled)
+            return;
+
+        if (dynamicAccentProcess.running) {
+            dynamicAccentStatus = "Sampling already running";
+            return;
+        }
+
+        dynamicAccentStatus = "Sampling wallpaper";
+        dynamicAccentProcess.exec(["/usr/bin/bash", "-lc", "\"$HOME/.config/quickshell/gaia-extract-accent.sh\" --base \"$1\" --mode \"$2\" \"$3\"", "_", dynamicAccentBaseColor, dynamicAccentMode, path || ""]);
+    }
+
+    function applyLastWallpaper() {
+        if (lastWallpaperPath.length === 0 || lastWallpaperProcess.running)
+            return;
+
+        const transitionType = wallpaperTransitionType.length > 0 ? wallpaperTransitionType : "fade";
+        const transitionDuration = Math.max(0, Math.min(5, Number(wallpaperTransitionDuration) || 0.7));
+        const transitionFps = Math.max(15, Math.min(240, Number(wallpaperTransitionFps) || 60));
+        lastWallpaperProcess.exec(["/usr/bin/bash", "-lc", "[ -f \"$1\" ] || exit 0; awww img --transition-type \"$2\" --transition-duration \"$3\" --transition-fps \"$4\" \"$1\" || (awww-daemon >/dev/null 2>&1 & sleep 0.3; awww img --transition-type \"$2\" --transition-duration \"$3\" --transition-fps \"$4\" \"$1\")", "_", lastWallpaperPath, transitionType, String(transitionDuration), String(transitionFps)]);
+    }
+
+    function handleDynamicAccentOutput(exitCode, rawText) {
+        let nextAccent = "";
+        let nextAccentAlt = "";
+        let nextSecondary = "";
+        let nextTertiary = "";
+        let nextNeutral = "";
+        let nextSurface = "";
+        let nextTone = "";
+        let nextSource = "";
+        let nextStatus = "";
+        let nextError = "";
+
+        for (const line of rawText.trim().split("\n")) {
+            if (line.length === 0)
+                continue;
+
+            const parts = line.split("\t");
+            const key = parts[0];
+            const value = parts.length > 1 ? parts.slice(1).join("\t") : "";
+
+            if (key === "accent" && value.match(/^#[0-9A-Fa-f]{6}$/))
+                nextAccent = value;
+            else if (key === "accentAlt" && value.match(/^#[0-9A-Fa-f]{6}$/))
+                nextAccentAlt = value;
+            else if (key === "secondary" && value.match(/^#[0-9A-Fa-f]{6}$/))
+                nextSecondary = value;
+            else if (key === "tertiary" && value.match(/^#[0-9A-Fa-f]{6}$/))
+                nextTertiary = value;
+            else if (key === "neutral" && value.match(/^#[0-9A-Fa-f]{6}$/))
+                nextNeutral = value;
+            else if (key === "surface" && value.match(/^#[0-9A-Fa-f]{6}$/))
+                nextSurface = value;
+            else if (key === "tone" && (value === "light" || value === "dark"))
+                nextTone = value;
+            else if (key === "source")
+                nextSource = value;
+            else if (key === "status")
+                nextStatus = value;
+            else if (key === "error")
+                nextError = value;
+        }
+
+        if (exitCode === 0 && nextAccent.length > 0) {
+            dynamicAccentColor = nextAccent;
+            dynamicAccentAltColor = nextAccentAlt.length > 0 ? nextAccentAlt : nextAccent;
+            dynamicAccentSecondaryColor = nextSecondary.length > 0 ? nextSecondary : dynamicAccentAltColor;
+            dynamicAccentTertiaryColor = nextTertiary.length > 0 ? nextTertiary : dynamicAccentSecondaryColor;
+            dynamicAccentNeutralColor = nextNeutral.length > 0 ? nextNeutral : dynamicAccentNeutralColor;
+            dynamicAccentSurfaceColor = nextSurface.length > 0 ? nextSurface : dynamicAccentSurfaceColor;
+            dynamicAccentWallpaperTone = nextTone.length > 0 ? nextTone : dynamicAccentWallpaperTone;
+            if (nextSource.length > 0)
+                dynamicAccentWallpaperPath = nextSource;
+            dynamicAccentStatus = nextStatus.length > 0 ? nextStatus : "Sampled wallpaper";
+            return;
+        }
+
+        dynamicAccentStatus = nextError.length > 0 ? nextError : "Sampling failed";
+    }
+
+    FileView {
+        id: preferencesFile
+
+        path: Quickshell.stateDir + "/settings.json"
+        blockLoading: true
+        atomicWrites: true
+        printErrors: false
+    }
+
+    QtObject {
+        id: batteryWarningState
+
+        property bool warnedAt15: false
+        property bool warnedAt5: false
+    }
+
+    Timer {
+        id: batteryWarningTimer
+
+        interval: 250
+        running: true
+        repeat: false
+        onTriggered: root.evaluateBatteryWarnings()
+    }
+
+    Timer {
+        id: volumeOsdInitTimer
+
+        interval: 900
+        running: true
+        repeat: false
+        onTriggered: {
+            root.captureVolumeState(false);
+            root.volumeOsdReady = true;
+        }
+    }
+
+    PwObjectTracker {
+        objects: [Pipewire.defaultAudioSink]
+    }
+
+    Connections {
+        target: Pipewire.defaultAudioSink && Pipewire.defaultAudioSink.audio ? Pipewire.defaultAudioSink.audio : null
+
+        function onVolumesChanged() {
+            root.captureVolumeState(root.volumeOsdReady);
+        }
+
+        function onMutedChanged() {
+            root.captureVolumeState(root.volumeOsdReady);
+        }
+    }
+
+    Connections {
+        target: Pipewire
+
+        function onDefaultAudioSinkChanged() {
+            root.volumeOsdReady = false;
+            root.observedVolume = -1;
+            volumeOsdInitTimer.restart();
+        }
+    }
+
+    Instantiator {
+        model: Bluetooth.devices
+
+        delegate: Scope {
+            id: bluetoothDeviceWatcher
+
+            required property var modelData
+            property bool initialized: false
+            property bool lastConnected: false
+            readonly property var device: modelData
+
+            Component.onCompleted: {
+                lastConnected = device.connected;
+                initialized = true;
+            }
+
+            Connections {
+                target: bluetoothDeviceWatcher.device
+
+                function onConnectedChanged() {
+                    if (!bluetoothDeviceWatcher.initialized)
+                        return;
+
+                    const connected = bluetoothDeviceWatcher.device.connected;
+                    if (connected === bluetoothDeviceWatcher.lastConnected)
+                        return;
+
+                    bluetoothDeviceWatcher.lastConnected = connected;
+                    root.sendBluetoothConnectionNotification(bluetoothDeviceWatcher.device, connected);
+                }
+            }
+        }
+    }
+
+    Timer {
+        id: preferencesSaveTimer
+
+        interval: 160
+        repeat: false
+        onTriggered: root.savePreferences()
+    }
+
+    Process {
+        id: dynamicAccentProcess
+
+        onExited: function(exitCode, exitStatus) {
+            root.handleDynamicAccentOutput(exitCode, dynamicAccentStdout.text + "\n" + dynamicAccentStderr.text);
+        }
+
+        stdout: StdioCollector {
+            id: dynamicAccentStdout
+        }
+
+        stderr: StdioCollector {
+            id: dynamicAccentStderr
+        }
+    }
+
+    Process {
+        id: lastWallpaperProcess
+    }
+
+    Process {
+        id: fcitxToggleProcess
+
+        onExited: function(exitCode) {
+            if (exitCode === 0)
+                settingsToast.showInputMethod(fcitxToggleStdout.text);
+            if (root.englishInputCheckPending)
+                englishInputRetryTimer.restart();
+        }
+
+        stdout: StdioCollector {
+            id: fcitxToggleStdout
+            waitForEnd: true
+        }
+    }
+
+    Process {
+        id: fcitxEnsureEnglishProcess
+
+        onExited: function(exitCode) {
+            if (exitCode === 0) {
+                root.englishInputRetryCount = 0;
+                if (fcitxEnsureEnglishStdout.text.trim() === "changed")
+                    settingsToast.showAutomaticInputMethod("keyboard-us");
+            } else if (root.englishInputRetryCount < 2) {
+                // fcitx5 can drop the request while the launcher surface is
+                // still taking keyboard focus, so a failure is worth retrying.
+                root.englishInputRetryCount += 1;
+                englishInputRetryTimer.restart();
+                return;
+            } else {
+                root.englishInputRetryCount = 0;
+            }
+
+            if (root.englishInputCheckPending)
+                englishInputRetryTimer.restart();
+        }
+
+        stdout: StdioCollector {
+            id: fcitxEnsureEnglishStdout
+            waitForEnd: true
+        }
+    }
+
+    Timer {
+        id: englishInputRetryTimer
+
+        interval: 80
+        repeat: false
+        onTriggered: root.ensureEnglishInput()
+    }
+
+    Process {
+        id: brightnessProcess
+
+        onExited: function(exitCode) {
+            const percentage = Number(brightnessStdout.text.trim());
+            if (exitCode === 0 && isFinite(percentage))
+                settingsToast.showBrightness(percentage / 100);
+        }
+
+        stdout: StdioCollector {
+            id: brightnessStdout
+            waitForEnd: true
+        }
+    }
+
+    GlobalShortcut {
+        appid: "quickshell"
+        name: "brightness-up"
+        description: "Increase brightness and show settings OSD"
+        onPressed: {
+            if (!brightnessProcess.running)
+                brightnessProcess.exec(["/home/hyprhyunwoo/.local/bin/brightness-step", "up"]);
+        }
+    }
+
+    GlobalShortcut {
+        appid: "quickshell"
+        name: "brightness-down"
+        description: "Decrease brightness and show settings OSD"
+        onPressed: {
+            if (!brightnessProcess.running)
+                brightnessProcess.exec(["/home/hyprhyunwoo/.local/bin/brightness-step", "down"]);
+        }
+    }
+
+    GlobalShortcut {
+        appid: "quickshell"
+        name: "input-method-toggle"
+        description: "Toggle input method and show language OSD"
+        onPressed: {
+            if (!fcitxToggleProcess.running && !fcitxEnsureEnglishProcess.running)
+                fcitxToggleProcess.exec(["/usr/bin/bash", "-lc", "fcitx5-remote -t >/dev/null 2>&1 && fcitx5-remote -n"]);
+        }
+    }
+
+    GlobalShortcut {
+        appid: "quickshell"
+        name: "settings"
+        description: "Toggle settings popup"
+        onPressed: {
+            if (workspaceManager.open)
+                workspaceManager.closeManager();
+
+            if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open)
+                root.closePowerUi();
+
+            settings.toggle();
+        }
+    }
+
+    GlobalShortcut {
+        appid: "quickshell"
+        name: "workspace-manager"
+        description: "Toggle workspace manager"
+        onPressed: {
+            if (settings.open)
+                settings.closeSettings();
+
+            if (sidePanel.open)
+                sidePanel.closePanel();
+
+            if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open)
+                root.closePowerUi();
+
+            workspaceManager.toggle();
+        }
+    }
+
+    GlobalShortcut {
+        appid: "quickshell"
+        name: "power-launchpad"
+        description: "Toggle power launchpad"
+        onPressed: {
+            if (settings.open)
+                settings.closeSettings();
+
+            if (workspaceManager.open)
+                workspaceManager.closeManager();
+
+            if (sidePanel.open)
+                sidePanel.closePanel();
+
+            if (powerLaunchpad.confirmationOpen || powerConfirmation.open)
+                root.closePowerUi();
+
+            powerLaunchpad.toggle();
+        }
+    }
+
+    GlobalShortcut {
+        appid: "quickshell"
+        name: "side-panel"
+        description: "Toggle side panel"
+        onPressed: {
+            if (workspaceManager.open)
+                workspaceManager.closeManager();
+
+            if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open)
+                root.closePowerUi();
+
+            sidePanel.toggle();
+        }
+    }
+
+    GlobalShortcut {
+        appid: "quickshell"
+        name: "lock-screen"
+        description: "Lock the session"
+        onPressed: {
+            if (settings.open)
+                settings.closeSettings();
+
+            if (workspaceManager.open)
+                workspaceManager.closeManager();
+
+            if (sidePanel.open)
+                sidePanel.closePanel();
+
+            if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open)
+                root.closePowerUi();
+
+            lockScreen.engage();
+        }
+    }
+
+    AppTheme {
+        id: theme
+
+        selectedTheme: root.selectedTheme
+        dynamicAccentEnabled: root.dynamicAccentEnabled
+        dynamicAccentColor: root.dynamicAccentColor
+        dynamicAccentAltColor: root.dynamicAccentAltColor
+        dynamicAccentSecondaryColor: root.dynamicAccentSecondaryColor
+        dynamicAccentTertiaryColor: root.dynamicAccentTertiaryColor
+        dynamicAccentNeutralColor: root.dynamicAccentNeutralColor
+        dynamicAccentSurfaceColor: root.dynamicAccentSurfaceColor
+        dynamicAccentWallpaperTone: root.dynamicAccentWallpaperTone
+    }
+
+    PanelWindow {
+        id: center
+
+        implicitHeight: Tokens.barHeight
+        color: "transparent"
+        mask: Region {
+            x: Math.round(centerBar.x)
+            y: Math.round(centerBar.y)
+            width: Math.round(centerBar.width)
+            height: Math.round(centerBar.height)
+            radius: centerBar.radius
+        }
+        HyprlandWindow.visibleMask: Region {
+            x: Math.round(centerBar.x)
+            y: Math.round(centerBar.y)
+            width: Math.round(centerBar.width)
+            height: Math.round(centerBar.height)
+            radius: centerBar.radius
+        }
+
+        anchors {
+            top: true
+            left: true
+            right: true
+        }
+
+        margins {
+            top: Tokens.padRow
+        }
+
+        CenterBar {
+            id: centerBar
+
+            backgroundColor: theme.backgroundLevelAColor
+            borderColor: theme.borderColor
+            textColor: theme.textColor
+            mutedTextColor: theme.mutedTextColor
+            accentColor: theme.accentColor
+            segmentColor: theme.segmentColor
+            textFamily: theme.fontFamily
+            textSize: theme.textSize
+            barRadius: theme.barRadius
+            warningColor: theme.warningColor
+            batteryPercentage: root.systemBatteryPercentage
+            batteryPresent: root.systemBatteryPresent
+            batteryCharging: root.systemBatteryCharging
+            networkStatusReady: sidePanel.connectivityReady
+            wifiDisconnected: !sidePanel.wifiConnected
+            vpnActive: sidePanel.vpnActive
+            onNotificationsRequested: {
+                if (settings.open)
+                    settings.closeSettings();
+                if (workspaceManager.open)
+                    workspaceManager.closeManager();
+                if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open)
+                    root.closePowerUi();
+
+                sidePanel.selectLaunchPage("notifications");
+                if (!sidePanel.open)
+                    sidePanel.toggle();
+            }
+        }
+
+    }
+
+    Settings {
+        id: settings
+
+        anchorWindow: center
+        backgroundColor: theme.backgroundLevelAColor
+        backgroundColorAlt: theme.backgroundLevelBColor
+        borderColor: theme.borderColor
+        softBorderColor: theme.softBorderColor
+        textColor: theme.textColor
+        mutedTextColor: theme.mutedTextColor
+        accentColor: theme.accentColor
+        accentAltColor: theme.accentAltColor
+        cardColor: theme.cardColor
+        mutedCardColor: theme.mutedCardColor
+        activeFillColor: theme.activeFillColor
+        offFillColor: theme.offFillColor
+        textFamily: theme.fontFamily
+        titleFamily: theme.titleFamily
+        monoFamily: theme.monoFamily
+        iconFamily: theme.iconFamily
+        textSize: theme.textSize
+        barRadius: theme.barRadius
+        selectedTheme: root.selectedTheme
+        dynamicAccentEnabled: root.dynamicAccentEnabled
+        dynamicAccentMode: root.dynamicAccentMode
+        dynamicAccentColor: root.dynamicAccentColor
+        dynamicAccentAltColor: root.dynamicAccentAltColor
+        dynamicAccentSecondaryColor: root.dynamicAccentSecondaryColor
+        dynamicAccentTertiaryColor: root.dynamicAccentTertiaryColor
+        dynamicAccentNeutralColor: root.dynamicAccentNeutralColor
+        dynamicAccentSurfaceColor: root.dynamicAccentSurfaceColor
+        dynamicAccentBaseColor: root.dynamicAccentBaseColor
+        dynamicAccentWallpaperTone: root.dynamicAccentWallpaperTone
+        dynamicAccentStatus: root.dynamicAccentStatus
+        dynamicAccentWallpaperPath: root.dynamicAccentWallpaperPath
+        wallpaperTransitionType: root.wallpaperTransitionType
+        wallpaperTransitionDuration: root.wallpaperTransitionDuration
+        wallpaperTransitionFps: root.wallpaperTransitionFps
+        blurStrength: root.blurStrength
+        workspacePreviewScale: root.workspacePreviewScale
+        workspaceCanvasOpacity: root.workspaceCanvasOpacity
+        workspaceIconSize: root.workspaceIconSize
+        launcherDefaultTab: root.launcherDefaultTab
+        workspaceTileSwapEnabled: root.workspaceTileSwapEnabled
+        closeWorkspaceManagerOnSwitch: root.closeWorkspaceManagerOnSwitch
+        workspaceWindowDragEnabled: root.workspaceWindowDragEnabled
+        tileSwapTargetMode: root.tileSwapTargetMode
+        motionLevel: root.motionLevel
+        hyprlandCursorNoWarps: root.hyprlandCursorNoWarps
+        cursorSize: root.cursorSize
+        weatherVideoEnabled: root.weatherVideoEnabled
+        weatherVideoModes: root.weatherVideoModes
+        weatherVideoPaths: root.weatherVideoPaths
+        selectedSettingsTab: root.selectedSettingsTab
+        expandedWeatherVideoKind: root.expandedWeatherVideoKind
+        onThemeSelected: function(themeName) {
+            root.selectedTheme = themeName;
+        }
+        onDynamicAccentSelected: function(enabled) {
+            root.setDynamicAccentEnabled(enabled);
+        }
+        onDynamicAccentResampleRequested: function() {
+            root.sampleDynamicAccent(root.dynamicAccentWallpaperPath);
+        }
+        onDynamicAccentModeSelected: function(mode) {
+            root.setDynamicAccentMode(mode);
+        }
+        onDynamicAccentBaseColorSelected: function(colorValue) {
+            root.setDynamicAccentBaseColor(colorValue);
+        }
+        onWallpaperTransitionTypeSelected: function(transitionType) {
+            root.setWallpaperTransitionType(transitionType);
+        }
+        onWallpaperTransitionDurationSelected: function(duration) {
+            root.setWallpaperTransitionDuration(duration);
+        }
+        onWallpaperTransitionFpsSelected: function(fps) {
+            root.setWallpaperTransitionFps(fps);
+        }
+        onBlurStrengthSelected: function(strength) {
+            root.blurStrength = root.clamp(strength, 0, 100);
+        }
+        onWorkspacePreviewScaleSelected: function(scale) {
+            root.workspacePreviewScale = root.clamp(scale, 85, 120);
+        }
+        onWorkspaceCanvasOpacitySelected: function(opacity) {
+            root.workspaceCanvasOpacity = root.clamp(opacity, 10, 45);
+        }
+        onWorkspaceIconSizeSelected: function(size) {
+            root.workspaceIconSize = root.clamp(size, 24, 44);
+        }
+        onLauncherDefaultTabSelected: function(tab) {
+            root.launcherDefaultTab = root.clamp(tab, 0, 1);
+        }
+        onWorkspaceTileSwapSelected: function(enabled) {
+            root.workspaceTileSwapEnabled = enabled;
+        }
+        onCloseWorkspaceManagerOnSwitchSelected: function(enabled) {
+            root.closeWorkspaceManagerOnSwitch = enabled;
+        }
+        onWorkspaceWindowDragSelected: function(enabled) {
+            root.workspaceWindowDragEnabled = enabled;
+        }
+        onTileSwapTargetModeSelected: function(mode) {
+            root.tileSwapTargetMode = mode;
+        }
+        onMotionLevelSelected: function(level) {
+            root.motionLevel = level;
+        }
+        onHyprlandCursorNoWarpsSelected: function(enabled) {
+            root.hyprlandCursorNoWarps = enabled;
+        }
+        onCursorSizeSelected: function(size) {
+            root.cursorSize = root.clamp(Math.round(size / 2) * 2, 16, 48);
+        }
+        onWeatherVideoEnabledSelected: function(enabled) {
+            root.weatherVideoEnabled = enabled;
+        }
+        onWeatherVideoModeSelected: function(kind, mode) {
+            root.setWeatherVideoMode(kind, mode);
+        }
+        onWeatherVideoPathSelected: function(kind, path) {
+            root.setWeatherVideoPath(kind, path);
+        }
+        onSettingsStateChanged: function(tab, expandedKind) {
+            root.selectedSettingsTab = root.clamp(tab, 0, 4);
+            root.expandedWeatherVideoKind = expandedKind;
+        }
+        onEnglishInputFocusChanged: function(focused) { root.setQuickshellInputFocused(focused); }
+    }
+
+    SidePanel {
+        id: sidePanel
+
+        anchorWindow: center
+        backgroundColor: theme.backgroundLevelAColor
+        backgroundColorAlt: theme.backgroundLevelBColor
+        borderColor: theme.borderColor
+        softBorderColor: theme.softBorderColor
+        textColor: theme.textColor
+        mutedTextColor: theme.mutedTextColor
+        accentColor: theme.accentColor
+        accentAltColor: theme.accentAltColor
+        secondaryAccentColor: theme.secondaryAccentColor
+        tertiaryAccentColor: theme.tertiaryAccentColor
+        cardColor: theme.cardColor
+        mutedCardColor: theme.mutedCardColor
+        activeFillColor: theme.activeFillColor
+        offFillColor: theme.offFillColor
+        warningColor: theme.warningColor
+        textFamily: theme.fontFamily
+        titleFamily: theme.titleFamily
+        textSize: theme.textSize
+        barRadius: theme.barRadius
+        weatherVideoEnabled: root.weatherVideoEnabled
+        weatherVideoModes: root.weatherVideoModes
+        weatherVideoPaths: root.weatherVideoPaths
+        dynamicAccentMode: root.dynamicAccentMode
+        dynamicAccentBaseColor: root.dynamicAccentBaseColor
+        wallpaperTransitionType: root.wallpaperTransitionType
+        wallpaperTransitionDuration: root.wallpaperTransitionDuration
+        wallpaperTransitionFps: root.wallpaperTransitionFps
+        selectedLaunchPage: root.sidePanelSelectedLaunchPage
+        wallpaperDir: root.sidePanelWallpaperDir
+        wallpaperViewMode: root.sidePanelWallpaperViewMode
+        favoriteWallpapers: root.favoriteWallpapers
+        onWallpaperSelected: function(path) {
+            root.lastWallpaperPath = path;
+            root.dynamicAccentWallpaperPath = path;
+            root.sampleDynamicAccent(path);
+        }
+        onWallpaperFavoritesSelected: function(paths) {
+            root.setFavoriteWallpapers(paths);
+        }
+        onPanelStateChanged: function(page, dir, viewMode) {
+            root.sidePanelSelectedLaunchPage = page;
+            root.sidePanelWallpaperDir = dir;
+            root.sidePanelWallpaperViewMode = viewMode;
+        }
+        onSettingsRequested: {
+            if (workspaceManager.open)
+                workspaceManager.closeManager();
+            if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open)
+                root.closePowerUi();
+            settings.toggle();
+        }
+        onWorkspaceRequested: {
+            if (settings.open)
+                settings.closeSettings();
+            if (sidePanel.open)
+                sidePanel.closePanel();
+            if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open)
+                root.closePowerUi();
+            workspaceManager.toggle();
+        }
+        onLaunchpadRequested: {
+            if (settings.open)
+                settings.closeSettings();
+            if (workspaceManager.open)
+                workspaceManager.closeManager();
+            if (sidePanel.open)
+                sidePanel.closePanel();
+
+            if (powerLaunchpad.confirmationOpen || powerConfirmation.open)
+                root.closePowerUi();
+
+            powerLaunchpad.toggle();
+        }
+        onNotificationReceived: function(notification) {
+            notificationToast.enqueue(notification);
+        }
+        onEnglishInputFocusChanged: function(focused) { root.setQuickshellInputFocused(focused); }
+    }
+
+    NotificationToast {
+        id: notificationToast
+
+        anchorWindow: center
+        notifications: sidePanel.trackedNotifications
+        backgroundColor: theme.backgroundLevelAColor
+        backgroundColorAlt: theme.backgroundLevelBColor
+        borderColor: theme.borderColor
+        softBorderColor: theme.softBorderColor
+        textColor: theme.textColor
+        mutedTextColor: theme.mutedTextColor
+        accentColor: theme.accentColor
+        infoIconColor: theme.secondaryAccentColor
+        activeFillColor: theme.activeFillColor
+        cardColor: theme.cardColor
+        mutedCardColor: theme.mutedCardColor
+        warningColor: theme.warningColor
+        textFamily: theme.fontFamily
+        titleFamily: theme.titleFamily
+        textSize: theme.textSize
+        barRadius: theme.barRadius
+    }
+
+    SettingsToast {
+        id: settingsToast
+
+        anchorWindow: center
+        systemNotificationVisible: notificationToast.toastVisible
+        systemNotificationHeight: notificationToast.visualCardHeight
+        backgroundColor: theme.backgroundLevelAColor
+        borderColor: theme.borderColor
+        softBorderColor: theme.softBorderColor
+        textColor: theme.textColor
+        mutedTextColor: theme.mutedTextColor
+        accentColor: theme.accentColor
+        activeFillColor: theme.activeFillColor
+        textFamily: theme.fontFamily
+        titleFamily: theme.titleFamily
+        textSize: theme.textSize
+        barRadius: theme.barRadius
+    }
+
+    PowerLaunchpad {
+        id: powerLaunchpad
+
+        anchorWindow: center
+        backgroundColor: theme.backgroundLevelAColor
+        backgroundColorAlt: theme.backgroundLevelBColor
+        borderColor: theme.borderColor
+        softBorderColor: theme.softBorderColor
+        textColor: theme.textColor
+        mutedTextColor: theme.mutedTextColor
+        accentColor: theme.accentColor
+        accentAltColor: theme.accentAltColor
+        secondaryAccentColor: theme.secondaryAccentColor
+        tertiaryAccentColor: theme.tertiaryAccentColor
+        cardColor: theme.cardColor
+        mutedCardColor: theme.mutedCardColor
+        activeFillColor: theme.activeFillColor
+        dangerColor: theme.warningColor
+        textFamily: theme.fontFamily
+        titleFamily: theme.titleFamily
+        textSize: theme.textSize
+        barRadius: theme.barRadius
+        onConfirmationRequested: function(item) {
+            powerConfirmation.showConfirmation(item);
+        }
+        onLockRequested: lockScreen.engage()
+    }
+
+    PowerConfirmation {
+        id: powerConfirmation
+
+        anchorWindow: center
+        backgroundColor: theme.backgroundLevelAColor
+        backgroundColorAlt: theme.backgroundLevelBColor
+        borderColor: theme.borderColor
+        softBorderColor: theme.softBorderColor
+        mutedCardColor: theme.mutedCardColor
+        textColor: theme.textColor
+        mutedTextColor: theme.mutedTextColor
+        dangerColor: theme.warningColor
+        textFamily: theme.fontFamily
+        titleFamily: theme.titleFamily
+        textSize: theme.textSize
+        barRadius: theme.barRadius
+        onConfirmed: function(item) {
+            powerLaunchpad.runPowerAction(item);
+        }
+        onCancelled: powerLaunchpad.cancelPendingPowerAction()
+    }
+
+    WorkspaceManager {
+        id: workspaceManager
+
+        anchorWindow: center
+        backgroundColor: theme.backgroundLevelAColor
+        backgroundColorAlt: theme.backgroundLevelBColor
+        borderColor: theme.borderColor
+        softBorderColor: theme.softBorderColor
+        textColor: theme.textColor
+        mutedTextColor: theme.mutedTextColor
+        accentColor: theme.accentColor
+        accentAltColor: theme.accentAltColor
+        cardColor: theme.cardColor
+        mutedCardColor: theme.mutedCardColor
+        activeFillColor: theme.activeFillColor
+        offFillColor: theme.offFillColor
+        textFamily: theme.fontFamily
+        titleFamily: theme.titleFamily
+        monoFamily: theme.monoFamily
+        iconFamily: theme.iconFamily
+        textSize: theme.textSize
+        barRadius: theme.barRadius
+        previewScalePercent: root.workspacePreviewScale
+        previewCanvasOpacity: root.workspaceCanvasOpacity
+        previewIconSize: root.workspaceIconSize
+        defaultLauncherTab: root.launcherDefaultTab
+        tileSwapEnabled: root.workspaceTileSwapEnabled
+        closeOnWorkspaceSwitch: root.closeWorkspaceManagerOnSwitch
+        windowDragEnabled: root.workspaceWindowDragEnabled
+        tileSwapTargetMode: root.tileSwapTargetMode
+        motionLevel: root.motionLevel
+        onEnglishInputRequested: root.ensureEnglishInput()
+    }
+
+    LockScreen {
+        id: lockScreen
+
+        backgroundColor: theme.backgroundLevelAColor
+        borderColor: theme.borderColor
+        softBorderColor: theme.softBorderColor
+        textColor: theme.textColor
+        mutedTextColor: theme.mutedTextColor
+        accentColor: theme.accentColor
+        warningColor: theme.warningColor
+        textFamily: theme.fontFamily
+        titleFamily: theme.titleFamily
+        lastWallpaperPath: root.lastWallpaperPath
+        onEnglishInputFocusChanged: function(focused) { root.setQuickshellInputFocused(focused); }
+    }
+
+}
