@@ -1,65 +1,28 @@
 import QtQuick
 import Qt5Compat.GraphicalEffects
-import ".."
 
 Column {
     id: wallpaperPage
 
-    property var panel
+    property var settings
+
     spacing: Tokens.space3
 
-    // Same vertical metrics as SidePanelPageHeader-based pages: back button,
-    // gap, then an 82px header band, so the card below starts at
-    // Tokens.pageContentTop just like Activity/Volume/Notifications.
-    Item {
-        width: parent.width
-        height: Tokens.backButtonHeight + Tokens.space3 + Tokens.pageHeaderHeight
-
-        SidePanelBackButton {
-            id: wallpaperBackButton
-
-            panel: wallpaperPage.panel
-            width: Tokens.backButtonWidth
-            anchors.left: parent.left
-            anchors.top: parent.top
-            onClicked: panel.closeLaunchPage()
-        }
-
-        Column {
-            id: wallpaperTitleBlock
-
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: wallpaperBackButton.bottom
-            anchors.topMargin: Tokens.space3 + Math.max(0, Math.round((Tokens.pageHeaderHeight - height) / 2))
-            spacing: Tokens.space0
-
-            Text {
-                width: parent.width
-                text: "Wallpapers"
-                color: panel.textColor
-                font.family: panel.titleFamily
-                font.pixelSize: Tokens.textHeading
-                font.weight: Tokens.weightTitle
-                elide: Text.ElideRight
-            }
-
-            Text {
-                width: parent.width
-                text: panel.wallpaperViewMode === "favorites" ? panel.favoriteWallpapers.length + " favorite wallpapers" : panel.wallpaperFolderLabel()
-                color: panel.mutedTextColor
-                font.family: panel.textFamily
-                font.pixelSize: Tokens.textSmall
-                font.weight: Tokens.weightBody
-                elide: Text.ElideRight
-            }
-        }
+    SectionLabel {
+        text: WallpaperService.viewMode === "favorites" ? "FAVORITES" : "BROWSE"
+        textColor: wallpaperPage.settings.textColor
+        textFamily: wallpaperPage.settings.textFamily
     }
 
-    SidePanelCard {
-        panel: wallpaperPage.panel
+    SettingsCard {
+        fillColor: wallpaperPage.settings.cardColor
+        strokeColor: wallpaperPage.settings.softBorderColor
+        strokeWidth: Tokens.borderThin
         width: parent.width
-        height: parent.height - Tokens.pageContentTop
+        // Fixed rather than filling the parent: a Settings page is sized by
+        // its content inside a ScrollView, so the browser has to declare how
+        // much room its list gets instead of inheriting a panel's height.
+        height: 460
         clip: true
 
         Row {
@@ -74,20 +37,20 @@ Column {
 
             WallpaperTabButton {
                 width: (wallpaperTabs.width - wallpaperTabs.spacing) / 2
-                panel: wallpaperPage.panel
+                settings: wallpaperPage.settings
                 label: "Favorites"
-                selected: panel.wallpaperViewMode === "favorites"
-                onClicked: panel.wallpaperViewMode = "favorites"
+                selected: WallpaperService.viewMode === "favorites"
+                onClicked: WallpaperService.viewMode = "favorites"
             }
 
             WallpaperTabButton {
                 width: (wallpaperTabs.width - wallpaperTabs.spacing) / 2
-                panel: wallpaperPage.panel
+                settings: wallpaperPage.settings
                 label: "Explore"
-                selected: panel.wallpaperViewMode === "explore"
+                selected: WallpaperService.viewMode === "explore"
                 onClicked: {
-                    panel.wallpaperViewMode = "explore";
-                    panel.loadWallpaperDir(panel.wallpaperDir);
+                    WallpaperService.viewMode = "explore";
+                    WallpaperService.loadDir(WallpaperService.dir);
                 }
             }
         }
@@ -109,22 +72,22 @@ Column {
                 anchors.fill: parent
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
-                model: panel.wallpaperListModel()
+                model: WallpaperService.listModel()
                 spacing: Tokens.space2
                 cacheBuffer: 420
                 reuseItems: true
 
                 header: Item {
                     width: wallpaperList.width
-                    height: panel.wallpaperViewMode === "explore" && panel.wallpaperDir !== panel.wallpaperRoot ? Tokens.rowHeightCompact + Tokens.space2 : 0
+                    height: WallpaperService.viewMode === "explore" && WallpaperService.dir !== WallpaperService.rootDir ? Tokens.rowHeightCompact + Tokens.space2 : 0
 
                     Rectangle {
                         width: parent.width
-                        height: panel.wallpaperViewMode === "explore" && panel.wallpaperDir !== panel.wallpaperRoot ? Tokens.rowHeightCompact : 0
-                        visible: panel.wallpaperViewMode === "explore" && panel.wallpaperDir !== panel.wallpaperRoot
+                        height: WallpaperService.viewMode === "explore" && WallpaperService.dir !== WallpaperService.rootDir ? Tokens.rowHeightCompact : 0
+                        visible: WallpaperService.viewMode === "explore" && WallpaperService.dir !== WallpaperService.rootDir
                         radius: Tokens.radiusRow
-                        color: parentDirMouse.pressed ? panel.panelBackgroundAltColor : parentDirMouse.containsMouse ? panel.panelMutedCardColor : panel.panelCardColor
-                        border.color: parentDirMouse.containsMouse ? panel.panelActiveBorderColor : panel.softBorderColor
+                        color: parentDirMouse.pressed ? settings.backgroundColorAlt : parentDirMouse.containsMouse ? settings.mutedCardColor : settings.cardColor
+                        border.color: parentDirMouse.containsMouse ? settings.borderColor : settings.softBorderColor
                         border.width: Tokens.borderThin
                         clip: true
 
@@ -135,7 +98,7 @@ Column {
                             anchors.leftMargin: Tokens.padRow
                             anchors.verticalCenter: parent.verticalCenter
                             radius: Tokens.radiusTile
-                            color: panel.panelActiveFillColor
+                            color: settings.activeFillColor
 
                             SvgIcon {
                                 anchors.centerIn: parent
@@ -152,8 +115,8 @@ Column {
                             anchors.leftMargin: Tokens.padRow * 2 + Tokens.tileSmall
                             anchors.rightMargin: Tokens.padCard
                             text: "Parent folder"
-                            color: panel.textColor
-                            font.family: panel.textFamily
+                            color: settings.textColor
+                            font.family: settings.textFamily
                             font.pixelSize: Tokens.textBody
                             font.weight: Tokens.weightEmphasis
                             elide: Text.ElideRight
@@ -166,7 +129,7 @@ Column {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: panel.loadWallpaperDir(panel.parentDir(panel.wallpaperDir))
+                            onClicked: WallpaperService.loadDir(WallpaperService.parentDir(WallpaperService.dir))
                         }
                     }
                 }
@@ -176,13 +139,13 @@ Column {
 
                     required property var modelData
                     property bool folderEntry: modelData.type === "dir"
-                    property var previewPalette: panel.wallpaperPalette(modelData.path)
+                    property var previewPalette: WallpaperService.paletteFor(modelData.path)
 
                     width: wallpaperList.width
                     height: folderEntry ? Tokens.rowHeightCompact : 178
                     radius: Tokens.radiusCard
-                    color: folderEntry ? entryMouse.pressed ? panel.panelBackgroundAltColor : entryMouse.containsMouse ? panel.panelMutedCardColor : panel.panelCardColor : "transparent"
-                    border.color: folderEntry && entryMouse.containsMouse ? panel.panelActiveBorderColor : panel.softBorderColor
+                    color: folderEntry ? entryMouse.pressed ? settings.backgroundColorAlt : entryMouse.containsMouse ? settings.mutedCardColor : settings.cardColor : "transparent"
+                    border.color: folderEntry && entryMouse.containsMouse ? settings.borderColor : settings.softBorderColor
                     border.width: folderEntry ? 1 : 0
                     clip: true
 
@@ -196,14 +159,14 @@ Column {
                             id: wallpaperPreviewImage
 
                             anchors.fill: parent
-                            source: wallpaperPreviewClip.visible ? panel.fileUrl(wallpaperEntry.modelData.path) : ""
+                            source: wallpaperPreviewClip.visible ? WallpaperService.fileUrl(wallpaperEntry.modelData.path) : ""
                             fillMode: Image.PreserveAspectCrop
                             asynchronous: true
                             cache: false
                             visible: false
                             onStatusChanged: {
                                 if (status === Image.Ready && !wallpaperEntry.folderEntry)
-                                    panel.queueWallpaperPalette(wallpaperEntry.modelData.path);
+                                    WallpaperService.queuePalette(wallpaperEntry.modelData.path);
                             }
                         }
 
@@ -218,7 +181,7 @@ Column {
                         Rectangle {
                             anchors.fill: parent
                             radius: wallpaperEntry.radius
-                            color: panel.panelMutedCardColor
+                            color: settings.mutedCardColor
                         }
 
                         OpacityMask {
@@ -239,10 +202,10 @@ Column {
 
                         Repeater {
                             model: [
-                                wallpaperEntry.previewPalette.accent || panel.accentColor,
-                                wallpaperEntry.previewPalette.secondary || panel.accentAltColor,
-                                wallpaperEntry.previewPalette.tertiary || panel.accentColor,
-                                wallpaperEntry.previewPalette.neutral || panel.panelMutedCardColor
+                                wallpaperEntry.previewPalette.accent || settings.accentColor,
+                                wallpaperEntry.previewPalette.secondary || settings.accentAltColor,
+                                wallpaperEntry.previewPalette.tertiary || settings.accentColor,
+                                wallpaperEntry.previewPalette.neutral || settings.mutedCardColor
                             ]
 
                             Rectangle {
@@ -252,7 +215,7 @@ Column {
                                 height: 14
                                 radius: 5
                                 color: modelData
-                                border.color: panel.softBorderColor
+                                border.color: settings.softBorderColor
                                 border.width: Tokens.borderThin
                             }
                         }
@@ -266,7 +229,7 @@ Column {
                         anchors.verticalCenter: parent.verticalCenter
                         radius: Tokens.radiusTile
                         visible: parent.folderEntry
-                        color: panel.panelActiveFillColor
+                        color: settings.activeFillColor
 
                         SvgIcon {
                             anchors.centerIn: parent
@@ -284,9 +247,9 @@ Column {
                         anchors.bottom: parent.bottom
                         anchors.bottomMargin: Tokens.padPanel
                         visible: !parent.folderEntry
-                        text: panel.wallpaperMetaText(wallpaperEntry.modelData, wallpaperPreviewImage.sourceSize.width, wallpaperPreviewImage.sourceSize.height)
-                        color: panel.mutedTextColor
-                        font.family: panel.textFamily
+                        text: WallpaperService.metaText(wallpaperEntry.modelData, wallpaperPreviewImage.sourceSize.width, wallpaperPreviewImage.sourceSize.height)
+                        color: settings.mutedTextColor
+                        font.family: settings.textFamily
                         font.pixelSize: Tokens.textCaption
                         font.weight: Tokens.weightEmphasis
                         horizontalAlignment: Text.AlignRight
@@ -309,19 +272,19 @@ Column {
 
                         SvgIcon {
                             anchors.centerIn: parent
-                            iconName: panel.isFavoriteWallpaper(wallpaperEntry.modelData.path) ? "star-filled" : "star"
+                            iconName: WallpaperService.isFavorite(wallpaperEntry.modelData.path) ? "star-filled" : "star"
                             iconSize: 24
                         }
 
                         MinimalTooltip {
                             parent: favoriteButton
                             visible: favoriteMouse.containsMouse
-                            text: panel.isFavoriteWallpaper(wallpaperEntry.modelData.path) ? "Unfavorite" : "Favorite"
+                            text: WallpaperService.isFavorite(wallpaperEntry.modelData.path) ? "Unfavorite" : "Favorite"
                             direction: "left"
-                            backgroundColor: panel.panelBackgroundColor
-                            borderColor: panel.borderColor
-                            textColor: panel.textColor
-                            textFamily: panel.textFamily
+                            backgroundColor: settings.backgroundColor
+                            borderColor: settings.borderColor
+                            textColor: settings.textColor
+                            textFamily: settings.textFamily
                         }
 
                         MouseArea {
@@ -331,7 +294,7 @@ Column {
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: function(mouse) {
-                                panel.toggleFavoriteWallpaper(wallpaperEntry.modelData.path);
+                                WallpaperService.toggleFavorite(wallpaperEntry.modelData.path);
                                 mouse.accepted = true;
                             }
                         }
@@ -346,8 +309,8 @@ Column {
                         anchors.rightMargin: parent.folderEntry ? Tokens.padCard : Tokens.padRow
                         anchors.bottomMargin: parent.folderEntry ? 0 : Tokens.padPanel
                         text: wallpaperEntry.modelData.name
-                        color: panel.textColor
-                        font.family: panel.textFamily
+                        color: settings.textColor
+                        font.family: settings.textFamily
                         font.pixelSize: Tokens.textBody
                         font.weight: Tokens.weightEmphasis
                         elide: Text.ElideRight
@@ -363,9 +326,9 @@ Column {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
                             if (wallpaperEntry.modelData.type === "dir")
-                                panel.loadWallpaperDir(wallpaperEntry.modelData.path);
+                                WallpaperService.loadDir(wallpaperEntry.modelData.path);
                             else
-                                panel.selectWallpaper(wallpaperEntry.modelData.path);
+                                WallpaperService.apply(wallpaperEntry.modelData.path);
                         }
                     }
                 }
@@ -374,10 +337,10 @@ Column {
             Text {
                 anchors.centerIn: parent
                 width: parent.width - 44
-                visible: panel.wallpaperListModel().length === 0
-                text: panel.wallpaperViewMode === "favorites" ? "No favorite wallpapers" : "No wallpapers found"
-                color: panel.mutedTextColor
-                font.family: panel.textFamily
+                visible: WallpaperService.listModel().length === 0
+                text: WallpaperService.viewMode === "favorites" ? "No favorite wallpapers" : "No wallpapers found"
+                color: settings.mutedTextColor
+                font.family: settings.textFamily
                 font.pixelSize: Tokens.textBody
                 font.weight: Tokens.weightBody
                 horizontalAlignment: Text.AlignHCenter
@@ -391,7 +354,7 @@ Column {
     component WallpaperTabButton: Rectangle {
         id: wallpaperTabButton
 
-        property var panel
+        property var settings
         property string label: ""
         property bool selected: false
 
@@ -399,8 +362,8 @@ Column {
 
         height: Tokens.controlMedium
         radius: Tokens.radiusTile
-        color: selected ? panel.panelActiveFillColor : tabMouse.pressed ? panel.panelBackgroundAltColor : tabMouse.containsMouse ? panel.panelCardColor : panel.panelMutedCardColor
-        border.color: selected || tabMouse.containsMouse ? panel.panelActiveBorderColor : panel.softBorderColor
+        color: selected ? settings.activeFillColor : tabMouse.pressed ? settings.backgroundColorAlt : tabMouse.containsMouse ? settings.cardColor : settings.mutedCardColor
+        border.color: selected || tabMouse.containsMouse ? settings.borderColor : settings.softBorderColor
         border.width: Tokens.borderThin
 
         Text {
@@ -410,8 +373,8 @@ Column {
             anchors.leftMargin: Tokens.padRow
             anchors.rightMargin: Tokens.padRow
             text: wallpaperTabButton.label
-            color: wallpaperTabButton.selected ? panel.textColor : panel.mutedTextColor
-            font.family: panel.textFamily
+            color: wallpaperTabButton.selected ? settings.textColor : settings.mutedTextColor
+            font.family: settings.textFamily
             font.pixelSize: Tokens.textSmall
             font.weight: Tokens.weightEmphasis
             elide: Text.ElideRight

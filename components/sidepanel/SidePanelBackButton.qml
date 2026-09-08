@@ -5,6 +5,9 @@ Rectangle {
     id: backButton
 
     property var panel
+    // "Back to menu" until the dashboard was removed; every page is now a rail
+    // tab with nothing behind it, so the button closes the panel instead.
+    property string label: "Close"
 
     signal clicked()
 
@@ -26,7 +29,7 @@ Rectangle {
 
         Text {
             anchors.verticalCenter: parent.verticalCenter
-            text: "Back to menu"
+            text: backButton.label
             color: panel.textColor
             font.family: panel.textFamily
             font.pixelSize: Tokens.textSmall

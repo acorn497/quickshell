@@ -40,14 +40,24 @@ Scope {
     property bool workspaceWindowDragEnabled: true
     property string tileSwapTargetMode: "overlap"
     property string motionLevel: "standard"
+    // 0 = auto (follow the motionLevel-derived default); >0 = explicit
+    // override in ms from the Compositor tab's speed sliders. See
+    // effectiveBarResizeDuration/effectiveModalEnterDuration below.
+    property int barResizeDuration: 0
+    property int modalEnterDuration: 0
     property bool hyprlandCursorNoWarps: true
+    property string lidCloseAction: "suspend"
+    // Set right before lockScreen.engage() when the lid-close action is
+    // "lock-suspend"; consumed by the lockEngagedThisCycle Connections below
+    // once the session lock has actually engaged (not just requested).
+    property bool lidSuspendPending: false
     property int cursorSize: 24
     property bool weatherVideoEnabled: true
     property var weatherVideoModes: ({})
     property var weatherVideoPaths: ({})
     property int selectedSettingsTab: 0
     property string expandedWeatherVideoKind: ""
-    property string sidePanelSelectedLaunchPage: "main"
+    property string sidePanelSelectedLaunchPage: "notifications"
     property string sidePanelWallpaperDir: "/usr/share/wallpapers"
     property string sidePanelWallpaperViewMode: "favorites"
     property var favoriteWallpapers: []
@@ -71,10 +81,73 @@ Scope {
         return Math.max(min, Math.min(max, value));
     }
 
+    // Auto/override resolution for the two Compositor-tab speed sliders.
+    // barResizeDuration/modalEnterDuration of 0 mean "follow the preset";
+    // Tokens.durBarResize/durModalEnter get reassigned to these results
+    // whenever motionLevel or the override itself changes.
+    function effectiveBarResizeDuration() {
+        if (barResizeDuration > 0)
+            return barResizeDuration;
+
+        return motionLevel === "fast" ? 120 : motionLevel === "calm" ? 240 : 180;
+    }
+
+    function effectiveModalEnterDuration() {
+        if (modalEnterDuration > 0)
+            return modalEnterDuration;
+
+        return motionLevel === "fast" ? 140 : motionLevel === "calm" ? 280 : 210;
+    }
+
     function closePowerUi() {
         powerLaunchpad.cancelPendingPowerAction();
         powerLaunchpad.closeLaunchpad();
         powerConfirmation.closeConfirmation();
+    }
+
+    // Shared by the "lock-screen" GlobalShortcut and the lid-close
+    // "lock-suspend" action so both go through the exact same popup-closing
+    // + engage() path.
+    function triggerLockScreen() {
+        if (settings.open)
+            settings.closeSettings();
+
+        if (workspaceManager.open)
+            workspaceManager.closeManager();
+
+        if (sidePanel.open)
+            sidePanel.closePanel();
+
+        if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open)
+            closePowerUi();
+
+        if (centerBar.controlCenterOpen)
+            centerBar.closeControlCenter();
+
+        lockScreen.engage();
+    }
+
+    function suspendSystem() {
+        if (!lidActionProcess.running)
+            lidActionProcess.exec(["/usr/bin/systemctl", "suspend"]);
+    }
+
+    // Called right after triggerLockScreen() for the "lock-suspend" lid
+    // action. lockScreen.lockState flips to "locked-welcome" synchronously
+    // inside engage(), before the Wayland session lock is actually held —
+    // lockEngagedThisCycle is the later, real signal (set in engageLock(),
+    // after the desktop snapshot lands), so waiting on it instead of a
+    // fixed Timer avoids racing the lock animation.
+    function triggerLidSuspendAfterLock() {
+        if (lockScreen.lockEngagedThisCycle)
+            suspendSystem();
+        else
+            lidSuspendPending = true;
+    }
+
+    function setDpms(on) {
+        if (!lidActionProcess.running)
+            lidActionProcess.exec(["/usr/bin/hyprctl", "dispatch", "hl.dsp.dpms(\"" + (on ? "on" : "off") + "\")"]);
     }
 
     function ensureEnglishInput() {
@@ -111,6 +184,10 @@ Scope {
 
     function validDynamicAccentMode(mode) {
         return mode === "tonal" || mode === "content" || mode === "expressive" || mode === "fidelity" || mode === "fruit" || mode === "monochrome" || mode === "neutral" || mode === "rainbow";
+    }
+
+    function validLidCloseAction(action) {
+        return action === "suspend" || action === "lock-suspend" || action === "display-off" || action === "none";
     }
 
     function validWallpaperTransitionType(type) {
@@ -324,8 +401,17 @@ Scope {
             if (data.motionLevel === "calm" || data.motionLevel === "standard" || data.motionLevel === "fast")
                 motionLevel = data.motionLevel;
 
+            if (typeof data.barResizeDuration === "number")
+                barResizeDuration = clamp(Math.round(data.barResizeDuration), 0, 400);
+
+            if (typeof data.modalEnterDuration === "number")
+                modalEnterDuration = clamp(Math.round(data.modalEnterDuration), 0, 400);
+
             if (typeof data.hyprlandCursorNoWarps === "boolean")
                 hyprlandCursorNoWarps = data.hyprlandCursorNoWarps;
+
+            if (validLidCloseAction(data.lidCloseAction))
+                lidCloseAction = data.lidCloseAction;
 
             if (typeof data.cursorSize === "number")
                 cursorSize = clamp(Math.round(data.cursorSize / 2) * 2, 16, 48);
@@ -334,12 +420,16 @@ Scope {
                 weatherVideoEnabled = data.weatherVideoEnabled;
 
             if (typeof data.selectedSettingsTab === "number")
-                selectedSettingsTab = clamp(Math.round(data.selectedSettingsTab), 0, 4);
+                selectedSettingsTab = clamp(Math.round(data.selectedSettingsTab), 0, 5);
 
             if (typeof data.expandedWeatherVideoKind === "string")
                 expandedWeatherVideoKind = data.expandedWeatherVideoKind;
 
-            if (data.sidePanelSelectedLaunchPage === "main" || data.sidePanelSelectedLaunchPage === "volume" || data.sidePanelSelectedLaunchPage === "notifications" || data.sidePanelSelectedLaunchPage === "wallpaper" || data.sidePanelSelectedLaunchPage === "activity")
+            // "main" (the removed dashboard) and "activity" can still be in
+            // a settings file written before those pages were dropped; both
+            // fall through to the default rather than restoring a page that
+            // no longer exists.
+            if (data.sidePanelSelectedLaunchPage === "volume" || data.sidePanelSelectedLaunchPage === "notifications" || data.sidePanelSelectedLaunchPage === "connectivity" || data.sidePanelSelectedLaunchPage === "wallpaper")
                 sidePanelSelectedLaunchPage = data.sidePanelSelectedLaunchPage;
 
             if (typeof data.sidePanelWallpaperDir === "string" && data.sidePanelWallpaperDir.length > 0)
@@ -347,6 +437,9 @@ Scope {
 
             if (data.sidePanelWallpaperViewMode === "favorites" || data.sidePanelWallpaperViewMode === "explore")
                 sidePanelWallpaperViewMode = data.sidePanelWallpaperViewMode;
+
+            WallpaperService.dir = sidePanelWallpaperDir;
+            WallpaperService.viewMode = sidePanelWallpaperViewMode;
 
             if (data.weatherVideoModes && typeof data.weatherVideoModes === "object")
                 weatherVideoModes = copyWeatherVideoSetting(data.weatherVideoModes);
@@ -403,7 +496,10 @@ Scope {
             "workspaceWindowDragEnabled": workspaceWindowDragEnabled,
             "tileSwapTargetMode": tileSwapTargetMode,
             "motionLevel": motionLevel,
+            "barResizeDuration": barResizeDuration,
+            "modalEnterDuration": modalEnterDuration,
             "hyprlandCursorNoWarps": hyprlandCursorNoWarps,
+            "lidCloseAction": lidCloseAction,
             "cursorSize": cursorSize,
             "weatherVideoEnabled": weatherVideoEnabled,
             "selectedSettingsTab": selectedSettingsTab,
@@ -454,9 +550,22 @@ Scope {
     // confirmation dialog and notification toast ignored the setting.
     onMotionLevelChanged: {
         Tokens.motionLevel = motionLevel;
+        Tokens.durModalEnter = effectiveModalEnterDuration();
+        // The bar resize now scales with the preset too, so the Compositor
+        // tab's "Auto - follows Animation Speed" label holds for it.
+        Tokens.durBarResize = effectiveBarResizeDuration();
+        queueSavePreferences();
+    }
+    onBarResizeDurationChanged: {
+        Tokens.durBarResize = effectiveBarResizeDuration();
+        queueSavePreferences();
+    }
+    onModalEnterDurationChanged: {
+        Tokens.durModalEnter = effectiveModalEnterDuration();
         queueSavePreferences();
     }
     onHyprlandCursorNoWarpsChanged: queueSavePreferences()
+    onLidCloseActionChanged: queueSavePreferences()
     onCursorSizeChanged: queueSavePreferences()
     onWeatherVideoEnabledChanged: queueSavePreferences()
     onSelectedSettingsTabChanged: queueSavePreferences()
@@ -475,6 +584,8 @@ Scope {
         preferencesReady = true;
         savePreferences();
         Tokens.motionLevel = root.motionLevel;
+        Tokens.durBarResize = root.effectiveBarResizeDuration();
+        Tokens.durModalEnter = root.effectiveModalEnterDuration();
         settings.applyBlurStrength(root.blurStrength);
         settings.applyHyprlandCursorNoWarps(root.hyprlandCursorNoWarps);
         settings.applyCursorSize(root.cursorSize);
@@ -723,6 +834,10 @@ Scope {
     }
 
     Process {
+        id: lidActionProcess
+    }
+
+    Process {
         id: fcitxToggleProcess
 
         onExited: function(exitCode) {
@@ -830,6 +945,9 @@ Scope {
             if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open)
                 root.closePowerUi();
 
+            if (centerBar.controlCenterOpen)
+                centerBar.closeControlCenter();
+
             settings.toggle();
         }
     }
@@ -847,6 +965,9 @@ Scope {
 
             if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open)
                 root.closePowerUi();
+
+            if (centerBar.controlCenterOpen)
+                centerBar.closeControlCenter();
 
             workspaceManager.toggle();
         }
@@ -869,6 +990,9 @@ Scope {
             if (powerLaunchpad.confirmationOpen || powerConfirmation.open)
                 root.closePowerUi();
 
+            if (centerBar.controlCenterOpen)
+                centerBar.closeControlCenter();
+
             powerLaunchpad.toggle();
         }
     }
@@ -884,14 +1008,17 @@ Scope {
             if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open)
                 root.closePowerUi();
 
+            if (centerBar.controlCenterOpen)
+                centerBar.closeControlCenter();
+
             sidePanel.toggle();
         }
     }
 
     GlobalShortcut {
         appid: "quickshell"
-        name: "lock-screen"
-        description: "Lock the session"
+        name: "control-center"
+        description: "Toggle the control center (CenterBar expansion)"
         onPressed: {
             if (settings.open)
                 settings.closeSettings();
@@ -905,7 +1032,46 @@ Scope {
             if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open)
                 root.closePowerUi();
 
-            lockScreen.engage();
+            centerBar.toggleControlCenter();
+        }
+    }
+
+    GlobalShortcut {
+        appid: "quickshell"
+        name: "lock-screen"
+        description: "Lock the session"
+        onPressed: root.triggerLockScreen()
+    }
+
+    GlobalShortcut {
+        appid: "quickshell"
+        name: "lid-close"
+        description: "React to the laptop lid closing per lidCloseAction"
+        onPressed: {
+            switch (root.lidCloseAction) {
+            case "none":
+                break;
+            case "display-off":
+                root.setDpms(false);
+                break;
+            case "suspend":
+                root.suspendSystem();
+                break;
+            case "lock-suspend":
+                root.triggerLockScreen();
+                root.triggerLidSuspendAfterLock();
+                break;
+            }
+        }
+    }
+
+    GlobalShortcut {
+        appid: "quickshell"
+        name: "lid-open"
+        description: "React to the laptop lid opening per lidCloseAction"
+        onPressed: {
+            if (root.lidCloseAction === "display-off")
+                root.setDpms(true);
         }
     }
 
@@ -926,7 +1092,30 @@ Scope {
     PanelWindow {
         id: center
 
-        implicitHeight: Tokens.barHeight
+        // Pinned to the expanded (max) height instead of tracking
+        // centerBar.height, which animates between barHeight and
+        // expandedHeight on open/close. A PanelWindow that resizes mid
+        // animation makes the compositor stretch the previous frame's
+        // buffer to the new surface size until the next frame lands, so
+        // every child (media disc, icons, dividers) visibly squashes
+        // vertically for the whole transition. Sizing the surface once and
+        // animating centerBar's Rectangle *inside* it keeps the buffer's
+        // aspect ratio correct throughout (verified 2026-08-13: temporarily
+        // slowing durBarResize to 1600ms and grim-capturing mid-animation
+        // frames showed the vinyl disc squash with a height-tracking
+        // implicitHeight and stay circular with this constant one).
+        // Constant, but sized past expandedHeight by exactly what the
+        // expansion's overshoot reaches - otherwise the surface clips the
+        // settle at the peak and the bar's bottom edge squares off for a
+        // few frames. Safe against the screen cap: expandedHeight already
+        // leaves space5*2 of room and the overshoot is ~2% of the travel.
+        implicitHeight: centerBar.expandedHeight + Math.ceil((centerBar.expandedHeight - Tokens.barHeight) * Tokens.overshootBarPeak)
+        // Layer-shell exclusive zone would otherwise auto-track the window's
+        // own height (Auto mode) and push every other window down whenever
+        // the control center expands. Pin it to the collapsed bar height so
+        // expanding never reflows the desktop.
+        exclusionMode: ExclusionMode.Normal
+        exclusiveZone: Tokens.barHeight
         color: "transparent"
         mask: Region {
             x: Math.round(centerBar.x)
@@ -963,15 +1152,46 @@ Scope {
             accentColor: theme.accentColor
             segmentColor: theme.segmentColor
             textFamily: theme.fontFamily
+            titleFamily: theme.titleFamily
             textSize: theme.textSize
             barRadius: theme.barRadius
             warningColor: theme.warningColor
+            softBorderColor: theme.softBorderColor
+            cardColor: theme.cardColor
+            activeFillColor: theme.activeFillColor
+            offFillColor: theme.offFillColor
+            secondaryAccentColor: theme.secondaryAccentColor
+            tertiaryAccentColor: theme.tertiaryAccentColor
             batteryPercentage: root.systemBatteryPercentage
             batteryPresent: root.systemBatteryPresent
             batteryCharging: root.systemBatteryCharging
-            networkStatusReady: sidePanel.connectivityReady
-            wifiDisconnected: !sidePanel.wifiConnected
-            vpnActive: sidePanel.vpnActive
+            networkStatusReady: ConnectivityService.ready
+            wifiDisconnected: !ConnectivityService.wifiConnected
+            vpnActive: ConnectivityService.vpnActive
+            weatherAvailable: WeatherService.available
+            weatherTemperatureText: WeatherService.temperatureText
+            weatherSummary: WeatherService.summary
+            weatherLocation: WeatherService.location
+            weatherIconName: WeatherService.iconName()
+            wifiEnabled: ConnectivityService.wifiEnabled
+            wifiConnected: ConnectivityService.wifiConnected
+            wifiStatusText: ConnectivityService.wifiStatusText
+            bluetoothEnabled: BluetoothService.enabled
+            bluetoothAvailable: BluetoothService.available
+            bluetoothStatusText: BluetoothService.statusText
+            bluetoothDevices: BluetoothService.devices
+            maxExpandedWidth: center.screen ? center.screen.width - Tokens.space5 * 2 : Tokens.controlCenterWidth
+            maxExpandedHeight: center.screen ? center.screen.height - Tokens.space5 * 2 : Tokens.controlCenterHeight
+            // Bluetooth device list only populates on demand (unlike the
+            // always-on 3s connectivity poll that keeps bluetoothEnabled/
+            // bluetoothStatusText fresh), so kick a scan when the control
+            // center's device count becomes visible.
+            onControlCenterOpenChanged: {
+                if (controlCenterOpen)
+                    BluetoothService.refreshDevices();
+            }
+            onWifiToggleRequested: ConnectivityService.toggleWifi()
+            onBluetoothToggleRequested: BluetoothService.toggleRadio()
             onNotificationsRequested: {
                 if (settings.open)
                     settings.closeSettings();
@@ -979,10 +1199,24 @@ Scope {
                     workspaceManager.closeManager();
                 if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open)
                     root.closePowerUi();
+                if (centerBar.controlCenterOpen)
+                    centerBar.closeControlCenter();
 
                 sidePanel.selectLaunchPage("notifications");
                 if (!sidePanel.open)
                     sidePanel.toggle();
+            }
+            onControlCenterRequested: {
+                if (settings.open)
+                    settings.closeSettings();
+                if (workspaceManager.open)
+                    workspaceManager.closeManager();
+                if (sidePanel.open)
+                    sidePanel.closePanel();
+                if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open)
+                    root.closePowerUi();
+
+                centerBar.toggleControlCenter();
             }
         }
 
@@ -1036,7 +1270,10 @@ Scope {
         workspaceWindowDragEnabled: root.workspaceWindowDragEnabled
         tileSwapTargetMode: root.tileSwapTargetMode
         motionLevel: root.motionLevel
+        barResizeDuration: root.barResizeDuration
+        modalEnterDuration: root.modalEnterDuration
         hyprlandCursorNoWarps: root.hyprlandCursorNoWarps
+        lidCloseAction: root.lidCloseAction
         cursorSize: root.cursorSize
         weatherVideoEnabled: root.weatherVideoEnabled
         weatherVideoModes: root.weatherVideoModes
@@ -1097,8 +1334,18 @@ Scope {
         onMotionLevelSelected: function(level) {
             root.motionLevel = level;
         }
+        onBarResizeDurationSelected: function(duration) {
+            root.barResizeDuration = root.clamp(duration, 0, 400);
+        }
+        onModalEnterDurationSelected: function(duration) {
+            root.modalEnterDuration = root.clamp(duration, 0, 400);
+        }
         onHyprlandCursorNoWarpsSelected: function(enabled) {
             root.hyprlandCursorNoWarps = enabled;
+        }
+        onLidCloseActionSelected: function(action) {
+            if (root.validLidCloseAction(action))
+                root.lidCloseAction = action;
         }
         onCursorSizeSelected: function(size) {
             root.cursorSize = root.clamp(Math.round(size / 2) * 2, 16, 48);
@@ -1113,7 +1360,7 @@ Scope {
             root.setWeatherVideoPath(kind, path);
         }
         onSettingsStateChanged: function(tab, expandedKind) {
-            root.selectedSettingsTab = root.clamp(tab, 0, 4);
+            root.selectedSettingsTab = root.clamp(tab, 0, 5);
             root.expandedWeatherVideoKind = expandedKind;
         }
         onEnglishInputFocusChanged: function(focused) { root.setQuickshellInputFocused(focused); }
@@ -1142,30 +1389,9 @@ Scope {
         titleFamily: theme.titleFamily
         textSize: theme.textSize
         barRadius: theme.barRadius
-        weatherVideoEnabled: root.weatherVideoEnabled
-        weatherVideoModes: root.weatherVideoModes
-        weatherVideoPaths: root.weatherVideoPaths
-        dynamicAccentMode: root.dynamicAccentMode
-        dynamicAccentBaseColor: root.dynamicAccentBaseColor
-        wallpaperTransitionType: root.wallpaperTransitionType
-        wallpaperTransitionDuration: root.wallpaperTransitionDuration
-        wallpaperTransitionFps: root.wallpaperTransitionFps
         selectedLaunchPage: root.sidePanelSelectedLaunchPage
-        wallpaperDir: root.sidePanelWallpaperDir
-        wallpaperViewMode: root.sidePanelWallpaperViewMode
-        favoriteWallpapers: root.favoriteWallpapers
-        onWallpaperSelected: function(path) {
-            root.lastWallpaperPath = path;
-            root.dynamicAccentWallpaperPath = path;
-            root.sampleDynamicAccent(path);
-        }
-        onWallpaperFavoritesSelected: function(paths) {
-            root.setFavoriteWallpapers(paths);
-        }
-        onPanelStateChanged: function(page, dir, viewMode) {
+        onPanelStateChanged: function(page) {
             root.sidePanelSelectedLaunchPage = page;
-            root.sidePanelWallpaperDir = dir;
-            root.sidePanelWallpaperViewMode = viewMode;
         }
         onSettingsRequested: {
             if (workspaceManager.open)
@@ -1196,17 +1422,108 @@ Scope {
 
             powerLaunchpad.toggle();
         }
-        onNotificationReceived: function(notification) {
+        onEnglishInputFocusChanged: function(focused) { root.setQuickshellInputFocused(focused); }
+    }
+
+    // The weather video settings live in Settings but are read by
+    // WeatherService.videoSource(), so they are pushed across here rather than
+    // threaded through whichever surface happens to draw the video.
+    Binding {
+        target: WeatherService
+        property: "videoEnabled"
+        value: root.weatherVideoEnabled
+    }
+
+    Binding {
+        target: WeatherService
+        property: "videoModes"
+        value: root.weatherVideoModes
+    }
+
+    Binding {
+        target: WeatherService
+        property: "videoPaths"
+        value: root.weatherVideoPaths
+    }
+
+    // Wallpaper transitions and the accent sampling mode are Settings state,
+    // but WallpaperService is what runs awww and the palette preview.
+    Binding {
+        target: WallpaperService
+        property: "accentMode"
+        value: root.dynamicAccentMode
+    }
+
+    Binding {
+        target: WallpaperService
+        property: "accentBaseColor"
+        value: root.dynamicAccentBaseColor
+    }
+
+    Binding {
+        target: WallpaperService
+        property: "transitionType"
+        value: root.wallpaperTransitionType
+    }
+
+    Binding {
+        target: WallpaperService
+        property: "transitionDuration"
+        value: root.wallpaperTransitionDuration
+    }
+
+    Binding {
+        target: WallpaperService
+        property: "transitionFps"
+        value: root.wallpaperTransitionFps
+    }
+
+    // Favourites are bound in but never written back directly - the service
+    // asks with favoritesEdited and this file owns the settings file.
+    Binding {
+        target: WallpaperService
+        property: "favorites"
+        value: root.favoriteWallpapers
+    }
+
+    Connections {
+        function onApplied(path) {
+            root.lastWallpaperPath = path;
+            root.dynamicAccentWallpaperPath = path;
+            root.sampleDynamicAccent(path);
+        }
+
+        function onFavoritesEdited(paths) {
+            root.setFavoriteWallpapers(paths);
+        }
+
+        // `dir` and `viewMode` are driven by the browser itself, so they are
+        // mirrored out for persistence rather than bound in (a Binding would
+        // fight loadDir()). The restore side lives in the settings loader.
+        function onDirChanged() {
+            root.sidePanelWallpaperDir = WallpaperService.dir;
+        }
+
+        function onViewModeChanged() {
+            root.sidePanelWallpaperViewMode = WallpaperService.viewMode;
+        }
+
+        target: WallpaperService
+    }
+
+    Connections {
+        function onNotificationReceived(notification) {
             notificationToast.enqueue(notification);
         }
-        onEnglishInputFocusChanged: function(focused) { root.setQuickshellInputFocused(focused); }
+
+        target: NotificationService
     }
 
     NotificationToast {
         id: notificationToast
 
         anchorWindow: center
-        notifications: sidePanel.trackedNotifications
+        notifications: NotificationService.tracked
         backgroundColor: theme.backgroundLevelAColor
         backgroundColorAlt: theme.backgroundLevelBColor
         borderColor: theme.borderColor
@@ -1326,6 +1643,17 @@ Scope {
         tileSwapTargetMode: root.tileSwapTargetMode
         motionLevel: root.motionLevel
         onEnglishInputRequested: root.ensureEnglishInput()
+    }
+
+    Connections {
+        target: lockScreen
+
+        function onLockEngagedThisCycleChanged() {
+            if (root.lidSuspendPending && lockScreen.lockEngagedThisCycle) {
+                root.lidSuspendPending = false;
+                root.suspendSystem();
+            }
+        }
     }
 
     LockScreen {

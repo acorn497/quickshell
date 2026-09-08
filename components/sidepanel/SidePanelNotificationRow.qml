@@ -9,9 +9,9 @@ Rectangle {
     readonly property var notifications: groupData && groupData.notifications ? groupData.notifications : []
     readonly property var primaryNotification: notifications.length > 0 ? notifications[0] : null
     readonly property bool grouped: notifications.length > 1
-    readonly property bool expanded: grouped && panel.notificationGroupExpanded(groupData.key)
-    readonly property string bodyText: primaryNotification ? panel.cleanNotificationText(primaryNotification.body) : ""
-    readonly property var visibleActions: panel.visibleNotificationActions(primaryNotification)
+    readonly property bool expanded: grouped && NotificationService.groupExpanded(groupData.key)
+    readonly property string bodyText: primaryNotification ? NotificationService.cleanText(primaryNotification.body) : ""
+    readonly property var visibleActions: NotificationService.visibleActions(primaryNotification)
     readonly property bool hasActions: visibleActions.length > 0
 
     height: notificationContent.implicitHeight + Tokens.padRow * 2
@@ -28,7 +28,7 @@ Rectangle {
         hoverEnabled: true
         cursorShape: notificationRow.grouped ? Qt.PointingHandCursor : Qt.ArrowCursor
         acceptedButtons: notificationRow.grouped ? Qt.LeftButton : Qt.NoButton
-        onClicked: panel.toggleNotificationGroup(notificationRow.groupData.key)
+        onClicked: NotificationService.toggleGroup(notificationRow.groupData.key)
     }
 
     Column {
@@ -170,7 +170,7 @@ Rectangle {
 
                         anchors.centerIn: parent
                         width: Math.max(0, parent.width - Tokens.space3)
-                        text: panel.notificationActionText(modelData)
+                        text: NotificationService.actionText(modelData)
                         color: panel.textColor
                         font.family: panel.textFamily
                         font.pixelSize: Tokens.textCaption

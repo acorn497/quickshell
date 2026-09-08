@@ -49,7 +49,7 @@ Column {
                 spacing: Tokens.space2
 
                 Repeater {
-                    model: panel.notificationGroups(notifications)
+                    model: NotificationService.groups(notifications)
 
                     SidePanelNotificationRow {
                         width: notificationList.width

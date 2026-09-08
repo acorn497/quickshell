@@ -26,7 +26,10 @@ PopupWindow {
     signal workspaceWindowDragSelected(bool enabled)
     signal tileSwapTargetModeSelected(string mode)
     signal motionLevelSelected(string level)
+    signal barResizeDurationSelected(int duration)
+    signal modalEnterDurationSelected(int duration)
     signal hyprlandCursorNoWarpsSelected(bool enabled)
+    signal lidCloseActionSelected(string action)
     signal cursorSizeSelected(int size)
     signal weatherVideoEnabledSelected(bool enabled)
     signal weatherVideoModeSelected(string kind, string mode)
@@ -89,13 +92,24 @@ PopupWindow {
     property bool workspaceWindowDragEnabled: true
     property string tileSwapTargetMode: "overlap"
     property string motionLevel: "standard"
+    // 0 means "auto": follow the motionLevel-derived default computed in
+    // shell.qml. >0 is an explicit override in ms, set via the Compositor
+    // tab's Expand/Collapse and Entrance speed sliders.
+    property int barResizeDuration: 0
+    property int pendingBarResizeDuration: barResizeDuration
+    property int modalEnterDuration: 0
+    property int pendingModalEnterDuration: modalEnterDuration
     property bool hyprlandCursorNoWarps: true
+    property string lidCloseAction: "suspend"
     property int cursorSize: 24
     property int pendingCursorSize: cursorSize
     property bool weatherVideoEnabled: true
     property var weatherVideoModes: ({})
     property var weatherVideoPaths: ({})
     property string expandedWeatherVideoKind: ""
+
+    onBarResizeDurationChanged: pendingBarResizeDuration = barResizeDuration
+    onModalEnterDurationChanged: pendingModalEnterDuration = modalEnterDuration
 
     readonly property var dynamicAccentBaseOptions: ["#1F2A24", "#202A36", "#302638", "#382A24"]
 
@@ -124,6 +138,14 @@ PopupWindow {
         {
             "icon": "keyboard",
             "label": "Keyboard"
+        },
+        {
+            "icon": "layers",
+            "label": "Compositor"
+        },
+        {
+            "icon": "image",
+            "label": "Wallpaper"
         }
     ]
     readonly property var weatherVideoOptions: [
@@ -190,6 +212,24 @@ PopupWindow {
             "label": "Fast",
             "value": "fast",
             "width": 54
+        }
+    ]
+    readonly property var lidCloseActionOptions: [
+        {
+            "label": "Sleep",
+            "value": "suspend"
+        },
+        {
+            "label": "Lock & Sleep",
+            "value": "lock-suspend"
+        },
+        {
+            "label": "Display Off",
+            "value": "display-off"
+        },
+        {
+            "label": "Nothing",
+            "value": "none"
         }
     ]
     readonly property var swapTargetOptions: [
@@ -475,6 +515,39 @@ PopupWindow {
         cursorSizeProcess.exec([Quickshell.shellDir + "/scripts/set-cursor-size.sh", String(value)]);
     }
 
+    // Expand/collapse (CenterBar resize) and entrance (modal open) speed:
+    // "enabled" flips between the auto (0, motionLevel-derived) value shell.qml
+    // computes and an explicit override, seeded from whatever Tokens is
+    // currently showing so the slider doesn't jump on toggle. Slider drag
+    // buffers into pending* and commits on release, same split as Cursor Size.
+    function setBarResizeDurationEnabled(enabled) {
+        pendingBarResizeDuration = enabled ? (barResizeDuration > 0 ? barResizeDuration : Tokens.durBarResize) : 0;
+        barResizeDurationSelected(pendingBarResizeDuration);
+    }
+
+    function setBarResizeDurationFromPosition(x, width) {
+        const ratio = Math.max(0, Math.min(1, x / width));
+        pendingBarResizeDuration = Math.max(80, Math.min(400, Math.round(80 + ratio * 320)));
+    }
+
+    function commitBarResizeDuration() {
+        barResizeDurationSelected(pendingBarResizeDuration);
+    }
+
+    function setModalEnterDurationEnabled(enabled) {
+        pendingModalEnterDuration = enabled ? (modalEnterDuration > 0 ? modalEnterDuration : Tokens.durModalEnter) : 0;
+        modalEnterDurationSelected(pendingModalEnterDuration);
+    }
+
+    function setModalEnterDurationFromPosition(x, width) {
+        const ratio = Math.max(0, Math.min(1, x / width));
+        pendingModalEnterDuration = Math.max(100, Math.min(400, Math.round(100 + ratio * 300)));
+    }
+
+    function commitModalEnterDuration() {
+        modalEnterDurationSelected(pendingModalEnterDuration);
+    }
+
     function settingsContentHeight() {
         return settingsPageLoader.item ? settingsPageLoader.item.implicitHeight : 1;
     }
@@ -519,6 +592,10 @@ PopupWindow {
     function setHyprlandCursorNoWarps(enabled) {
         hyprlandCursorNoWarpsSelected(enabled);
         applyHyprlandCursorNoWarps(enabled);
+    }
+
+    function setLidCloseAction(action) {
+        lidCloseActionSelected(action);
     }
 
     function toggle() {
@@ -632,15 +709,59 @@ PopupWindow {
         }
     }
 
+    Component {
+        id: wallpaperPageComponent
+
+        SettingsWallpaperPage {
+            settings: settingsRootContext
+        }
+    }
+
+    Component {
+        id: compositorPageComponent
+
+        SettingsCompositorPage {
+            settings: settingsRootContext
+        }
+    }
+
     Rectangle {
         id: panel
 
         anchors.fill: parent
         opacity: settings.contentOpacity
+        // Same 0.985 -> 1 pop as PowerLaunchpad/WorkspaceManager/
+        // PowerConfirmation, so the settings popup doesn't read as flatter
+        // than every other overlay in the shell.
+        scale: settings.open ? 1 : 0.985
         radius: settings.barRadius
         color: settings.backgroundColor
         border.color: settings.borderColor
         border.width: Tokens.borderThick
+
+        // Plain NumberAnimation, not *Animator (measured 2026-09-01): grim-burst
+        // sampling a fixed patch of this popup on open showed the opacity jump
+        // straight from background to the fully-settled value inside a single
+        // ~20ms gap and then hold flat for the rest of durModalEnter, i.e.
+        // OpacityAnimator/ScaleAnimator snap instead of interpolating here.
+        // The identical Animator pattern ramps correctly frame-by-frame on
+        // PowerLaunchpad (a PanelWindow/layer-surface, verified with the same
+        // method), so this is specific to this PopupWindow's xdg-popup
+        // surface not having a render-thread node ready in time on map.
+        // NumberAnimation runs on the GUI thread and actually animates.
+        Behavior on opacity {
+            NumberAnimation {
+                duration: settings.open ? Tokens.durModalEnter : Tokens.durMedium
+                easing.type: settings.open ? Tokens.easeStandard : Tokens.easeExit
+            }
+        }
+
+        Behavior on scale {
+            NumberAnimation {
+                duration: settings.open ? Tokens.durModalEnter : Tokens.durMedium
+                easing.type: settings.open ? Tokens.easeStandard : Tokens.easeExit
+            }
+        }
 
         Rectangle {
             height: 1
@@ -809,7 +930,7 @@ PopupWindow {
                     width: settingsContentScroll.availableWidth
                     height: (item ? item.implicitHeight : 1) + 18
                     active: true
-                    sourceComponent: settings.selectedSettingsTab === 0 ? appearancePageComponent : settings.selectedSettingsTab === 1 ? workspacePageComponent : settings.selectedSettingsTab === 2 ? sidebarPageComponent : settings.selectedSettingsTab === 3 ? systemPageComponent : keybindingsPageComponent
+                    sourceComponent: settings.selectedSettingsTab === 0 ? appearancePageComponent : settings.selectedSettingsTab === 1 ? workspacePageComponent : settings.selectedSettingsTab === 2 ? sidebarPageComponent : settings.selectedSettingsTab === 3 ? systemPageComponent : settings.selectedSettingsTab === 4 ? keybindingsPageComponent : settings.selectedSettingsTab === 5 ? compositorPageComponent : wallpaperPageComponent
 
                     Binding {
                         target: settingsPageLoader.item
@@ -823,10 +944,4 @@ PopupWindow {
         }
     }
 
-    Behavior on contentOpacity {
-        NumberAnimation {
-            duration: 160
-            easing.type: Easing.OutCubic
-        }
-    }
 }

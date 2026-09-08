@@ -6,8 +6,8 @@ Rectangle {
 
     property var panel
     property var notification
-    readonly property string bodyText: notification ? panel.cleanNotificationText(notification.body) : ""
-    readonly property var visibleActions: panel.visibleNotificationActions(notification)
+    readonly property string bodyText: notification ? NotificationService.cleanText(notification.body) : ""
+    readonly property var visibleActions: NotificationService.visibleActions(notification)
     readonly property bool hasActions: visibleActions.length > 0
 
     height: notificationChildContent.implicitHeight + Tokens.padRow * 2
@@ -106,7 +106,7 @@ Rectangle {
 
                         anchors.centerIn: parent
                         width: Math.max(0, parent.width - Tokens.space2)
-                        text: panel.notificationActionText(modelData)
+                        text: NotificationService.actionText(modelData)
                         color: panel.textColor
                         font.family: panel.textFamily
                         font.pixelSize: Tokens.textCaption

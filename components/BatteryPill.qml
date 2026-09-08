@@ -82,15 +82,13 @@ Rectangle {
                 tooltipTextColor: battery.textColor
                 tooltipTextFamily: battery.textFamily
                 height: 24
-                barResizeDuration: 180
+                barResizeDuration: Tokens.durBarCollapse
                 anchors.verticalCenter: parent.verticalCenter
             }
         }
 
         Text {
-            width: 26
             anchors.verticalCenter: parent.verticalCenter
-            horizontalAlignment: Text.AlignRight
             text: battery.displayedPercentage + "%"
             color: battery.levelColor
             font.family: battery.textFamily

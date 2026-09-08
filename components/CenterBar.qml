@@ -4,6 +4,19 @@ Rectangle {
     id: centerBar
 
     signal notificationsRequested()
+    signal controlCenterRequested()
+    signal wifiToggleRequested()
+    signal bluetoothToggleRequested()
+
+    // Expanded state and geometry. Callers close other popups and flip
+    // this before/after calling toggleControlCenter() (see shell.qml).
+    property bool controlCenterOpen: false
+    // Screen-derived caps so the expanded panel never exceeds the monitor;
+    // shell.qml binds these from center.screen.
+    property int maxExpandedWidth: Tokens.controlCenterWidth
+    property int maxExpandedHeight: Tokens.controlCenterHeight
+    readonly property int expandedWidth: Math.min(Tokens.controlCenterWidth, maxExpandedWidth)
+    readonly property int expandedHeight: Math.min(Tokens.controlCenterHeight, maxExpandedHeight)
 
     property color backgroundColor: "#80202A20"
     property color borderColor: "#33FFFFFF"
@@ -11,10 +24,19 @@ Rectangle {
     property color mutedTextColor: "#A7B49F"
     property color accentColor: "#8FEA63"
     property string textFamily: "SF Pro Text"
+    property string titleFamily: "Google Sans"
     property int textSize: Tokens.textBodyLarge
     property int barRadius: Tokens.radiusBar
     property color segmentColor: "#1A9BEF7D"
     property color warningColor: "#F26D6D"
+    // Palette for the expanded control-center body (tiles, toggle rows);
+    // the header row above uses the props above instead.
+    property color softBorderColor: "#22FFFFFF"
+    property color cardColor: "#2F596351"
+    property color activeFillColor: "#52D8E7B0"
+    property color offFillColor: "#28FFFFFF"
+    property color secondaryAccentColor: "#78E6B0"
+    property color tertiaryAccentColor: "#D7A6FF"
     property real batteryPercentage: 100
     property bool batteryPresent: true
     property bool batteryCharging: false
@@ -24,16 +46,107 @@ Rectangle {
     property real contentLeftPadding: Tokens.space3
     property real contentRightPadding: Tokens.space3
 
+    // ---- Control center (expanded body) data pass-through ------------------
+    // sourced from sidePanel (a per-instance PopupWindow, not a singleton) so
+    // it has to be threaded through shell.qml -> CenterBar -> ControlCenter.
+    // System metrics and Pipewire are Quickshell singletons/services and are
+    // read directly inside ControlCenter.qml instead - no plumbing needed.
+    property bool weatherAvailable: false
+    property string weatherTemperatureText: ""
+    property string weatherSummary: ""
+    property string weatherLocation: ""
+    property string weatherIconName: "cloud"
+    property bool wifiEnabled: false
+    property bool wifiConnected: false
+    property string wifiStatusText: "Checking"
+    property bool bluetoothEnabled: false
+    property bool bluetoothAvailable: true
+    property string bluetoothStatusText: "Checking"
+    property var bluetoothDevices: []
+    // MediaVinyl already resolves "prefer Spotify, else whatever is playing"
+    // for the collapsed header disc; reuse that instead of re-implementing
+    // player selection here.
+    readonly property var mprisPlayer: mediaVinyl.player
+
+    // Expanding and collapsing run on different curves and durations, but a
+    // Behavior reads its animation's duration/easing at the instant the
+    // animation starts. Binding those to controlCenterOpen would put them in
+    // an unordered race with the width/height bindings the same flag drives,
+    // so the direction is published here first, imperatively, and every
+    // transition-timing binding below reads this instead.
+    property bool expanding: false
+
+    // Stage offsets for the transition, expressed as fractions of the bar's
+    // own resize so retuning durBarResize (or overriding it from Settings >
+    // Compositor) keeps the choreography proportional.
+    readonly property int headerExitDuration: Math.round(Tokens.durBarExpand * 0.45)
+    readonly property int bodyEnterDelay: Math.round(Tokens.durBarExpand * 0.4)
+    readonly property int bodyEnterDuration: Tokens.durBarExpand - bodyEnterDelay
+    readonly property int bodyExitDuration: Math.round(Tokens.durBarCollapse * 0.5)
+    readonly property int headerReturnDelay: Math.round(Tokens.durBarCollapse * 0.55)
+    readonly property int headerReturnDuration: Math.round(Tokens.durBarCollapse * 0.6)
+
+    function setControlCenterOpen(open) {
+        if (open === controlCenterOpen)
+            return;
+
+        expanding = open;
+        controlCenterOpen = open;
+    }
+
+    function toggleControlCenter() {
+        setControlCenterOpen(!controlCenterOpen);
+    }
+
+    function closeControlCenter() {
+        setControlCenterOpen(false);
+    }
+
+    // Gates SystemMetrics' polling Timer - it stays dormant while the
+    // control center is collapsed.
+    Binding {
+        target: SystemMetrics
+        property: "active"
+        value: centerBar.controlCenterOpen
+    }
+
     anchors.horizontalCenter: parent.horizontalCenter
-    width: Math.ceil(contentRow.implicitWidth + contentLeftPadding + contentRightPadding)
-    height: parent.height
+    width: controlCenterOpen ? expandedWidth : Math.ceil(contentRow.implicitWidth + contentLeftPadding + contentRightPadding)
+    height: controlCenterOpen ? expandedHeight : Tokens.barHeight
     radius: barRadius
     color: backgroundColor
     border.width: Tokens.borderThin + 0.5
     border.color: borderColor
 
+    // Both dimensions on one curve, so the panel reads as a single surface
+    // inflating rather than two edges racing each other. Only the expansion
+    // carries the overshoot: applied to a collapse it would dip the bar
+    // narrower/shorter than the header row it is settling back around, and
+    // contentRow is not clipped, so the clock and battery would briefly hang
+    // past the rounded edge. A collapse (and any idle width change while
+    // collapsed) gets the plain decelerate instead.
     Behavior on width {
-        NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+        NumberAnimation {
+            duration: centerBar.expanding ? Tokens.durBarExpand : Tokens.durBarCollapse
+            easing.type: centerBar.expanding ? Tokens.easeEmphasis : Tokens.easeStandard
+            easing.overshoot: Tokens.overshootBar
+        }
+    }
+
+    Behavior on height {
+        NumberAnimation {
+            duration: centerBar.expanding ? Tokens.durBarExpand : Tokens.durBarCollapse
+            easing.type: centerBar.expanding ? Tokens.easeEmphasis : Tokens.easeStandard
+            easing.overshoot: Tokens.overshootBar
+        }
+    }
+
+    // Sits behind contentRow so its children's own MouseAreas still win
+    // inside their bounds; anywhere else on the bar (padding, gaps, the
+    // expanded placeholder area below) toggles the control center.
+    MouseArea {
+        anchors.fill: parent
+        onClicked: centerBar.controlCenterRequested()
     }
 
     Row {
@@ -41,8 +154,37 @@ Rectangle {
 
         anchors.left: parent.left
         anchors.leftMargin: centerBar.contentLeftPadding
-        anchors.verticalCenter: parent.verticalCenter
+        anchors.top: parent.top
+        // Pinned to the collapsed bar's vertical center regardless of the
+        // rectangle's overall height, so the header row doesn't drift when
+        // the control center expands downward.
+        anchors.topMargin: Math.round((Tokens.barHeight - contentRow.implicitHeight) / 2)
         spacing: Tokens.space2
+        // The expanded body reuses this same 44px header band, so the
+        // collapsed-only controls (notifications, clock, media disc,
+        // battery) fade out and stop accepting input rather than sitting
+        // underneath/behind the control center content.
+        opacity: centerBar.controlCenterOpen ? 0 : 1
+        enabled: !centerBar.controlCenterOpen
+
+        // Staged against the bar's resize rather than sharing its duration:
+        // on open the header clears out well before the body arrives, on
+        // close it waits until the bar is nearly back to size. Running both
+        // fades over the full resize (as this did) leaves header and body
+        // sitting at ~50% each in the same 44px band for the middle of the
+        // transition, which reads as a double exposure.
+        Behavior on opacity {
+            SequentialAnimation {
+                PauseAnimation {
+                    duration: centerBar.expanding ? 0 : centerBar.headerReturnDelay
+                }
+
+                NumberAnimation {
+                    duration: centerBar.expanding ? centerBar.headerExitDuration : centerBar.headerReturnDuration
+                    easing.type: Tokens.easeStandard
+                }
+            }
+        }
 
         NotificationButton {
             hoverColor: centerBar.segmentColor
@@ -65,7 +207,7 @@ Rectangle {
             tooltipBorderColor: centerBar.borderColor
             tooltipTextColor: centerBar.textColor
             tooltipTextFamily: centerBar.textFamily
-            barResizeDuration: 180
+            barResizeDuration: Tokens.durBarCollapse
             anchors.verticalCenter: parent.verticalCenter
         }
 
@@ -78,7 +220,7 @@ Rectangle {
             tooltipBorderColor: centerBar.borderColor
             tooltipTextColor: centerBar.textColor
             tooltipTextFamily: centerBar.textFamily
-            barResizeDuration: 180
+            barResizeDuration: Tokens.durBarCollapse
             anchors.verticalCenter: parent.verticalCenter
         }
 
@@ -90,11 +232,10 @@ Rectangle {
             id: clockDateGroup
 
             anchors.verticalCenter: parent.verticalCenter
-            spacing: Tokens.space0
+            spacing: Tokens.space1
 
             Clock {
                 fixedWidth: true
-                rightPadding: Tokens.space1
                 anchors.verticalCenter: parent.verticalCenter
                 horizontalAlignment: Text.AlignRight
                 format: "hh:mm"
@@ -114,12 +255,8 @@ Rectangle {
             DateText {
                 id: dateText
 
-                leftPadding: Tokens.space0
-                rightPadding: Tokens.space0
                 anchors.verticalCenter: parent.verticalCenter
-                horizontalAlignment: Text.AlignHCenter
                 format: "dddd, MM/dd"
-                fixedWeekdayWidth: true
                 textColor: centerBar.textColor
                 textFamily: centerBar.textFamily
                 textSize: Tokens.textBody
@@ -163,6 +300,136 @@ Rectangle {
             textFamily: centerBar.textFamily
         }
 
+    }
+
+    // Space that opens up below the header row as the bar expands. Clipped
+    // and zero-height while collapsed so it never intercepts pointer input
+    // outside the bar's own rectangle. The inset snaps between 0 and 44
+    // rather than sliding, so the control center's content doesn't
+    // additionally rise from below the header band on open - it's already
+    // revealed by the header's own opacity fade and the bar's width/height
+    // growth, and animating the inset on top of that was a second,
+    // redundant motion.
+    Item {
+        id: bodyViewport
+
+        // Snapped, but not at the same moment in both directions. On close
+        // the bar is still near full height when controlCenterOpen flips, so
+        // insetting immediately drops the still-opaque body 44px in a single
+        // frame and shears its bottom off against the bar's edge. Held at 0
+        // until the body has finished fading instead. Opening needs no such
+        // delay: the body sits at opacity 0 until bodyEnterDelay, long after
+        // the inset has settled.
+        property real topInset: centerBar.controlCenterOpen ? 0 : Tokens.barHeight
+
+        anchors.top: parent.top
+        anchors.topMargin: topInset
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        visible: height > 0
+        clip: true
+
+        Behavior on topInset {
+            SequentialAnimation {
+                PauseAnimation {
+                    duration: centerBar.expanding ? 0 : centerBar.bodyExitDuration
+                }
+
+                // Sets the target outright - the inset must not interpolate,
+                // only wait its turn.
+                PropertyAction {
+                }
+            }
+        }
+
+        ControlCenter {
+            // Laid out once at the final size and revealed by the viewport's
+            // clip instead of filling a container that is still animating:
+            // the three columns are fractions of their parent's width, so
+            // tracking the growing bar relayouts the whole body - and
+            // re-elides every label in it - on every frame of the resize.
+            // Centred horizontally to match the bar's own centre anchor so
+            // the reveal opens outward from the middle.
+            x: Math.round((bodyViewport.width - width) / 2)
+            y: 0
+            width: centerBar.expandedWidth
+            height: centerBar.expandedHeight - Tokens.barHeight
+            backgroundColor: centerBar.backgroundColor
+            borderColor: centerBar.borderColor
+            softBorderColor: centerBar.softBorderColor
+            textColor: centerBar.textColor
+            mutedTextColor: centerBar.mutedTextColor
+            accentColor: centerBar.accentColor
+            secondaryAccentColor: centerBar.secondaryAccentColor
+            tertiaryAccentColor: centerBar.tertiaryAccentColor
+            cardColor: centerBar.cardColor
+            activeFillColor: centerBar.activeFillColor
+            offFillColor: centerBar.offFillColor
+            warningColor: centerBar.warningColor
+            textFamily: centerBar.textFamily
+            titleFamily: centerBar.titleFamily
+            batteryPercentage: centerBar.batteryPercentage
+            batteryCharging: centerBar.batteryCharging
+            weatherAvailable: centerBar.weatherAvailable
+            weatherTemperatureText: centerBar.weatherTemperatureText
+            weatherSummary: centerBar.weatherSummary
+            weatherLocation: centerBar.weatherLocation
+            weatherIconName: centerBar.weatherIconName
+            wifiEnabled: centerBar.wifiEnabled
+            wifiConnected: centerBar.wifiConnected
+            wifiStatusText: centerBar.wifiStatusText
+            vpnActive: centerBar.networkStatusReady && centerBar.vpnActive
+            bluetoothEnabled: centerBar.bluetoothEnabled
+            bluetoothAvailable: centerBar.bluetoothAvailable
+            bluetoothStatusText: centerBar.bluetoothStatusText
+            bluetoothDevices: centerBar.bluetoothDevices
+            mprisPlayer: centerBar.mprisPlayer
+            // Enters slightly undersized so it settles into the panel with
+            // it rather than appearing already parked. Nothing binds to
+            // either property, so both are safe to animate.
+            opacity: centerBar.controlCenterOpen ? 1 : 0
+            scale: centerBar.controlCenterOpen ? 1 : 0.96
+            // The fade takes bodyExitDuration and the viewport now stays
+            // open under it for just as long, so without this the body would
+            // keep taking clicks while it is on its way out - and the header
+            // row underneath re-enables the moment the flag flips.
+            enabled: centerBar.controlCenterOpen
+            transformOrigin: Item.Center
+            onWifiToggleRequested: centerBar.wifiToggleRequested()
+            onBluetoothToggleRequested: centerBar.bluetoothToggleRequested()
+
+            // Held back until the panel has grown far enough to have room
+            // for it, then given the rest of the expansion to land. On close
+            // it leaves immediately and faster than the bar collapses, so
+            // the body is gone before the header comes back to the band it
+            // shares with it.
+            Behavior on opacity {
+                SequentialAnimation {
+                    PauseAnimation {
+                        duration: centerBar.expanding ? centerBar.bodyEnterDelay : 0
+                    }
+
+                    NumberAnimation {
+                        duration: centerBar.expanding ? centerBar.bodyEnterDuration : centerBar.bodyExitDuration
+                        easing.type: Tokens.easeStandard
+                    }
+                }
+            }
+
+            Behavior on scale {
+                SequentialAnimation {
+                    PauseAnimation {
+                        duration: centerBar.expanding ? centerBar.bodyEnterDelay : 0
+                    }
+
+                    NumberAnimation {
+                        duration: centerBar.expanding ? centerBar.bodyEnterDuration : centerBar.bodyExitDuration
+                        easing.type: Tokens.easeStandard
+                    }
+                }
+            }
+        }
     }
 
 }
