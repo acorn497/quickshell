@@ -19,10 +19,17 @@
   `hyprctl dispatch "hl.dsp.window.move({ workspace = 3, window = \"address:0x...\" })"`
 - Quickshell은 저장 시 라이브 리로드. 로그: `/run/user/1001/quickshell/by-id/*/log.log`.
   저장마다 `Reloading configuration...` → `Configuration Loaded` 쌍과 QML 에러 부재를 확인할 것.
-- UI 토글 테스트 (실제 키바인드와 동일 경로, 자유롭게 사용 가능):
+- UI 토글 테스트 (실제 키바인드와 동일 경로):
   `hyprctl eval 'hl.dispatch(hl.dsp.global("quickshell:workspace-manager"))'`
-  (`power-launchpad`, `settings` 등도 동일 패턴. `shell.qml`에서 이름 확인.)
+  (`settings`, `control-center` 등도 동일 패턴. `shell.qml`에서 이름 확인.)
+  팝업이 열려 있는 동안은 `HyprlandFocusGrab`이 키보드를 독점해 **사용자가 자기 터미널에 치는 키까지 팝업이 먹는다.** 한 번에 ~1.5초만 열고 즉시 닫을 것 — 수 초짜리 캡처 루프 금지.
+  ⚠️ **`power-launchpad` / `power-confirmation`은 이 목록에서 제외** — 아래 "위험 구역" 5번 참조.
 - 포인터 드래그/키 타이핑은 자동화 수단이 없음 — 해당 플로우는 코드 리뷰로 검증하고 사용자 육안 확인으로 넘길 것.
+- **팝업 스크린샷은 "열기 → sleep → grim → 닫기"를 반드시 한 번의 Bash 호출로 묶을 것.** 권한 프롬프트를 승인하려면 터미널에 포커스해야 하고, 그 순간 팝업이 닫혀 빈 화면이 찍힌다. 명령을 쪼개면 캡처는 반드시 실패한다. 여러 프레임 버스트도 같은 호출 안에서:
+  `hyprctl eval 'hl.dispatch(hl.dsp.global("quickshell:control-center"))' >/dev/null; sleep 2; grim -g "600,0 720x420" out.png; hyprctl eval 'hl.dispatch(hl.dsp.global("quickshell:control-center"))' >/dev/null`
+- **Qt는 `Behavior`가 소유한 애니메이션에 `finished`를 쏘지 않는다** (실측 2026-08-13: 단독 `NumberAnimation`은 1회 발화, 동일한 것을 `Behavior` 안에 넣으면 5회 실행 모두 0회. 보간 자체는 정상 동작). 따라서 애니메이션 완료를 시그널로 받아 다음 단계를 체이닝할 수 없다 — 1단계를 구동하는 것과 **같은 duration 프로퍼티**에 묶은 `Timer`를 쓰거나, 2단계를 `SequentialAnimation { PauseAnimation; ... }`으로 감쌀 것. (`LockScreen.qml`의 `retractAnim`이 Behavior가 아닌 명시적 애니메이션인 이유가 이것이다.)
+- **`PanelWindow.implicitHeight`를 애니메이션되는 값에 바인딩하지 말 것** (실측 2026-08-13). 레이어 서피스가 매 프레임 리사이즈되고, 새 버퍼가 도착하기 전까지 Hyprland가 직전 버퍼를 새 크기로 늘려 그려서 **바 안의 모든 콘텐츠가 애니메이션 내내 세로로 찌그러진다**. 정착 상태는 멀쩡해서 놓치기 쉽다. 서피스는 최대 크기로 한 번만 할당하고 안쪽 Item만 애니메이션할 것 — `mask`/`HyprlandWindow.visibleMask` Region이 포인터 입력과 블러 영역을 좁게 유지해준다 (`shell.qml`의 `PanelWindow { id: center }` 참조).
+- 애니메이션 중인 값에 바인딩된 프로퍼티에 **또 `Behavior`를 걸면** 매 프레임 재타겟되어 대략 한 duration만큼 늦게 정착한다. Behavior를 체이닝하는 대신 각각 이징된 소스들의 합으로 만들 것.
 - `hyprctl eval`은 반환값을 출력하지 않음(항상 "ok"). 값을 보려면 `error(tostring(...))`로 감싸면 에러 메시지에 실려 나옴.
 - `hl.dsp.window.move`는 `{ workspace = N, follow = false, window = "address:0x..." }` 외에 `{ direction = "l|r|u|d", window = ... }`도 지원 (실측 2026-08-12):
   방향 이동은 이웃 타일을 분할하며 재삽입되고 **창의 현재 행/열 쪽을 보존**, 같은 노드 안(형제 방향)으로는 **자리 교환**. 명시적 주소로 백그라운드 워크스페이스의 창도 포커스/워크스페이스 전환 없이 조작 가능.
@@ -34,6 +41,7 @@
 2. `WlSessionLockSurface.visible`을 읽거나 구독(바인딩/Connections/폴링)하면 **quickshell 자체가 세그폴트** (coredumpctl로 확인됨). `Image.status` 등 다른 프로퍼티 구독은 안전.
 3. 잠금 해제는 `sessionLock.locked = false`만 사용. `.unlock()` 호출은 런타임 "not a function" 에러.
 4. `LockScreen.qml`의 루트는 `Scope`이며 `WlSessionLock`의 직계 자식 id는 `WlSessionLockSurface` 내부에서 접근 불가 — 구조를 재편하지 말 것 (파일 상단 주석 참조).
+5. **`quickshell:power-launchpad` / `power-confirmation`을 디스패치하지 말 것** (2026-09-01, 실제로 사용자 세션이 잠김). PowerLaunchpad는 열릴 때 `selectedPowerIndex`가 0으로 리셋되고 `powerItems[0]`은 `requiresConfirmation: false`인 **Lock**이다. `Keys.onPressed`가 Enter/Return/**Space**로 선택 항목을 즉시 실행하고, 숫자 1~5도 바로 실행하며(1=Lock, 2=Sleep — 둘 다 확인 없음), 마우스 `onEntered`가 선택을 바꾼다. 포커스 그랩 때문에 사용자의 무심한 키 한 번이 그대로 잠금/절전으로 간다. **파워 메뉴 검증은 코드 리뷰로만.**
 
 ## 확립된 컨벤션
 
@@ -61,7 +69,6 @@
 ## 검증 체크리스트 (모든 수정 후)
 
 1. `qmllint <touched files>` — 현재 전 파일 클린 통과 상태를 유지할 것.
-2. quickshell 로그에서 리로드 성공 + QML 에러 부재 확인.
-3. `pgrep -x quickshell` — PID가 바뀌면 크래시된 것.
-4. 팝업류는 글로벌 디스패치로 실제 열고 닫기까지. 잠금화면은 3번까지만 하고 라이브 테스트는 사용자에게.
-5. Hyprland Lua 설정을 건드렸으면 `hyprctl reload` 후 `hyprctl configerrors` 확인.
+2. quickshell 로그에서 리로드 성공 + QML 에러 부재 확인. (크래시는 여기서 드러난다 — 리로드 쌍이 안 찍히거나 로그 디렉터리가 바뀐다. PID 대조는 불필요.)
+3. 팝업류는 글로벌 디스패치로 실제 열고 닫기까지. 잠금화면은 2번까지만 하고 라이브 테스트는 사용자에게.
+4. Hyprland Lua 설정을 건드렸으면 `hyprctl reload` 후 `hyprctl configerrors` 확인.

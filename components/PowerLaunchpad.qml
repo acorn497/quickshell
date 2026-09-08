@@ -249,7 +249,9 @@ PanelWindow {
         border.color: powerLaunchpad.borderColor
         border.width: Tokens.borderThick
         opacity: powerLaunchpad.contentOpacity
-        scale: powerLaunchpad.open ? 1 : 0.96
+        // 0.985 rather than 0.96: over an entrance this short each frame is a
+        // visible step, and a smaller travel keeps the per-frame jump subtle.
+        scale: powerLaunchpad.open ? 1 : 0.985
         clip: true
 
         Column {
@@ -352,16 +354,22 @@ PanelWindow {
         // `open` goes false (see `visible` above), before a close-direction
         // frame of this Behavior could ever render. Left in place since it's
         // shared with the open-direction animation via the open ? : ternary.
+        //
+        // Animators rather than NumberAnimations: these run on the render
+        // thread, so the entrance keeps interpolating even when the GUI thread
+        // is held up by another client. Nothing binds to this Rectangle's
+        // opacity/scale, so the Animators not publishing intermediate values
+        // back to the QML properties costs us nothing.
         Behavior on opacity {
-            NumberAnimation {
-                duration: Tokens.durMedium
+            OpacityAnimator {
+                duration: powerLaunchpad.open ? Tokens.durModalEnter : Tokens.durMedium
                 easing.type: powerLaunchpad.open ? Tokens.easeStandard : Tokens.easeExit
             }
         }
 
         Behavior on scale {
-            NumberAnimation {
-                duration: Tokens.durMedium
+            ScaleAnimator {
+                duration: powerLaunchpad.open ? Tokens.durModalEnter : Tokens.durMedium
                 easing.type: powerLaunchpad.open ? Tokens.easeStandard : Tokens.easeExit
             }
         }

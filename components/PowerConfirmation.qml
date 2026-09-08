@@ -142,7 +142,8 @@ PopupWindow {
         border.color: confirmation.borderColor
         border.width: Tokens.borderThick
         opacity: confirmation.contentOpacity
-        scale: confirmation.open ? 1 : 0.96
+        // Same 0.985 -> 1 pop as PowerLaunchpad/WorkspaceManager/Settings.
+        scale: confirmation.open ? 1 : 0.985
 
         Column {
             anchors.fill: parent
@@ -246,16 +247,23 @@ PopupWindow {
         // `open` goes false (see `visible` above), before a close-direction
         // frame of this Behavior could ever render. Left in place since it's
         // shared with the open-direction animation via the open ? : ternary.
+        // Entrance duration matches durModalEnter like every other overlay
+        // (was durMedium for both directions, which made this dialog's pop
+        // noticeably quicker/flatter than PowerLaunchpad/WorkspaceManager/
+        // Settings). Stays a plain NumberAnimation, not *Animator: this is
+        // also a PopupWindow and Settings' *Animator was measured snapping
+        // straight to the settled value on this window type instead of
+        // interpolating (see Settings.qml).
         Behavior on opacity {
             NumberAnimation {
-                duration: Tokens.durMedium
+                duration: confirmation.open ? Tokens.durModalEnter : Tokens.durMedium
                 easing.type: confirmation.open ? Tokens.easeStandard : Tokens.easeExit
             }
         }
 
         Behavior on scale {
             NumberAnimation {
-                duration: Tokens.durMedium
+                duration: confirmation.open ? Tokens.durModalEnter : Tokens.durMedium
                 easing.type: confirmation.open ? Tokens.easeStandard : Tokens.easeExit
             }
         }

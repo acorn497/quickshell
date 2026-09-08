@@ -1,0 +1,600 @@
+import QtQuick
+import Quickshell.Services.Pipewire
+
+// Body of the expanded control center: the area below CenterBar's header
+// row (that row fades out while open and this reclaims its 44px, see
+// CenterBar.qml). Three columns, sized as fractions of the approved mockup
+// (190:270:164 out of 624 content px) rather than fixed pixels so it
+// reflows when maxExpandedWidth shrinks on a smaller monitor.
+//
+// System metrics (CPU/memory/brightness) and Pipewire volume are Quickshell
+// singletons/services read directly here - only sidePanel-sourced data
+// (weather, Wi-Fi/Bluetooth status, per-instance state) comes in as
+// properties threaded through CenterBar, since sidePanel is a specific
+// instance rather than a globally reachable singleton.
+Item {
+    id: controlCenter
+
+    property color backgroundColor: "#80202A20"
+    property color borderColor: "#33FFFFFF"
+    property color softBorderColor: "#22FFFFFF"
+    property color textColor: "#E7ECD8"
+    property color mutedTextColor: "#A7B49F"
+    property color accentColor: "#8FEA63"
+    property color secondaryAccentColor: "#78E6B0"
+    property color tertiaryAccentColor: "#D7A6FF"
+    property color cardColor: "#2F596351"
+    property color activeFillColor: "#52D8E7B0"
+    property color offFillColor: "#28FFFFFF"
+    property color warningColor: "#F26D6D"
+    property string textFamily: "SF Pro Text"
+    property string titleFamily: "Google Sans"
+
+    property real batteryPercentage: 100
+    property bool batteryCharging: false
+
+    property bool weatherAvailable: false
+    property string weatherTemperatureText: ""
+    property string weatherSummary: ""
+    property string weatherLocation: ""
+    property string weatherIconName: "cloud"
+
+    property bool wifiEnabled: false
+    property bool wifiConnected: false
+    property string wifiStatusText: "Checking"
+    property bool vpnActive: false
+    property bool bluetoothEnabled: false
+    property bool bluetoothAvailable: true
+    property string bluetoothStatusText: "Checking"
+    property var bluetoothDevices: []
+
+    property var mprisPlayer: null
+    // UI-only for now: doesn't yet filter which player mprisPlayer resolves
+    // to (that's still MediaVinyl's own "prefer Spotify" pick). A real
+    // per-target switch needs Mpris.players exposed and threaded down.
+    property string playerTargetMode: "Spotify"
+
+    signal wifiToggleRequested()
+    signal bluetoothToggleRequested()
+
+    readonly property real leftColumnFraction: 190 / 624
+    readonly property real rightColumnFraction: 164 / 624
+
+    readonly property int bluetoothConnectedCount: {
+        let count = 0;
+        const devices = bluetoothDevices || [];
+        for (let i = 0; i < devices.length; i++) {
+            if (devices[i] && devices[i].connected)
+                count++;
+        }
+        return count;
+    }
+
+    readonly property var pwSink: Pipewire.defaultAudioSink
+    readonly property bool pwHasSink: pwSink && pwSink.audio
+    readonly property real pwVolume: pwHasSink ? Math.max(0, Math.min(1, pwSink.audio.volume)) : 0
+    readonly property bool pwMuted: pwHasSink && pwSink.audio.muted
+
+    function mixColor(a, b, t) {
+        return Qt.rgba(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, 1);
+    }
+
+    // Desaturated blend of accentColor toward mutedTextColor, used only for
+    // on/off state cues (Wi-Fi/Bluetooth/VPN). Keeps "this is on" visually
+    // distinct from the saturated accentColor/secondaryAccentColor/
+    // tertiaryAccentColor trio used for data fills (gauge major/minor arcs,
+    // sliders, player progress) so the same hue doesn't carry two meanings.
+    readonly property color stateColor: mixColor(accentColor, mutedTextColor, 0.5)
+
+    // SlidingClock takes an injected Date, not a live clock of its own -
+    // this Timer is that source (mirrors the collapsed header's own Clock).
+    property var nowTime: new Date()
+
+    Timer {
+        interval: 1000
+        running: true
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: controlCenter.nowTime = new Date()
+    }
+
+    Row {
+        id: bodyRow
+
+        anchors.fill: parent
+        anchors.margins: Tokens.padPanel
+        anchors.leftMargin: Tokens.space5
+        spacing: Tokens.space3
+
+        Column {
+            id: leftColumn
+
+            width: (bodyRow.width - bodyRow.spacing * 2) * controlCenter.leftColumnFraction
+            height: parent.height
+            spacing: Tokens.space3
+
+            // Tight (negative) spacing so the date reads as attached to the
+            // clock instead of floating at the column's default space3 gap -
+            // the 42px display font carries enough internal leading on its
+            // own that space0 alone still looks disconnected.
+            Column {
+                spacing: -Tokens.space1
+
+                SlidingClock {
+                    time: controlCenter.nowTime
+                    textColor: controlCenter.textColor
+                    mutedTextColor: controlCenter.mutedTextColor
+                    titleFamily: controlCenter.titleFamily
+                }
+
+                DateText {
+                    format: "dddd, MM/dd"
+                    textColor: controlCenter.mutedTextColor
+                    textFamily: controlCenter.textFamily
+                    textSize: Tokens.textBody
+                }
+            }
+
+            SettingsCard {
+                width: parent.width
+                height: Tokens.rowHeight + Tokens.space4
+                cardRadius: Tokens.radiusRow
+                fillColor: controlCenter.cardColor
+                strokeColor: controlCenter.softBorderColor
+                strokeWidth: Tokens.borderThin
+                visible: controlCenter.weatherAvailable
+
+                Row {
+                    anchors.fill: parent
+                    anchors.margins: Tokens.padRow
+                    spacing: Tokens.space2
+
+                    SvgIcon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        iconName: controlCenter.weatherIconName
+                        iconSize: Tokens.iconLarge
+                        iconColor: controlCenter.textColor
+                    }
+
+                    Column {
+                        width: parent.width - Tokens.iconLarge - parent.spacing
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: Tokens.space0
+
+                        Row {
+                            width: parent.width
+                            spacing: Tokens.space1
+
+                            Text {
+                                id: weatherTempText
+
+                                text: controlCenter.weatherTemperatureText
+                                color: controlCenter.textColor
+                                font.family: controlCenter.textFamily
+                                font.pixelSize: Tokens.textBody
+                                font.weight: Tokens.weightTitle
+                            }
+
+                            Text {
+                                width: parent.width - weatherTempText.implicitWidth - parent.spacing
+                                text: controlCenter.weatherSummary
+                                color: controlCenter.mutedTextColor
+                                font.family: controlCenter.textFamily
+                                font.pixelSize: Tokens.textCaption
+                                font.weight: Tokens.weightBody
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        Text {
+                            width: parent.width
+                            text: controlCenter.weatherLocation
+                            color: controlCenter.mutedTextColor
+                            font.family: controlCenter.textFamily
+                            font.pixelSize: Tokens.textCaption
+                            font.weight: Tokens.weightBody
+                            elide: Text.ElideRight
+                        }
+                    }
+                }
+            }
+
+            SettingsCard {
+                width: parent.width
+                height: Tokens.rowHeight + Tokens.space2
+                cardRadius: Tokens.radiusRow
+                fillColor: controlCenter.cardColor
+                strokeColor: controlCenter.softBorderColor
+                strokeWidth: Tokens.borderThin
+
+                Column {
+                    anchors.fill: parent
+                    anchors.margins: Tokens.padRow
+                    spacing: Tokens.space0
+
+                    Row {
+                        width: parent.width
+                        height: Tokens.textBody
+
+                        Text {
+                            width: parent.width - 70
+                            text: SystemMetrics.userName.length > 0 ? SystemMetrics.userName : "…"
+                            color: controlCenter.textColor
+                            font.family: controlCenter.textFamily
+                            font.pixelSize: Tokens.textBody
+                            font.weight: Tokens.weightEmphasis
+                            elide: Text.ElideRight
+                        }
+
+                        Text {
+                            width: 70
+                            text: "Hyprland"
+                            color: controlCenter.mutedTextColor
+                            font.family: controlCenter.textFamily
+                            font.pixelSize: Tokens.textCaption
+                            font.weight: Tokens.weightBody
+                            horizontalAlignment: Text.AlignRight
+                            elide: Text.ElideRight
+                        }
+                    }
+
+                    Text {
+                        width: parent.width
+                        text: SystemMetrics.uptimeText
+                        color: controlCenter.mutedTextColor
+                        font.family: controlCenter.textFamily
+                        font.pixelSize: Tokens.textCaption
+                        font.weight: Tokens.weightBody
+                        elide: Text.ElideRight
+                    }
+                }
+            }
+        }
+
+        Column {
+            id: centerColumn
+
+            width: bodyRow.width - leftColumn.width - rightColumn.width - bodyRow.spacing * 2
+            height: parent.height
+            spacing: Tokens.space2
+
+            SectionLabel {
+                text: "SYSTEM"
+                textColor: controlCenter.mutedTextColor
+                textFamily: controlCenter.textFamily
+            }
+
+            Row {
+                anchors.horizontalCenter: parent.horizontalCenter
+                spacing: Tokens.space5
+
+                CircularGauge {
+                    label: "CPU"
+                    majorValue: SystemMetrics.cpuTemp
+                    majorMax: 100
+                    majorSuffix: "°"
+                    minorValue: SystemMetrics.cpuLoad * 100
+                    minorMax: 100
+                    minorSuffix: "%"
+                    available: SystemMetrics.cpuAvailable
+                    diameter: Tokens.gaugeDiameter
+                    majorColor: controlCenter.tertiaryAccentColor
+                    minorColor: controlCenter.accentColor
+                    trackColor: controlCenter.borderColor
+                    textColor: controlCenter.textColor
+                    mutedTextColor: controlCenter.mutedTextColor
+                    textFamily: controlCenter.textFamily
+                    titleFamily: controlCenter.titleFamily
+                }
+
+                CircularGauge {
+                    label: "MEM"
+                    majorValue: SystemMetrics.memoryUsed * 100
+                    majorMax: 100
+                    majorSuffix: "%"
+                    minorValue: SystemMetrics.swapUsed * 100
+                    minorMax: 100
+                    minorSuffix: "%"
+                    available: SystemMetrics.memoryAvailable
+                    diameter: Tokens.gaugeDiameter
+                    majorColor: controlCenter.accentColor
+                    minorColor: controlCenter.secondaryAccentColor
+                    trackColor: controlCenter.borderColor
+                    textColor: controlCenter.textColor
+                    mutedTextColor: controlCenter.mutedTextColor
+                    textFamily: controlCenter.textFamily
+                    titleFamily: controlCenter.titleFamily
+                }
+            }
+
+            MediaLpPanel {
+                width: parent.width
+                player: controlCenter.mprisPlayer
+                textColor: controlCenter.textColor
+                mutedTextColor: controlCenter.mutedTextColor
+                accentColor: controlCenter.accentColor
+                softBorderColor: controlCenter.softBorderColor
+                cardColor: controlCenter.cardColor
+                textFamily: controlCenter.textFamily
+                playerTargetMode: controlCenter.playerTargetMode
+                onPlayerTargetToggled: controlCenter.playerTargetMode = controlCenter.playerTargetMode === "Spotify" ? "All" : "Spotify"
+            }
+        }
+
+        Column {
+            id: rightColumn
+
+            width: (bodyRow.width - bodyRow.spacing * 2) * controlCenter.rightColumnFraction
+            height: parent.height
+            spacing: Tokens.space3
+
+            Item {
+                width: parent.width
+                height: Tokens.controlLarge
+
+                VpnBadge {
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    active: controlCenter.vpnActive
+                    stateColor: controlCenter.stateColor
+                    mutedTextColor: controlCenter.mutedTextColor
+                    textColor: controlCenter.textColor
+                    textFamily: controlCenter.textFamily
+                }
+
+                BatteryGauge {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    percentage: controlCenter.batteryPercentage
+                    charging: controlCenter.batteryCharging
+                    textColor: controlCenter.textColor
+                    mutedTextColor: controlCenter.mutedTextColor
+                    warningColor: controlCenter.warningColor
+                    fillColor: controlCenter.accentColor
+                    textFamily: controlCenter.textFamily
+                }
+            }
+
+            ToggleRow {
+                width: parent.width
+                theme: controlCenter
+                iconName: controlCenter.wifiEnabled ? "wifi" : "wifi-off"
+                title: "Wi-Fi"
+                status: controlCenter.wifiStatusText
+                active: controlCenter.wifiEnabled
+                onToggled: controlCenter.wifiToggleRequested()
+            }
+
+            ToggleRow {
+                width: parent.width
+                theme: controlCenter
+                iconName: "bluetooth"
+                title: "Bluetooth"
+                status: controlCenter.bluetoothEnabled ? controlCenter.bluetoothConnectedCount + (controlCenter.bluetoothConnectedCount === 1 ? " device" : " devices") : "Off"
+                active: controlCenter.bluetoothEnabled
+                onToggled: controlCenter.bluetoothToggleRequested()
+            }
+
+            Row {
+                anchors.horizontalCenter: parent.horizontalCenter
+                spacing: Tokens.space5
+
+                VerticalSlider {
+                    iconName: controlCenter.pwMuted ? "volume-x" : "volume-2"
+                    value: controlCenter.pwVolume
+                    muted: controlCenter.pwMuted
+                    fillColor: controlCenter.accentColor
+                    trackColor: controlCenter.softBorderColor
+                    textColor: controlCenter.textColor
+                    textFamily: controlCenter.textFamily
+                    interactive: controlCenter.pwHasSink
+                    onMoved: function(v) {
+                        if (controlCenter.pwHasSink)
+                            controlCenter.pwSink.audio.volume = v;
+                    }
+                }
+
+                // Same color family as the volume slider above - both are
+                // "how much of this value is set", so they should read as
+                // the same kind of control and differ only by value, not by
+                // hue. tertiaryAccentColor stays reserved for gauge
+                // temperature instead of doing double duty here.
+                VerticalSlider {
+                    iconName: "sun"
+                    value: SystemMetrics.brightness
+                    fillColor: controlCenter.accentColor
+                    trackColor: controlCenter.softBorderColor
+                    textColor: controlCenter.textColor
+                    textFamily: controlCenter.textFamily
+                    interactive: SystemMetrics.brightnessAvailable
+                    onMoved: function(v) {
+                        SystemMetrics.setBrightness(v);
+                    }
+                }
+            }
+        }
+    }
+
+    // Read-only-looking but clickable row: icon badge + title/status. The
+    // card's own MouseArea owns the click so the whole row is a hit target -
+    // there is no separate switch control. `toggled` only requests the flip;
+    // actual state comes back down through `active` once the async
+    // wifi/bluetooth script resolves. On/off is legible from the icon tint,
+    // the badge fill density, and the status text color/title weight alone,
+    // so it still reads at a glance without a knob. The card shell itself
+    // (fill/stroke) stays in the same quiet, translucent language as the
+    // weather/session cards regardless of `active` - only the content
+    // inside signals state, so this row doesn't out-shout the rest of the
+    // panel just because it's on.
+    component ToggleRow: SettingsCard {
+        id: toggleRow
+
+        property var theme
+        property string iconName: ""
+        property string title: ""
+        property string status: ""
+        property bool active: false
+
+        signal toggled()
+
+        height: Tokens.rowHeight
+        cardRadius: Tokens.radiusRow
+        fillColor: toggleMouse.pressed ? Qt.darker(theme.cardColor, 1.08) : toggleMouse.containsMouse ? Qt.lighter(theme.cardColor, 1.12) : theme.cardColor
+        strokeColor: toggleMouse.containsMouse ? theme.stateColor : theme.softBorderColor
+        strokeWidth: Tokens.borderThin
+
+        Behavior on fillColor {
+            ColorAnimation { duration: Tokens.durFast; easing.type: Tokens.easeStandard }
+        }
+
+        Behavior on strokeColor {
+            ColorAnimation { duration: Tokens.durFast; easing.type: Tokens.easeStandard }
+        }
+
+        Item {
+            anchors.fill: parent
+            anchors.margins: Tokens.padRow
+
+            Rectangle {
+                id: toggleBadge
+
+                width: Tokens.tileSmall
+                height: Tokens.tileSmall
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                radius: Tokens.radiusTile
+                color: Qt.rgba(toggleRow.theme.stateColor.r, toggleRow.theme.stateColor.g, toggleRow.theme.stateColor.b, toggleRow.active ? 0.24 : 0.1)
+
+                SvgIcon {
+                    anchors.centerIn: parent
+                    iconName: toggleRow.iconName
+                    iconSize: Tokens.iconMedium
+                    iconColor: toggleRow.active ? toggleRow.theme.stateColor : toggleRow.theme.mutedTextColor
+                }
+            }
+
+            // No knob to anchor against anymore - the text column now runs
+            // all the way to the card edge, which is what actually fixes
+            // the "Blueto…" / "us_gbsw…" truncation (more than any font
+            // change would).
+            Column {
+                anchors.left: toggleBadge.right
+                anchors.leftMargin: Tokens.space2
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Tokens.space0
+
+                Text {
+                    width: parent.width
+                    text: toggleRow.title
+                    color: toggleRow.theme.textColor
+                    font.family: toggleRow.theme.textFamily
+                    font.pixelSize: Tokens.textBody
+                    font.weight: toggleRow.active ? Tokens.weightTitle : Tokens.weightEmphasis
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    width: parent.width
+                    text: toggleRow.status
+                    color: toggleRow.active ? toggleRow.theme.stateColor : toggleRow.theme.mutedTextColor
+                    font.family: toggleRow.theme.textFamily
+                    font.pixelSize: Tokens.textCaption
+                    font.weight: Tokens.weightBody
+                    elide: Text.ElideRight
+                }
+            }
+        }
+
+        MouseArea {
+            id: toggleMouse
+
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: toggleRow.toggled()
+        }
+    }
+
+    // Vertical fill track (volume/brightness). Drag or click anywhere in
+    // the track to set `value` immediately - no separate thumb, matching
+    // the flat style of the toggle rows above.
+    component VerticalSlider: Column {
+        id: slider
+
+        property string iconName: ""
+        property real value: 0
+        // Distinct from `value === 0`: a muted sink can sit at any volume
+        // internally, and even at true zero the readout should say why
+        // rather than look like a stuck/disconnected control.
+        property bool muted: false
+        property color fillColor: "#8FEA63"
+        property color trackColor: "#22FFFFFF"
+        property color textColor: "#E7ECD8"
+        property string textFamily: "SF Pro Text"
+        property bool interactive: true
+
+        signal moved(real value)
+
+        spacing: Tokens.space1
+
+        Rectangle {
+            id: track
+
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: Tokens.sliderTrackWidth
+            height: Tokens.sliderTrackHeight
+            radius: width / 2
+            color: slider.trackColor
+            opacity: slider.interactive ? 1 : 0.4
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: track.height * slider.value
+                radius: track.radius
+                color: slider.fillColor
+
+                Behavior on height {
+                    NumberAnimation { duration: Tokens.durFast; easing.type: Tokens.easeStandard }
+                }
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                enabled: slider.interactive
+                cursorShape: Qt.PointingHandCursor
+                onPressed: function(mouse) {
+                    slider.moved(Math.max(0, Math.min(1, 1 - mouse.y / height)));
+                }
+                onPositionChanged: function(mouse) {
+                    if (pressed)
+                        slider.moved(Math.max(0, Math.min(1, 1 - mouse.y / height)));
+                }
+            }
+        }
+
+        Row {
+            anchors.horizontalCenter: parent.horizontalCenter
+            spacing: Tokens.space0
+            opacity: slider.interactive ? 1 : 0.4
+
+            SvgIcon {
+                anchors.verticalCenter: parent.verticalCenter
+                iconName: slider.iconName
+                iconSize: Tokens.iconSmall
+                iconColor: slider.textColor
+            }
+
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: slider.muted ? "Muted" : Math.round(slider.value * 100) + "%"
+                color: slider.textColor
+                font.family: slider.textFamily
+                font.pixelSize: Tokens.textCaption
+                font.weight: Tokens.weightEmphasis
+            }
+        }
+    }
+}

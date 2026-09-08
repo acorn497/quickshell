@@ -4,9 +4,10 @@ import QtQuick.Controls
 Item {
     required property var settings
 
-    // Three manually positioned sections separated by space5 each, so the sum
-    // carries two gaps. Keep this in sync with the `y` bindings below.
-    implicitHeight: workspaceContent.implicitHeight + launcherContent.implicitHeight + motionContent.implicitHeight + Tokens.space5 * 2
+    // Two manually positioned sections separated by one space5 gap. Keep in
+    // sync with the `y` binding on launcherContent below. Motion moved to
+    // SettingsCompositorPage.qml.
+    implicitHeight: workspaceContent.implicitHeight + launcherContent.implicitHeight + Tokens.space5
 
     Column {
         id: workspaceContent
@@ -557,77 +558,6 @@ Item {
                     textFamily: settings.textFamily
                     textSize: Tokens.textSmall
                     onClicked: settings.launcherDefaultTabSelected(1)
-                }
-            }
-        }
-    }
-
-    Column {
-        id: motionContent
-
-        y: settings.selectedSettingsTab === 1 ? workspaceContent.implicitHeight + launcherContent.implicitHeight + Tokens.space5 * 2 : 0
-        width: parent.width
-        spacing: Tokens.space3
-        visible: settings.selectedSettingsTab === 1
-
-        SectionLabel {
-            text: "Motion"
-            textColor: settings.textColor
-            textFamily: settings.textFamily
-        }
-
-        SettingsCard {
-            width: parent.width
-            height: 54
-            fillColor: settings.cardColor
-
-            Row {
-                anchors.fill: parent
-                anchors.leftMargin: 18
-                anchors.rightMargin: 18
-                spacing: Tokens.space3
-
-                SvgIcon {
-                    anchors.verticalCenter: parent.verticalCenter
-                    iconName: "wind"
-                    iconSize: Tokens.iconSmall
-                    opacity: 0.74
-                }
-
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 154
-                    text: "Animation Speed"
-                    color: settings.textColor
-                    font.family: settings.titleFamily
-                    font.weight: Tokens.weightEmphasis
-                    font.pixelSize: Tokens.textBodyLarge
-                }
-
-                Item {
-                    width: Math.max(0, parent.width - Tokens.iconSmall - 154 - 58 - 82 - 54 - Tokens.space3 * 5)
-                    height: 1
-                }
-
-                Repeater {
-                    model: settings.motionOptions
-
-                    PillButton {
-                        required property var modelData
-
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: modelData.width
-                        label: modelData.label
-                        selected: settings.motionLevel === modelData.value
-                        interactive: true
-                        selectedColor: settings.activeFillColor
-                        backgroundColor: settings.mutedCardColor
-                        selectedTextColor: settings.textColor
-                        mutedTextColor: settings.mutedTextColor
-                        textFamily: settings.textFamily
-                        textSize: Tokens.textSmall
-                        onClicked: settings.motionLevelSelected(modelData.value)
-                    }
                 }
             }
         }

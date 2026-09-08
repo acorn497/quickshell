@@ -46,6 +46,27 @@ PopupWindow {
     property int selectedFileIndex: 0
     property int currentWorkspaceId: 1
     property bool launcherRevealed: false
+    // Stage-2 gate: launcherRevealed drives the workspacePanel/appLauncher
+    // position move (stage 1, animationFastDuration); this flips true once
+    // that settles, so the launcher fade/scale-in and inner content (stage
+    // 2) start after, not with, it. Driven by launcherExpandTimer below —
+    // Qt never emits finished for an animation owned by a Behavior, so
+    // stage 2 can't be gated on a completion signal and instead rides a
+    // timer tied to the same duration property that drives stage 1.
+    property bool launcherExpanded: false
+    // Eases independently of workspacePanel's own y/scale Behaviors so
+    // appLauncher.y (built from both) settles in exactly
+    // animationFastDuration with no follow-on Behavior of its own — see
+    // appLauncher below.
+    property real launcherGap: launcherRevealed ? 22 : 44
+
+    Behavior on launcherGap {
+        NumberAnimation {
+            duration: manager.animationFastDuration
+            easing.type: Tokens.easeStandard
+        }
+    }
+
     property int dragHoverWorkspaceId: -1
     property string draggingWindowAddress: ""
     property int draggingSourceWorkspaceId: -1
@@ -1035,8 +1056,13 @@ PopupWindow {
     }
 
     function revealLauncher(initialText) {
-        if (!launcherRevealed)
+        if (!launcherRevealed) {
             launcherRevealed = true;
+            // Opens stage 2 once stage 1 (the position move) has had time to
+            // settle. See launcherExpandTimer for why this is a timer keyed
+            // to animationFastDuration rather than an animation-finished signal.
+            launcherExpandTimer.restart();
+        }
 
         const seedText = latinOnly(initialText);
         if (seedText.length > 0)
@@ -1148,6 +1174,14 @@ PopupWindow {
 
         searchInput.forceActiveFocus();
     }
+    onLauncherRevealedChanged: {
+        // Exit is still simultaneous (stage 1 + stage 2 collapse together),
+        // so drop stage 2 immediately rather than waiting on the timer.
+        if (!launcherRevealed) {
+            launcherExpandTimer.stop();
+            launcherExpanded = false;
+        }
+    }
     onOpenChanged: {
         if (open) {
             syncFocusedWorkspace();
@@ -1210,6 +1244,20 @@ PopupWindow {
         interval: 180
         repeat: false
         onTriggered: manager.refreshFiles()
+    }
+
+    Timer {
+        id: launcherExpandTimer
+
+        // Qt does not emit finished for an animation owned by a Behavior
+        // (measured, not assumed), so stage 1's completion can't drive stage
+        // 2 via a signal. interval is pinned to animationFastDuration — the
+        // same property that drives workspacePanel's y/scale Behaviors and
+        // launcherGap's Behavior above, i.e. stage 1's actual duration — so
+        // this can't drift out of sync with it.
+        interval: manager.animationFastDuration
+        repeat: false
+        onTriggered: manager.launcherExpanded = true
     }
 
     Connections {
@@ -1439,22 +1487,25 @@ PopupWindow {
 
         anchors.fill: parent
         opacity: manager.contentOpacity
-        scale: manager.open ? 1 : 0.965
+        scale: manager.open ? 1 : 0.985
         transformOrigin: Item.Center
         color: "transparent"
         border.width: 0
         clip: true
 
+        // Render-thread Animators, so a busy GUI thread can't drop frames out
+        // of the entrance. Nothing reads panel.opacity/scale, so the Animators
+        // withholding intermediate values from the QML properties is fine.
         Behavior on opacity {
-            NumberAnimation {
-                duration: manager.open ? Tokens.durSlow : Tokens.durMedium
+            OpacityAnimator {
+                duration: manager.open ? Tokens.durModalEnter : Tokens.durMedium
                 easing.type: manager.open ? Tokens.easeStandard : Tokens.easeExit
             }
         }
 
         Behavior on scale {
-            NumberAnimation {
-                duration: manager.open ? Tokens.durSlow : Tokens.durMedium
+            ScaleAnimator {
+                duration: manager.open ? Tokens.durModalEnter : Tokens.durMedium
                 easing.type: manager.open ? Tokens.easeStandard : Tokens.easeExit
             }
         }
@@ -1846,11 +1897,15 @@ PopupWindow {
 
                 width: manager.appMenuWidth
                 x: (parent.width - width) / 2
-                y: workspacePanel.y + workspacePanel.height * workspacePanel.scale + (manager.launcherRevealed ? 22 : 44)
+                // Built entirely from already-eased sources (workspacePanel's
+                // y/scale Behaviors, launcherGap's own Behavior, all pinned to
+                // animationFastDuration) so this needs no Behavior of its own
+                // and settles in exactly animationFastDuration.
+                y: workspacePanel.y + workspacePanel.height * workspacePanel.scale + manager.launcherGap
                 height: manager.appMenuHeight
                 spacing: 0
-                opacity: manager.launcherRevealed ? 1 : 0
-                scale: manager.launcherRevealed ? 1 : 0.94
+                opacity: manager.launcherExpanded ? 1 : 0
+                scale: manager.launcherExpanded ? 1 : 0.94
                 enabled: manager.launcherRevealed
 
                 Behavior on opacity {
@@ -1861,13 +1916,6 @@ PopupWindow {
                 }
 
                 Behavior on scale {
-                    NumberAnimation {
-                        duration: manager.launcherRevealed ? manager.animationMediumDuration : manager.animationFastDuration
-                        easing.type: manager.launcherRevealed ? Tokens.easeStandard : Tokens.easeExit
-                    }
-                }
-
-                Behavior on y {
                     NumberAnimation {
                         duration: manager.launcherRevealed ? manager.animationMediumDuration : manager.animationFastDuration
                         easing.type: manager.launcherRevealed ? Tokens.easeStandard : Tokens.easeExit
@@ -1894,13 +1942,13 @@ PopupWindow {
                             width: parent.width
                             // Same 44px row rhythm as the result rows below.
                             height: 44
-                            opacity: manager.launcherRevealed ? 1 : 0
+                            opacity: manager.launcherExpanded ? 1 : 0
                             radius: Tokens.radiusRow
                             color: manager.mutedCardColor
                             border.color: searchInput.activeFocus ? manager.accentColor : manager.softBorderColor
                             border.width: Tokens.borderThin
                             transform: Translate {
-                                y: manager.launcherRevealed ? 0 : Tokens.space2
+                                y: manager.launcherExpanded ? 0 : Tokens.space2
 
                                 Behavior on y {
                                     NumberAnimation {
@@ -2010,10 +2058,10 @@ PopupWindow {
 
                             width: parent.width
                             height: Tokens.controlMedium
-                            opacity: manager.launcherRevealed ? 1 : 0
+                            opacity: manager.launcherExpanded ? 1 : 0
                             spacing: Tokens.space3
                             transform: Translate {
-                                y: manager.launcherRevealed ? 0 : Tokens.space2
+                                y: manager.launcherExpanded ? 0 : Tokens.space2
 
                                 Behavior on y {
                                     NumberAnimation {
@@ -2105,12 +2153,12 @@ PopupWindow {
                             // The two Column gaps are the only vertical space
                             // outside the fixed search and tab rows.
                             height: parent.height - 44 - Tokens.controlMedium - Tokens.space3 * 2
-                            opacity: manager.launcherRevealed && manager.selectedTab === 0 ? 1 : 0
+                            opacity: manager.launcherExpanded && manager.selectedTab === 0 ? 1 : 0
                             clip: true
                             contentWidth: availableWidth
                             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                             transform: Translate {
-                                y: manager.launcherRevealed ? 0 : Tokens.space3
+                                y: manager.launcherExpanded ? 0 : Tokens.space3
 
                                 Behavior on y {
                                     NumberAnimation {
@@ -2302,12 +2350,12 @@ PopupWindow {
                             visible: opacity > 0.001
                             width: parent.width
                             height: parent.height - 44 - Tokens.controlMedium - Tokens.space3 * 2
-                            opacity: manager.launcherRevealed && manager.selectedTab === 1 ? 1 : 0
+                            opacity: manager.launcherExpanded && manager.selectedTab === 1 ? 1 : 0
                             clip: true
                             contentWidth: availableWidth
                             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                             transform: Translate {
-                                y: manager.launcherRevealed ? 0 : Tokens.space3
+                                y: manager.launcherExpanded ? 0 : Tokens.space3
 
                                 Behavior on y {
                                     NumberAnimation {

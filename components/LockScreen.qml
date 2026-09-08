@@ -29,6 +29,38 @@ Scope {
     // English regardless of the active input method.
     signal englishInputFocusChanged(bool focused)
 
+    // ---- reusable UI atoms ----
+    // Circular initial-letter avatar, shared between welcomeColumn and
+    // passwordColumn so the exact same visual (size, position, styling)
+    // anchors both states — only the content below it should appear to
+    // change on the welcome -> password transition, not the avatar itself.
+    // Inline components can't see ids from the enclosing document, so every
+    // themed value comes in as an explicit property instead of reaching for
+    // lockScreen.* directly.
+    component Avatar: Rectangle {
+        id: avatarRoot
+
+        property color accentColor
+        property string username: ""
+        property string fontFamily
+
+        width: Tokens.tileMedium
+        height: Tokens.tileMedium
+        radius: width / 2
+        color: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, 0.18)
+        border.color: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, 0.4)
+        border.width: Tokens.borderThin
+
+        Text {
+            anchors.centerIn: parent
+            text: avatarRoot.username.length > 0 ? avatarRoot.username[0].toUpperCase() : "?"
+            color: avatarRoot.accentColor
+            font.family: avatarRoot.fontFamily
+            font.pixelSize: Tokens.textTitle
+            font.weight: Tokens.weightTitle
+        }
+    }
+
     // ---- theme (bound from shell.qml, same convention as PowerConfirmation/PowerLaunchpad) ----
     property color backgroundColor: "#92333F36"
     property color borderColor: "#42FFFFFF"
@@ -441,7 +473,7 @@ Scope {
                     enabled: curtain.armed
                     NumberAnimation {
                         duration: 720
-                        easing.type: Tokens.easeStandard
+                        easing.type: Tokens.easeInOut
                     }
                 }
             }
@@ -460,7 +492,7 @@ Scope {
                 property: "y"
                 to: -curtain.height
                 duration: 720
-                easing.type: Tokens.easeStandard
+                easing.type: Tokens.easeInOut
                 onFinished: {
                     console.log("[LockScreen] retractAnim finished, releasing lock");
                     lockScreen.finishUnlock();
@@ -623,28 +655,22 @@ Scope {
                 Column {
                     id: welcomeColumn
 
-                    anchors.centerIn: parent
+                    // Both columns hang from the card's top edge rather than
+                    // centering: the card is sized to the taller one, so
+                    // centering would drop the shorter column's avatar lower
+                    // and make it jump on the welcome -> password transition.
+                    anchors.top: parent.top
+                    anchors.topMargin: Tokens.padPanel
+                    anchors.horizontalCenter: parent.horizontalCenter
                     width: parent.width - Tokens.padPanel * 2
                     spacing: Tokens.space3
                     visible: lockScreen.lockState === "locked-welcome"
 
-                    Rectangle {
-                        width: Tokens.tileMedium
-                        height: Tokens.tileMedium
+                    Avatar {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        radius: width / 2
-                        color: Qt.rgba(lockScreen.accentColor.r, lockScreen.accentColor.g, lockScreen.accentColor.b, 0.18)
-                        border.color: Qt.rgba(lockScreen.accentColor.r, lockScreen.accentColor.g, lockScreen.accentColor.b, 0.4)
-                        border.width: Tokens.borderThin
-
-                        Text {
-                            anchors.centerIn: parent
-                            text: lockScreen.username.length > 0 ? lockScreen.username[0].toUpperCase() : "?"
-                            color: lockScreen.accentColor
-                            font.family: lockScreen.titleFamily
-                            font.pixelSize: Tokens.textTitle
-                            font.weight: Tokens.weightTitle
-                        }
+                        accentColor: lockScreen.accentColor
+                        username: lockScreen.username
+                        fontFamily: lockScreen.titleFamily
                     }
 
                     Text {
@@ -715,22 +741,53 @@ Scope {
                 Column {
                     id: passwordColumn
 
-                    anchors.centerIn: parent
+                    anchors.top: parent.top
+                    anchors.topMargin: Tokens.padPanel
+                    anchors.horizontalCenter: parent.horizontalCenter
                     width: parent.width - Tokens.padPanel * 2
                     spacing: Tokens.space2
                     visible: lockScreen.lockState === "locked-password" || lockScreen.lockState === "authenticating"
 
-                    Text {
-                        width: parent.width
-                        text: lockScreen.errorMessage.length > 0 ? lockScreen.errorMessage : "Password"
-                        color: lockScreen.errorMessage.length > 0 ? lockScreen.warningColor : lockScreen.mutedTextColor
-                        font.family: lockScreen.textFamily
-                        font.pixelSize: Tokens.textCaption
-                        font.weight: Tokens.weightBody
+                    Avatar {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        accentColor: lockScreen.accentColor
+                        username: lockScreen.username
+                        fontFamily: lockScreen.titleFamily
+                    }
 
-                        Behavior on color {
-                            ColorAnimation {
-                                duration: Tokens.durFast
+                    Row {
+                        id: passwordLabelRow
+
+                        width: parent.width
+                        spacing: Tokens.space1
+
+                        SvgIcon {
+                            id: passwordLabelIcon
+
+                            iconName: "lock"
+                            iconSize: Tokens.iconSmall
+                            iconColor: lockScreen.mutedTextColor
+                            anchors.verticalCenter: parent.verticalCenter
+                            // Hidden (not faded) during errors, matching the no-exit-fade
+                            // convention: the error message fully replaces icon + username.
+                            visible: lockScreen.errorMessage.length === 0
+                        }
+
+                        Text {
+                            width: passwordLabelRow.width - (passwordLabelIcon.visible ? passwordLabelIcon.width + passwordLabelRow.spacing : 0)
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: lockScreen.errorMessage.length > 0
+                                ? lockScreen.errorMessage
+                                : (lockScreen.username.length > 0 ? "Password for " + lockScreen.username : "Password")
+                            color: lockScreen.errorMessage.length > 0 ? lockScreen.warningColor : lockScreen.mutedTextColor
+                            font.family: lockScreen.textFamily
+                            font.pixelSize: Tokens.textCaption
+                            font.weight: Tokens.weightBody
+
+                            Behavior on color {
+                                ColorAnimation {
+                                    duration: Tokens.durFast
+                                }
                             }
                         }
                     }

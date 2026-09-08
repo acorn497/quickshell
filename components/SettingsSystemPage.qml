@@ -6,79 +6,19 @@ Item {
 
     // Two manually positioned sections separated by one space5 gap.
     // Keep in sync with the `y` binding on inputProfiles below.
-    implicitHeight: hyprlandContent.implicitHeight + inputProfiles.implicitHeight + Tokens.space5
+    implicitHeight: systemContent.implicitHeight + inputProfiles.implicitHeight + Tokens.space5
 
     Column {
-        id: hyprlandContent
+        id: systemContent
 
         width: parent.width
         spacing: Tokens.space3
         visible: settings.selectedSettingsTab === 3
 
         SectionLabel {
-            text: "Hyprland"
-            textColor: settings.textColor
-            textFamily: settings.textFamily
-        }
-
-        SettingsCard {
-            width: parent.width
-            height: 54
-            fillColor: settings.cardColor
-
-            Row {
-                anchors.fill: parent
-                anchors.leftMargin: 18
-                anchors.rightMargin: 18
-                spacing: Tokens.space2
-
-                SvgIcon {
-                    anchors.verticalCenter: parent.verticalCenter
-                    iconName: "monitor"
-                    iconSize: Tokens.iconSmall
-                    opacity: 0.74
-                }
-
-                Column {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - 74
-                    spacing: Tokens.space0
-
-                    Text {
-                        text: "No Cursor Warps"
-                        color: settings.textColor
-                        font.family: settings.titleFamily
-                        font.weight: Tokens.weightEmphasis
-                        font.pixelSize: Tokens.textBodyLarge
-                    }
-
-                    Text {
-                        text: "Set cursor:no_warps at runtime"
-                        color: settings.mutedTextColor
-                        font.family: settings.textFamily
-                        font.weight: Tokens.weightBody
-                        font.pixelSize: Tokens.textSmall
-                    }
-                }
-
-                ToggleSwitch {
-                    anchors.verticalCenter: parent.verticalCenter
-                    checked: settings.hyprlandCursorNoWarps
-                    onColor: settings.activeFillColor
-                    offColor: settings.offFillColor
-                    knobColor: settings.textColor
-                    onToggled: function(checked) {
-                        settings.setHyprlandCursorNoWarps(checked);
-                    }
-                }
-            }
-        }
-
-        SectionLabel {
             text: "Cursor"
             textColor: settings.textColor
             textFamily: settings.textFamily
-            topPadding: Tokens.space5 - Tokens.space3
         }
 
         SettingsCard {
@@ -197,12 +137,111 @@ Item {
                 }
             }
         }
+
+        SectionLabel {
+            text: "Power"
+            textColor: settings.textColor
+            textFamily: settings.textFamily
+            topPadding: Tokens.space5 - Tokens.space3
+        }
+
+        SettingsCard {
+            width: parent.width
+            height: 138
+            fillColor: settings.cardColor
+
+            Column {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 18
+                anchors.rightMargin: 18
+                spacing: Tokens.space3
+
+                Row {
+                    width: parent.width
+                    height: 30
+                    spacing: Tokens.space2
+
+                    SvgIcon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        iconName: "moon"
+                        iconSize: Tokens.iconSmall
+                        opacity: 0.74
+                    }
+
+                    Column {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - Tokens.iconSmall - Tokens.space2
+                        spacing: Tokens.space0
+
+                        Text {
+                            text: "Lid Close Action"
+                            color: settings.textColor
+                            font.family: settings.titleFamily
+                            font.weight: Tokens.weightEmphasis
+                            font.pixelSize: Tokens.textBodyLarge
+                        }
+
+                        Text {
+                            text: {
+                                switch (settings.lidCloseAction) {
+                                case "lock-suspend":
+                                    return "Lock, then suspend";
+                                case "display-off":
+                                    return "Turn the display off";
+                                case "none":
+                                    return "Do nothing";
+                                default:
+                                    return "Suspend the system";
+                                }
+                            }
+                            color: settings.mutedTextColor
+                            font.family: settings.textFamily
+                            font.weight: Tokens.weightBody
+                            font.pixelSize: Tokens.textSmall
+                        }
+                    }
+                }
+
+                Grid {
+                    id: lidCloseActionGrid
+
+                    width: parent.width
+                    // Two rows of pills; keep in sync with PillButton.implicitHeight.
+                    height: 28 * 2 + rowSpacing
+                    columns: 2
+                    columnSpacing: Tokens.space2
+                    rowSpacing: Tokens.space2
+
+                    Repeater {
+                        model: settings.lidCloseActionOptions
+
+                        PillButton {
+                            required property var modelData
+
+                            width: (lidCloseActionGrid.width - lidCloseActionGrid.columnSpacing) / 2
+                            label: modelData.label
+                            selected: settings.lidCloseAction === modelData.value
+                            interactive: true
+                            selectedColor: settings.activeFillColor
+                            backgroundColor: settings.mutedCardColor
+                            selectedTextColor: settings.textColor
+                            mutedTextColor: settings.mutedTextColor
+                            textFamily: settings.textFamily
+                            textSize: Tokens.textSmall
+                            onClicked: settings.setLidCloseAction(modelData.value)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     SettingsInputProfiles {
         id: inputProfiles
 
-        y: hyprlandContent.implicitHeight + Tokens.space5
+        y: systemContent.implicitHeight + Tokens.space5
         width: parent.width
         visible: settings.selectedSettingsTab === 3
         settings: parent.settings
