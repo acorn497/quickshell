@@ -54,13 +54,26 @@ Singleton {
     // `hyprctl keyword` does not work against the native Lua config - the
     // whole shell drives compositor options through `hyprctl eval` instead
     // (see the window-border accent in shell.qml for the other caller).
+    //
+    // `hl.dsp.force_renderer_reload()` in the same expression is not optional.
+    // Hyprland only re-renders damaged regions, and setting an option through
+    // the Lua API damages nothing - so the new shader lands on whatever the
+    // compositor happens to redraw next and the rest of the screen keeps the
+    // pixels it already had. That reads as the tint being applied in torn
+    // patches until a mouse move damages enough of the output to repair it.
+    // The reload forces a full redraw of every monitor; measured at ~5ms with
+    // no client teardown, and it is one hyprctl round trip because it rides in
+    // the same eval. Every hl.config call in this shell that changes already
+    // composited pixels needs it (blur in Settings.qml, the window border in
+    // shell.qml); the ones that only change behaviour, like cursor:no_warps,
+    // do not.
     function apply() {
         if (applyProcess.running) {
             applyPending = true;
             return ;
         }
         applyPending = false;
-        applyProcess.exec(["hyprctl", "eval", "hl.config({ decoration = { screen_shader = \"" + (enabled ? shaderPath : "") + "\" } })"]);
+        applyProcess.exec(["hyprctl", "eval", "hl.config({ decoration = { screen_shader = \"" + (enabled ? shaderPath : "") + "\" } }) hl.dsp.force_renderer_reload()"]);
     }
 
     onEnabledChanged: apply()
