@@ -84,14 +84,17 @@ Singleton {
     // ControlCenter gets this minus barHeight, and its body another
     // 2 * padPanel below that, so the number here is 72 more than the content
     // it has to hold. Measured (2026-09-09):
-    //   centre 371 - SYSTEM label, gauge pair, two graphs, media panel
+    //   centre 371 - SYSTEM label, gauge pair, two graphs, media panel at its
+    //                128px floor
     //   left   379 - in a six-week month; 361 in a five-week one
     // so the binding constraint is the left column in May/August-shaped
     // months, and anything under 451 collides the weather card with the
     // session card there. None of that is visible from this file: **measure
     // the columns before touching this number.**
-    // The right column pins its slider card to the bottom and stretches it, so
-    // it fills whatever is left over and never constrains this.
+    // Only the left column is a hard stack. The centre and right ones each pin
+    // their last card to the bottom and stretch it (the media panel, the
+    // sliders), so above their floors they absorb whatever is left over rather
+    // than constraining this.
     readonly property int controlCenterWidth: 676
     readonly property int controlCenterHeight: 466
     readonly property int backButtonHeight: 36

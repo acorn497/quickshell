@@ -40,10 +40,11 @@ Item {
     }
 
     // ---- Sizing constants with no Tokens.* home ------------------------------
-    // Viewport height: cropped disc band plus two content rows, plus the
-    // NOW PLAYING header strip absorbed from ControlCenter.qml (label row +
-    // gap) - the centre column recovers roughly that much height from the
-    // sibling that used to hold it, so this stays close to net-neutral.
+    // Floor, not the actual height: the caller stretches this to its column's
+    // baseline and the extra simply uncrops more of the disc band, since the
+    // content inside is anchored to the viewport's top and bottom edges rather
+    // than stacked. 128 is the smallest that still fits the header strip, the
+    // title block and the transport/progress rows without them colliding.
     readonly property int viewportHeight: 128
     // Disc diameter vs. viewport *width* - kept under 1 so a sliver of card
     // shows at the left/right corners while the top/bottom are clipped away
@@ -56,7 +57,6 @@ Item {
     readonly property int revolutionMs: 8000
 
     implicitHeight: viewportHeight
-    height: implicitHeight
 
     readonly property int discDiameter: Math.round(width * discDiameterRatio)
     readonly property int artDiameter: Math.round(discDiameter * artDiameterRatio)

@@ -129,9 +129,9 @@ Item {
 
         // Not a plain Column: this column's content is shorter than the other
         // two, so stacking it from the top alone leaves the slack dangling as
-        // one large gap at the bottom. Time and weather stay top-aligned while
-        // the session card is pinned to the bottom, which puts the slack
-        // between two groups that are already unrelated and lines the card's
+        // one large gap at the bottom. The clock/date/calendar block stays top
+        // aligned and everything else is pinned to the bottom, which puts the
+        // slack between two groups that are already unrelated and lines the
         // lower edge up with the media panel and the sliders beside it.
         Item {
             id: leftColumn
@@ -186,7 +186,20 @@ Item {
                     hoverColor: controlCenter.offFillColor
                     textFamily: controlCenter.textFamily
                 }
+            }
 
+            Column {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                spacing: Tokens.space3
+
+                // Bottom group rather than under the calendar: the calendar is
+                // six week rows in some months and five in others, so anything
+                // stacked below it moves by a row height between months. Down
+                // here the whole group's feet are on the panel's baseline and
+                // only the gap above it breathes.
+                //
                 // Sized to its content rather than to rowHeight + space4,
                 // which left the card two thirds empty. The calendar needs
                 // that height.
@@ -256,13 +269,6 @@ Item {
                         }
                     }
                 }
-            }
-
-            Column {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                spacing: Tokens.space3
 
                 SettingsCard {
                     width: parent.width
@@ -382,17 +388,18 @@ Item {
         // whole column gave the label, the gauges, the graphs and the player
         // the same relationship to each other, so the eye had nothing to
         // group on. space4 marks the group boundary, space3 within it.
-        Column {
+        Item {
             id: centerColumn
 
             width: bodyRow.width - leftColumn.width - rightColumn.width - bodyRow.spacing * 2
             height: parent.height
-            spacing: Tokens.space4
 
             Column {
                 id: systemGroup
 
-                width: parent.width
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
                 spacing: Tokens.space3
 
                 SectionLabel {
@@ -475,8 +482,17 @@ Item {
                 }
             }
 
+            // Stretched to the baseline for the same reason as the right
+            // column's slider card: this column's content is fixed except for
+            // the player, so the leftover lands here instead of hanging under
+            // it as a gap. The player is also the one thing here that takes
+            // extra height for free - it just uncrops more of the vinyl.
             MediaLpPanel {
-                width: parent.width
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.top: systemGroup.bottom
+                anchors.topMargin: Tokens.space4
                 player: controlCenter.mprisPlayer
                 textColor: controlCenter.textColor
                 mutedTextColor: controlCenter.mutedTextColor
