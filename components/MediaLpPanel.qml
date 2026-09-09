@@ -61,6 +61,11 @@ Item {
     readonly property int discDiameter: Math.round(width * discDiameterRatio)
     readonly property int artDiameter: Math.round(discDiameter * artDiameterRatio)
 
+    // Vinyl black. Also what rides *inside* the primary transport button,
+    // which is filled with textColor - the two are the only high-contrast
+    // pair in this widget, so they share one constant.
+    readonly property color discColor: "#171918"
+
     Rectangle {
         id: viewport
 
@@ -95,7 +100,7 @@ Item {
             Rectangle {
                 anchors.fill: parent
                 radius: width / 2
-                color: "#171918"
+                color: mediaLpPanel.discColor
                 border.width: Tokens.borderThin
                 border.color: "#70FFFFFF"
             }
@@ -161,7 +166,7 @@ Item {
                 width: Math.round(disc.width * 0.032)
                 height: width
                 radius: width / 2
-                color: "#171918"
+                color: mediaLpPanel.discColor
                 border.width: Tokens.borderThin
                 border.color: "#A0FFFFFF"
             }
@@ -285,52 +290,37 @@ Item {
             }
         }
 
+        // Round buttons rather than the bare "⏮ Ⅱ ▶" glyphs this used to
+        // draw. Those were font characters, so their size, weight and vertical
+        // alignment came from whatever the family happened to ship - and the
+        // hit target was the glyph's own ink, a few px wide on the pause bars.
         Row {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: progressRow.top
             anchors.bottomMargin: Tokens.space1
-            spacing: Tokens.space4
+            spacing: Tokens.space3
 
-            Text {
-                text: "⏮"
-                color: mediaLpPanel.hasTrack && mediaLpPanel.player.canGoPrevious ? mediaLpPanel.textColor : mediaLpPanel.mutedTextColor
-                font.family: mediaLpPanel.textFamily
-                font.pixelSize: Tokens.textBodyLarge
-
-                MouseArea {
-                    anchors.fill: parent
-                    enabled: mediaLpPanel.hasTrack && mediaLpPanel.player.canGoPrevious
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: mediaLpPanel.player.previous()
-                }
+            TransportButton {
+                iconName: "skip-back"
+                enabled: mediaLpPanel.hasTrack && mediaLpPanel.player.canGoPrevious
+                onActivated: mediaLpPanel.player.previous()
             }
 
-            Text {
-                text: mediaLpPanel.isPlaying ? "Ⅱ" : "▶"
-                color: mediaLpPanel.hasTrack ? mediaLpPanel.textColor : mediaLpPanel.mutedTextColor
-                font.family: mediaLpPanel.textFamily
-                font.pixelSize: Tokens.textBodyLarge
-
-                MouseArea {
-                    anchors.fill: parent
-                    enabled: mediaLpPanel.hasTrack && mediaLpPanel.player.canTogglePlaying
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: mediaLpPanel.player.togglePlaying()
-                }
+            // The one primary here, so it inverts instead of joining the two
+            // translucent secondaries: filled with textColor, dark glyph. Play
+            // and pause are one control, so it stays one button that swaps its
+            // icon rather than growing a second tile.
+            TransportButton {
+                primary: true
+                iconName: mediaLpPanel.isPlaying ? "pause" : "play"
+                enabled: mediaLpPanel.hasTrack && mediaLpPanel.player.canTogglePlaying
+                onActivated: mediaLpPanel.player.togglePlaying()
             }
 
-            Text {
-                text: "⏭"
-                color: mediaLpPanel.hasTrack && mediaLpPanel.player.canGoNext ? mediaLpPanel.textColor : mediaLpPanel.mutedTextColor
-                font.family: mediaLpPanel.textFamily
-                font.pixelSize: Tokens.textBodyLarge
-
-                MouseArea {
-                    anchors.fill: parent
-                    enabled: mediaLpPanel.hasTrack && mediaLpPanel.player.canGoNext
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: mediaLpPanel.player.next()
-                }
+            TransportButton {
+                iconName: "skip-forward"
+                enabled: mediaLpPanel.hasTrack && mediaLpPanel.player.canGoNext
+                onActivated: mediaLpPanel.player.next()
             }
         }
 
@@ -392,6 +382,69 @@ Item {
             radius: viewport.radius
             border.width: Tokens.borderThin
             border.color: mediaLpPanel.softBorderColor
+        }
+    }
+
+    // Circular transport control. Two sizes: `primary` is the play/pause
+    // button, which inverts (filled with textColor, dark glyph) so the one
+    // action the user reaches for first is findable without reading icons;
+    // the secondaries stay translucent so they sit on the vinyl rather than
+    // over it. Fully round - radius is half the diameter, matching the disc
+    // they are laid on, not the panel's rounded-rectangle cards.
+    component TransportButton: Rectangle {
+        id: transportButton
+
+        property bool primary: false
+        property string iconName: ""
+
+        signal activated()
+
+        implicitWidth: primary ? Tokens.controlLarge : Tokens.controlMedium
+        implicitHeight: implicitWidth
+        width: implicitWidth
+        height: implicitHeight
+        radius: width / 2
+        opacity: enabled ? 1 : 0.4
+
+        color: {
+            if (!primary)
+                return transportMouse.pressed ? "#40FFFFFF" : transportMouse.containsMouse ? "#2EFFFFFF" : "#1AFFFFFF";
+
+            return transportMouse.pressed ? Qt.darker(mediaLpPanel.textColor, 1.12) : mediaLpPanel.textColor;
+        }
+        border.width: primary ? 0 : Tokens.borderThin
+        border.color: transportMouse.containsMouse ? mediaLpPanel.softBorderColor : "transparent"
+
+        // Pressing shrinks the button rather than only tinting it: over a
+        // moving disc a fill change alone is easy to miss.
+        scale: transportMouse.pressed && transportButton.enabled ? 0.92 : 1
+
+        Behavior on color {
+            ColorAnimation { duration: Tokens.durFast; easing.type: Tokens.easeStandard }
+        }
+
+        Behavior on scale {
+            NumberAnimation { duration: Tokens.durFast; easing.type: Tokens.easeStandard }
+        }
+
+        SvgIcon {
+            anchors.centerIn: parent
+            // Nudged off centre: a triangle's optical centre sits left of its
+            // bounding box, so a centred play glyph reads as leaning back.
+            anchors.horizontalCenterOffset: transportButton.iconName === "play" ? 1 : 0
+            iconName: transportButton.iconName
+            iconSize: transportButton.primary ? Tokens.iconMedium : Tokens.iconSmall
+            iconColor: transportButton.primary ? mediaLpPanel.discColor : mediaLpPanel.textColor
+        }
+
+        MouseArea {
+            id: transportMouse
+
+            anchors.fill: parent
+            hoverEnabled: true
+            enabled: transportButton.enabled
+            cursorShape: Qt.PointingHandCursor
+            onClicked: transportButton.activated()
         }
     }
 

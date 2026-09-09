@@ -910,6 +910,13 @@ Item {
     // Vertical fill track (volume/brightness). Drag or click anywhere in
     // the track to set `value` immediately - no separate thumb, matching
     // the flat style of the toggle rows above.
+    //
+    // The icon lives *inside* the bottom of the track and the reading sits
+    // above it, rather than both hanging under the track as a caption row.
+    // The track is the control; a caption beside it made the icon look like a
+    // legend for a chart. That also lets the track be wide enough to be a
+    // comfortable drag target without a 26px ribbon carrying a 14px glyph
+    // underneath it.
     component VerticalSlider: Column {
         id: slider
 
@@ -925,29 +932,60 @@ Item {
         property string textFamily: "SF Pro Text"
         property bool interactive: true
         // What the enclosing card can give this control. The track takes
-        // whatever is left after the readout under it, so the caller does not
+        // whatever is left after the readout above it, so the caller does not
         // have to know how tall that readout is.
         property int availableHeight: 0
 
         signal moved(real value)
 
-        spacing: Tokens.space1
+        spacing: Tokens.space2
+
+        Text {
+            id: sliderReadout
+
+            width: Tokens.sliderTrackWidth
+            horizontalAlignment: Text.AlignHCenter
+            text: slider.muted ? "Muted" : Math.round(slider.value * 100) + "%"
+            color: slider.textColor
+            font.family: slider.textFamily
+            font.pixelSize: Tokens.textCaption
+            font.weight: Tokens.weightEmphasis
+            elide: Text.ElideRight
+            opacity: slider.interactive ? 1 : 0.4
+        }
 
         Rectangle {
             id: track
 
+            // Fill height measured from the bottom, which is what decides
+            // whether the icon below is sitting on the fill or on the empty
+            // track - and therefore which colour it has to be to stay legible.
+            readonly property real fillHeight: height * slider.value
+            readonly property bool iconOnFill: fillHeight > Tokens.space3 + Tokens.iconMedium / 2
+
             anchors.horizontalCenter: parent.horizontalCenter
             width: Tokens.sliderTrackWidth
             height: Math.max(Tokens.sliderTrackHeight, slider.availableHeight - sliderReadout.height - slider.spacing)
+            // Full pill. The cards around this are rounded rectangles, but a
+            // track is a single continuous run rather than a container, and a
+            // partial radius on something this narrow reads as a mistake.
             radius: width / 2
-            color: slider.trackColor
+            color: trackMouse.containsMouse ? Qt.lighter(slider.trackColor, 1.5) : slider.trackColor
             opacity: slider.interactive ? 1 : 0.4
+            // The fill is a plain rectangle with the same radius, so at low
+            // values its own rounded top would poke out of the track's rounded
+            // bottom. Clipped to the pill instead.
+            clip: true
+
+            Behavior on color {
+                ColorAnimation { duration: Tokens.durFast; easing.type: Tokens.easeStandard }
+            }
 
             Rectangle {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                height: track.height * slider.value
+                height: track.fillHeight
                 radius: track.radius
                 color: slider.fillColor
 
@@ -956,8 +994,31 @@ Item {
                 }
             }
 
+            SvgIcon {
+                // SvgIcon anchors itself to its parent's verticalCenter by
+                // default; leaving that set alongside a bottom anchor is the
+                // "cannot specify both" case Qt warns about and drops.
+                anchors.verticalCenter: undefined
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: Tokens.space3
+                iconName: slider.iconName
+                iconSize: Tokens.iconMedium
+                // Flips as the fill passes the glyph's own midline: over the
+                // accent fill the panel's light text colour has almost no
+                // contrast left.
+                iconColor: track.iconOnFill ? Qt.darker(slider.fillColor, 4) : slider.textColor
+
+                Behavior on iconColor {
+                    ColorAnimation { duration: Tokens.durFast; easing.type: Tokens.easeStandard }
+                }
+            }
+
             MouseArea {
+                id: trackMouse
+
                 anchors.fill: parent
+                hoverEnabled: true
                 enabled: slider.interactive
                 cursorShape: Qt.PointingHandCursor
                 onPressed: function(mouse) {
@@ -967,30 +1028,6 @@ Item {
                     if (pressed)
                         slider.moved(Math.max(0, Math.min(1, 1 - mouse.y / height)));
                 }
-            }
-        }
-
-        Row {
-            id: sliderReadout
-
-            anchors.horizontalCenter: parent.horizontalCenter
-            spacing: Tokens.space0
-            opacity: slider.interactive ? 1 : 0.4
-
-            SvgIcon {
-                anchors.verticalCenter: parent.verticalCenter
-                iconName: slider.iconName
-                iconSize: Tokens.iconSmall
-                iconColor: slider.textColor
-            }
-
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                text: slider.muted ? "Muted" : Math.round(slider.value * 100) + "%"
-                color: slider.textColor
-                font.family: slider.textFamily
-                font.pixelSize: Tokens.textCaption
-                font.weight: Tokens.weightEmphasis
             }
         }
     }

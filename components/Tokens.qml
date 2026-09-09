@@ -113,7 +113,10 @@ Singleton {
     // slider track, named here so the layout's density can be retuned in one
     // place instead of scattered literals across ControlCenter.qml.
     readonly property int gaugeDiameter: 104
-    readonly property int sliderTrackWidth: 26
+    // Wide enough to hold iconMedium inside the track's lower end and to be a
+    // comfortable drag target - the icon used to sit under the track as a
+    // caption, which let the track itself be a 26px ribbon.
+    readonly property int sliderTrackWidth: 38
     // Floor, not the actual height: the slider card stretches to the column's
     // baseline and hands the sliders whatever is left (see the card's comment
     // in ControlCenter.qml). This only bites on a monitor short enough that
