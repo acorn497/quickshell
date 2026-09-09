@@ -31,7 +31,7 @@ uniform float time;
 
 layout(location = 0) out vec4 fragColor;
 
-const float FADE_SECONDS = 0.4;
+const float FADE_SECONDS = 0.6;
 const vec3 TINT = vec3(1.0, 0.82, 0.58);
 
 void main() {

@@ -153,19 +153,19 @@ Item {
                 // leading on its own that space0 alone still looks
                 // disconnected.
                 //
-                // Centred rather than left-aligned like the cards below it.
-                // Both children are content-width, so this Column is exactly
-                // as wide as the clock and everything else in the column runs
-                // the full width - flush left, the clock read as hanging off
-                // the edge of a block it was not part of. The date is centred
-                // inside the block too, so it sits under the clock's middle
-                // rather than under its first digit.
+                // Left-aligned like the cards below it, but indented. Flush
+                // against the column edge the 42px display font sits right on
+                // the panel's own gutter and reads as falling out of it; the
+                // cards below have padRow of their own before their text
+                // starts, so an unindented clock does not line up with
+                // anything either. The date takes the same indent so the two
+                // share a left edge.
                 Column {
-                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: Tokens.space4
                     spacing: -Tokens.space1
 
                     SlidingClock {
-                        anchors.horizontalCenter: parent.horizontalCenter
                         time: controlCenter.nowTime
                         textColor: controlCenter.textColor
                         mutedTextColor: controlCenter.mutedTextColor
@@ -173,7 +173,6 @@ Item {
                     }
 
                     DateText {
-                        anchors.horizontalCenter: parent.horizontalCenter
                         format: "dddd, MM/dd"
                         textColor: controlCenter.mutedTextColor
                         textFamily: controlCenter.textFamily

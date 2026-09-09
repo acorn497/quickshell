@@ -41,7 +41,7 @@ Singleton {
     // Mirrors FADE_SECONDS in both fade shaders. The transition is driven by
     // the shader's own `time` uniform, so this number only has to say *when the
     // shader is done* - it does not drive the animation itself.
-    readonly property int fadeMs: 400
+    readonly property int fadeMs: 600
     // Damage tracking has to stay off for the whole fade, plus enough margin to
     // cover the two hyprctl round trips that bracket it.
     readonly property int holdMs: fadeMs + 300
@@ -49,7 +49,7 @@ Singleton {
     // Whether a shader of ours is currently loaded, which is not the same as
     // `enabled`: at startup with the toggle off there is nothing to fade *from*
     // and the clear has to be immediate, otherwise every login would flash the
-    // tint on for 400ms on its way out.
+    // tint on for the length of a fade on its way out.
     property bool shaderActive: false
 
     // The per-channel multiply in night-light.frag, duplicated here so the UI

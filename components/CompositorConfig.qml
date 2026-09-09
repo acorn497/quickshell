@@ -29,6 +29,15 @@ import Quickshell.Io
 // give - and the reload is kept as the thing that gets a frame scheduled at
 // all on an otherwise idle screen.
 //
+// `debug:vfr` goes off in the same window. Damage tracking decides how much of
+// a frame is redrawn; VFR decides whether there is a frame at all. With it on,
+// an idle desktop presents almost nothing, so an *animated* change (the night
+// light fade) advances in one or two visible steps and reads as a snap rather
+// than a transition. Note that this is invisible to screenshots: wlr-screencopy
+// renders the monitor into the copy buffer on demand, so grim always sees the
+// correct instantaneous frame no matter what was actually presented. Both this
+// and the tearing above have to be judged on screen.
+//
 // Usage from any file: `CompositorConfig.apply("hl.config({ ... })")`.
 // Quickshell resolves singletons globally by filename, no import needed.
 Singleton {
@@ -40,6 +49,9 @@ Singleton {
     // would latch the broken state in permanently. Nothing in ~/.config/hypr
     // sets this option, so the default is the whole truth.
     readonly property int damageTracking: 2
+    // Same reasoning: `debug:vfr` is on by default and nothing in
+    // ~/.config/hypr sets it, so the window restores it to on unconditionally.
+    readonly property bool vfr: true
     // Default hold. Long enough for the change to reach the whole output -
     // roughly 15 frames at 60Hz. Short enough that the untracked-damage cost is
     // not something anyone can feel. Callers whose change is *animated* rather
@@ -72,7 +84,7 @@ Singleton {
             return ;
 
         const expression = pending.shift();
-        applyProcess.exec(["hyprctl", "eval", "hl.config({ debug = { damage_tracking = 0 } }) " + expression + " hl.dsp.force_renderer_reload()"]);
+        applyProcess.exec(["hyprctl", "eval", "hl.config({ debug = { damage_tracking = 0, vfr = false } }) " + expression + " hl.dsp.force_renderer_reload()"]);
     }
 
     Process {
@@ -91,7 +103,7 @@ Singleton {
                 return ;
 
             root.holdUntil = 0;
-            restoreProcess.exec(["hyprctl", "eval", "hl.config({ debug = { damage_tracking = " + root.damageTracking + " } })"]);
+            restoreProcess.exec(["hyprctl", "eval", "hl.config({ debug = { damage_tracking = " + root.damageTracking + ", vfr = " + (root.vfr ? "true" : "false") + " } })"]);
         }
     }
 
