@@ -83,15 +83,17 @@ Singleton {
     //
     // ControlCenter gets this minus barHeight, and its body another
     // 2 * padPanel below that, so the number here is 72 more than the content
-    // it has to hold. Measured (2026-09-09): centre column 371 - the SYSTEM
-    // label, the gauge pair, the two throughput graphs and the media panel -
-    // and the left column 357 once the calendar went in. Anything under 443
-    // shears the bottom off the media panel, which is not visible from this
-    // file. The right column is shorter and pins its slider card to the
-    // bottom, as the left does with its session card, so all three share a
-    // baseline.
+    // it has to hold. Measured (2026-09-09):
+    //   centre 371 - SYSTEM label, gauge pair, two graphs, media panel
+    //   left   379 - in a six-week month; 361 in a five-week one
+    // so the binding constraint is the left column in May/August-shaped
+    // months, and anything under 451 collides the weather card with the
+    // session card there. None of that is visible from this file: **measure
+    // the columns before touching this number.**
+    // The right column pins its slider card to the bottom and stretches it, so
+    // it fills whatever is left over and never constrains this.
     readonly property int controlCenterWidth: 676
-    readonly property int controlCenterHeight: 444
+    readonly property int controlCenterHeight: 466
     readonly property int backButtonHeight: 36
     readonly property int backButtonWidth: 112
     readonly property int pageHeaderHeight: 82
@@ -108,12 +110,11 @@ Singleton {
     // place instead of scattered literals across ControlCenter.qml.
     readonly property int gaugeDiameter: 104
     readonly property int sliderTrackWidth: 26
-    // Sized to the column, not to the control. The right column holds three
-    // things where the left holds five, so at 76 the slider card ended 82px
-    // short of the bottom-anchored baseline and that slack read as a hole
-    // rather than as spacing. The sliders are the one thing here that gets
-    // better with height - this is 0.8%/px of travel instead of 1.3%.
-    readonly property int sliderTrackHeight: 128
+    // Floor, not the actual height: the slider card stretches to the column's
+    // baseline and hands the sliders whatever is left (see the card's comment
+    // in ControlCenter.qml). This only bites on a monitor short enough that
+    // maxExpandedHeight caps the panel.
+    readonly property int sliderTrackHeight: 76
     // Disk/network rolling graph. Short enough that the DISK and NET rows
     // together stay subordinate to the CPU/MEM gauges above them.
     readonly property int sparklineHeight: 22
@@ -122,6 +123,9 @@ Singleton {
     // the left column (~26px each), and seven square rows of that would make
     // the calendar taller than everything else in the column put together.
     readonly property int calendarRowHeight: 18
+    // MiniCalendar's month header. Taller than a week row because it also has
+    // to be the hit target for the two chevrons that flank it.
+    readonly property int calendarHeaderHeight: 22
 
     // ---- Motion ------------------------------------------------------------
     // shell.qml assigns motionLevel once at startup and whenever the setting

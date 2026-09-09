@@ -71,8 +71,10 @@
 - `SystemMetrics.active`는 컨트롤 센터가 열려 있을 때만 true다. **그래프용 히스토리(`diskHistory`/`netHistory`)만은 예외로 항상 수집한다** — 열 때마다 빈 축에서 48초를 기다리게 할 수는 없다. 순간값 readout을 추가할 때는 `active` 게이트를 따르고, 히스토리성 데이터만 상시 타이머에 얹을 것.
 - 텍스트 위계는 **3단**이다: `textColor`(값) > `mutedTextColor`(라벨·상태) > `faintTextColor`(맥락 — uptime, 데스크톱 이름, 지역명, 그래프의 보조 수치, 배터리 잔여시간). 2단만 쓰면 값과 그 값을 수식하는 정보가 같은 무게로 읽혀 모든 카드가 동등하게 중요해 보인다.
 - 오버레이 상호배제는 `shell.qml`의 `closeOverlaysExcept(keep)` 하나로 처리한다. GlobalShortcut과 컨트롤 센터 퀵 액션이 같은 함수를 쓴다 — 복사본을 두면 오버레이가 추가될 때 갈라진다. **`keep === "power"`만 예외**로 확인 다이얼로그만 닫고 런치패드는 남긴다(안 그러면 토글로 닫자마자 다시 열린다).
-- 퀵 액션에 Wi-Fi/Bluetooth를 넣지 말 것 — 우측 컬럼에 이미 토글 행이 있고, 같은 상태에 컨트롤이 둘이면 패널이 자기모순을 일으킨다. 현재 4칸은 **DND / 야간 조명 / 잠금 / 전원**이다. 앞 둘은 모드(`active` 상태 표시 필요), 뒤 둘은 일회성 액션.
-- `Tokens.controlCenterHeight`는 **content + 72**다 (`barHeight` 44 + `padPanel` 2×14). 컬럼 실측(2026-09-09): 중앙 371, 좌측 357. **443 미만이면 미디어 패널 밑이 잘리는데 이건 Tokens.qml에서 안 보인다** — 값을 줄이기 전에 반드시 `implicitHeight`를 로그로 재보고 판단할 것.
+- 퀵 액션에 Wi-Fi/Bluetooth를 넣지 말 것 — 우측 컬럼에 이미 토글 행이 있고, 같은 상태에 컨트롤이 둘이면 패널이 자기모순을 일으킨다. 현재 4칸은 **DND / 야간 조명 / 잠금 / 전원**이다. 앞 둘은 모드, 뒤 둘은 일회성 액션.
+- **모드 타일은 각자 `activeColor`를 갖는다** (ToggleRow처럼 `stateColor` 공유가 아님). 라벨 없는 타일 둘이 같은 색으로 켜지면 "모드 하나가 켜졌다"는 알겠는데 어느 쪽인지는 모른다. DND는 `warningColor`, 야간 조명은 셰이더의 곱셈값(`NightLightService.tint()`)을 텍스트 색에 적용한 것 — 화면이 어떻게 변할지를 타일이 미리 보여준다.
+- `Tokens.controlCenterHeight`는 **content + 72**다 (`barHeight` 44 + `padPanel` 2×14). 컬럼 실측(2026-09-09): 중앙 371, **좌측은 6주짜리 달에서 379 / 5주짜리에서 361**. 즉 구속 조건은 5·8월형 달의 좌측 컬럼이고 **451 미만이면 거기서 날씨 카드와 세션 카드가 겹치는데 Tokens.qml에서는 안 보인다** — 줄이기 전에 반드시 컬럼 높이를 로그로 실측할 것. 우측 컬럼은 슬라이더 카드가 바닥까지 늘어나 남는 높이를 흡수하므로 제약이 되지 않는다.
+- **우측 컬럼의 슬라이더 카드는 콘텐츠 크기가 아니라 `anchors.top`(토글 하단) + `anchors.bottom`으로 늘린다.** 좌측 5개 / 중앙 4개 / 우측 3개라 남는 높이가 항상 여기로 몰리고, 그 양은 패널 높이뿐 아니라 **UPower가 잔여시간 추정을 내놓느냐에 따라서도** 움직인다. 고정 트랙 높이로 쫓아가면 레이아웃 바꿀 때마다 재조정해야 한다. `Tokens.sliderTrackHeight`는 이제 하한값이다.
 - 인라인 `component`에서 **바깥 스코프의 id 참조는 동작한다**(실측: `quickActions.tileSize` → 40). Qt6 qmllint가 "Unqualified access"로 경고하지만 정상 패턴이다.
 - 네트워크 처리량은 **기본 경로 인터페이스 하나만** 읽는다(`/proc/net/route`의 destination 00000000, metric 최소). 비루프백 인터페이스를 합산하면 VPN 터널 바이트가 그 아래 물리 링크에서 한 번 더 세어지고 docker 브리지/veth까지 얹힌다.
 
@@ -80,6 +82,12 @@
 - 레일 항목은 Notifications / Wi-Fi / Bluetooth / Volume. **Wi-Fi와 Bluetooth는 같은 페이지(`connectivity`)의 두 모드**라 `launchItems`의 `mode` 필드로 구분하고, 선택 표시는 `action`과 `mode`를 **둘 다** 비교해야 한다(하나만 보면 두 아이콘이 같이 켜진다).
 - `connectivityMode`는 **절대 빈 문자열이 되지 않는다.** 예전엔 페이지를 떠날 때 비웠는데(스캔 폴 정지 목적), 페이지의 모든 "wifi냐 bluetooth냐" 삼항이 bluetooth로 떨어지기 때문에 진입 시 다시 채워야 했고 그 대입이 **복원된 값의 바인딩을 덮어썼다.**
 - 두 스캔 폴(`ConnectivityService.scanning`, `BluetoothService.scanning`)은 `Binding`으로 `open && page === "connectivity"` + 모드에 묶는다. 핸들러로 명령형 대입하면 "닫힌 패널에 폴이 걸린 채 부팅" 같은 조합을 놓친다 — 블루투스 쪽은 3초마다 busctl tree + 디바이스당 프로퍼티 4개다.
+
+### 컨트롤 센터 캘린더 (2026-09-09)
+- `date`(살아있는 시계)와 `monthOffset`(사용자가 넘긴 위치)은 분리한다. "오늘" 표시는 **`showingToday`(offset 0)일 때만** 그린다 — 안 그러면 내년 3월 9일에도 마커가 붙는다.
+- 월 이동은 `new Date(year, month + offset, 1)`로 정규화한다. 12/-1 롤오버를 손으로 계산하면 연도 off-by-one이 난다.
+- 컨트롤 센터가 열릴 때마다 `returnToToday()`를 호출한다(`ControlCenter.active` ← `CenterBar.controlCenterOpen`). 3일 전에 넘겨둔 달이 그대로 뜨는 건 기능이 아니라 버그다.
+- 월 라벨 자체가 "오늘로 복귀" 버튼이다. 별도 컨트롤을 안 만들려는 것이고, offset 0일 때는 비활성(눌러도 할 일이 없는 버튼을 두지 않는다).
 
 ### 야간 조명 / DND (2026-09-09)
 - 야간 조명은 **`decoration:screen_shader`**(`assets/shaders/night-light.frag`)로 구현. hyprsunset/wlsunset/gammastep 중 설치된 게 없고, 데몬 없는 토글은 없느니만 못하다. 켜기/끄기 모두 `hyprctl eval 'hl.config({ decoration = { screen_shader = "..." } })'` (빈 문자열이 끄기). 이 옵션은 이 서비스가 독점 소유한다 — 끌 때 이전 값을 복원하지 않는다.

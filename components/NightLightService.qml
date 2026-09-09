@@ -31,6 +31,17 @@ Singleton {
 
     readonly property string shaderPath: Quickshell.shellDir + "/assets/shaders/night-light.frag"
 
+    // The per-channel multiply in night-light.frag, duplicated here so the UI
+    // can show what the mode actually does. Keep the two in step: a control
+    // that previews the wrong warmth is worse than one that previews nothing.
+    readonly property real tintRed: 1
+    readonly property real tintGreen: 0.82
+    readonly property real tintBlue: 0.58
+
+    function tint(base) {
+        return Qt.rgba(base.r * tintRed, base.g * tintGreen, base.b * tintBlue, base.a);
+    }
+
     // Set while a toggle arrives during an in-flight hyprctl run. Without it a
     // fast double-toggle would drop the second half and leave the compositor
     // disagreeing with the tile the user is looking at.

@@ -362,6 +362,7 @@ Rectangle {
             y: 0
             width: centerBar.expandedWidth
             height: centerBar.expandedHeight - Tokens.barHeight
+            active: centerBar.controlCenterOpen
             backgroundColor: centerBar.backgroundColor
             borderColor: centerBar.borderColor
             softBorderColor: centerBar.softBorderColor

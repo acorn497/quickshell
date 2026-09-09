@@ -16,6 +16,8 @@ precision highp float;
 varying vec2 v_texcoord;
 uniform sampler2D tex;
 
+// These three are mirrored in NightLightService's tintRed/Green/Blue, which
+// is what colours the quick-action tile. Change one, change the other.
 void main() {
     vec4 pixColor = texture2D(tex, v_texcoord);
     pixColor.rgb *= vec3(1.0, 0.82, 0.58);

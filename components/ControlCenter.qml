@@ -96,6 +96,17 @@ Item {
     // colour so it stays correct over both the panel and a card fill.
     readonly property color faintTextColor: Qt.rgba(mutedTextColor.r, mutedTextColor.g, mutedTextColor.b, 0.6)
 
+    // Mirrors CenterBar's controlCenterOpen. Only the calendar needs it, to
+    // drop whatever month the user browsed to last time - reopening the panel
+    // onto last August because that is where it was left is a bug.
+    property bool active: false
+
+    onActiveChanged: {
+        if (active)
+            calendar.returnToToday();
+
+    }
+
     // SlidingClock takes an injected Date, not a live clock of its own -
     // this Timer is that source (mirrors the collapsed header's own Clock).
     property var nowTime: new Date()
@@ -164,12 +175,15 @@ Item {
                 // would break that group in half and put the month grid in
                 // competition with the weather card instead.
                 MiniCalendar {
+                    id: calendar
+
                     width: parent.width
                     date: controlCenter.nowTime
                     textColor: controlCenter.textColor
                     mutedTextColor: controlCenter.mutedTextColor
                     faintTextColor: controlCenter.faintTextColor
                     accentColor: controlCenter.accentColor
+                    hoverColor: controlCenter.offFillColor
                     textFamily: controlCenter.textFamily
                 }
 
@@ -326,9 +340,13 @@ Item {
                     readonly property int tileSize: (width - spacing * 3) / 4
 
                     QuickAction {
-                        iconName: NotificationService.doNotDisturb ? "bell-off" : "bell"
+                        iconName: "ban"
                         tooltipText: NotificationService.doNotDisturb ? "Do Not Disturb · on" : "Do Not Disturb"
                         active: NotificationService.doNotDisturb
+                        // The one mode that suppresses something the user
+                        // would otherwise have seen, so it gets the same red
+                        // the panel uses for a low battery.
+                        activeColor: controlCenter.warningColor
                         onActivated: NotificationService.toggleDoNotDisturb()
                     }
 
@@ -336,6 +354,10 @@ Item {
                         iconName: "moon"
                         tooltipText: NightLightService.enabled ? "Night Light · on" : "Night Light"
                         active: NightLightService.enabled
+                        // Literally the shader's own multiply applied to the
+                        // text colour, so the tile previews what the screen is
+                        // about to look like instead of guessing an amber.
+                        activeColor: NightLightService.tint(controlCenter.textColor)
                         onActivated: NightLightService.toggle()
                     }
 
@@ -555,11 +577,23 @@ Item {
             // two objects floating loose under the stack of cards rather than
             // as the third control in it, which is what made this column look
             // like it ran out partway down.
+            //
+            // Stretched between the toggles and the baseline rather than sized
+            // by its own content. This column holds three things where the
+            // left holds five, so whatever is left over lands here - and the
+            // amount moves with the panel height *and* with whether UPower has
+            // a runtime estimate to show above. Chasing that with a fixed
+            // track height left an 82px hole the first time and would need
+            // retuning on every layout change; the sliders are the one control
+            // here that simply gets better with height, so they take it.
             SettingsCard {
+                id: sliderCard
+
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                height: sliderRow.height + Tokens.padRow * 2
+                anchors.top: rightColumnTop.bottom
+                anchors.topMargin: Tokens.space4
                 cardRadius: Tokens.radiusRow
                 fillColor: controlCenter.cardColor
                 strokeColor: controlCenter.softBorderColor
@@ -573,6 +607,7 @@ Item {
                     spacing: Tokens.space5
 
                     VerticalSlider {
+                        availableHeight: sliderCard.height - Tokens.padRow * 2
                         iconName: controlCenter.pwMuted ? "volume-x" : "volume-2"
                         value: controlCenter.pwVolume
                         muted: controlCenter.pwMuted
@@ -593,6 +628,7 @@ Item {
                     // by hue. tertiaryAccentColor stays reserved for gauge
                     // temperature instead of doing double duty here.
                     VerticalSlider {
+                        availableHeight: sliderCard.height - Tokens.padRow * 2
                         iconName: "sun"
                         value: SystemMetrics.brightness
                         fillColor: controlCenter.accentColor
@@ -717,27 +753,32 @@ Item {
     // Half of them are modes and half are one-shot actions, so `active` has to
     // read at 40px with no room for a label. Same cue as ToggleRow: the tile
     // is the badge here, so the tint that lands on the badge there lands on
-    // the tile fill, and stateColor keeps "this is on" in the same desaturated
-    // language as the Wi-Fi/Bluetooth rows rather than the saturated accents
-    // the graphs and sliders use for data.
+    // the tile fill.
+    //
+    // Unlike ToggleRow each mode brings its own `activeColor` rather than all
+    // of them sharing stateColor. Two unlabelled tiles side by side that light
+    // up in the same colour tell you *a* mode is on but not which one; the
+    // colour is the only thing distinguishing them at a glance, so it has to
+    // say something about the mode itself.
     component QuickAction: SettingsCard {
         id: quickAction
 
         property string iconName: ""
         property string tooltipText: ""
         property bool active: false
+        property color activeColor: controlCenter.stateColor
         // Reserved for the one action that cannot be undone by clicking again.
         property bool danger: false
 
         signal activated()
 
-        readonly property color restFillColor: active ? Qt.rgba(controlCenter.stateColor.r, controlCenter.stateColor.g, controlCenter.stateColor.b, 0.24) : controlCenter.cardColor
+        readonly property color restFillColor: active ? Qt.rgba(activeColor.r, activeColor.g, activeColor.b, 0.22) : controlCenter.cardColor
 
         width: quickActions.tileSize
         height: quickActions.tileSize
         cardRadius: Tokens.radiusTile
         fillColor: quickActionMouse.pressed ? Qt.darker(restFillColor, 1.08) : quickActionMouse.containsMouse ? Qt.lighter(restFillColor, 1.12) : restFillColor
-        strokeColor: quickActionMouse.containsMouse ? (danger ? controlCenter.warningColor : controlCenter.stateColor) : controlCenter.softBorderColor
+        strokeColor: quickActionMouse.containsMouse ? (danger ? controlCenter.warningColor : activeColor) : active ? Qt.rgba(activeColor.r, activeColor.g, activeColor.b, 0.45) : controlCenter.softBorderColor
         strokeWidth: Tokens.borderThin
 
         Behavior on fillColor {
@@ -754,7 +795,7 @@ Item {
             iconSize: Tokens.iconMedium
             // Danger only colours on hover: a permanently red power button
             // would be the loudest thing in a panel full of quiet cards.
-            iconColor: quickAction.danger && quickActionMouse.containsMouse ? controlCenter.warningColor : quickAction.active ? controlCenter.stateColor : controlCenter.textColor
+            iconColor: quickAction.danger && quickActionMouse.containsMouse ? controlCenter.warningColor : quickAction.active ? quickAction.activeColor : controlCenter.textColor
         }
 
         MinimalTooltip {
@@ -868,6 +909,10 @@ Item {
         property color textColor: "#E7ECD8"
         property string textFamily: "SF Pro Text"
         property bool interactive: true
+        // What the enclosing card can give this control. The track takes
+        // whatever is left after the readout under it, so the caller does not
+        // have to know how tall that readout is.
+        property int availableHeight: 0
 
         signal moved(real value)
 
@@ -878,7 +923,7 @@ Item {
 
             anchors.horizontalCenter: parent.horizontalCenter
             width: Tokens.sliderTrackWidth
-            height: Tokens.sliderTrackHeight
+            height: Math.max(Tokens.sliderTrackHeight, slider.availableHeight - sliderReadout.height - slider.spacing)
             radius: width / 2
             color: slider.trackColor
             opacity: slider.interactive ? 1 : 0.4
@@ -911,6 +956,8 @@ Item {
         }
 
         Row {
+            id: sliderReadout
+
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: Tokens.space0
             opacity: slider.interactive ? 1 : 0.4

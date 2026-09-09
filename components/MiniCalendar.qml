@@ -1,10 +1,13 @@
 import QtQuick
 
-// Month grid for the control center's left column.
+// Month grid for the control center's left column, browsable a month at a
+// time.
 //
-// Read-only and always the current month, so there is no month label: the
-// date line directly above it already names the day and the month, and a
-// heading would be the third thing in that group saying the same thing.
+// `date` is the live clock and never moves; `monthOffset` is where the user
+// has browsed to. Keeping them separate is what lets "today" stay a property
+// of the real date rather than of whatever is on screen - the marker is drawn
+// only when the browsed month *is* the current one, so scrolling to next
+// March does not light up the 9th.
 //
 // The row count follows the month (4-6) rather than being fixed at six. A
 // fixed grid reserves a blank row for the ~7 months a year that do not need
@@ -19,20 +22,34 @@ import QtQuick
 Item {
     id: calendar
 
-    // Fed from the control center's 1s clock. Only the three integers below
-    // are read out of it, so the 42-cell grid rebuilds when the month rolls
-    // over, not once a second.
+    // Fed from the control center's 1s clock. Only the integers below are
+    // read out of it, so the grid rebuilds when the month rolls over, not
+    // once a second.
     property var date: new Date()
+
+    // Months away from the current one. Reset by the control center each time
+    // it opens - a panel that comes back showing last August because that is
+    // where you left it three days ago is a bug, not a feature.
+    property int monthOffset: 0
 
     property color textColor: "#E7ECD8"
     property color mutedTextColor: "#A7B49F"
     property color faintTextColor: "#A7B49F"
     property color accentColor: "#8FEA63"
+    property color hoverColor: "#22FFFFFF"
     property string textFamily: "SF Pro Text"
 
-    readonly property int year: date.getFullYear()
-    readonly property int month: date.getMonth()
+    readonly property int todayYear: date.getFullYear()
+    readonly property int todayMonth: date.getMonth()
     readonly property int today: date.getDate()
+
+    // Normalising through a Date rather than by hand: month 12 and month -1
+    // both roll the year, and doing that arithmetic inline is where off-by-one
+    // year bugs live.
+    readonly property var shown: new Date(todayYear, todayMonth + monthOffset, 1)
+    readonly property int year: shown.getFullYear()
+    readonly property int month: shown.getMonth()
+    readonly property bool showingToday: monthOffset === 0
 
     readonly property real cellWidth: width / 7
 
@@ -51,12 +68,69 @@ Item {
         return result;
     }
 
-    implicitHeight: Tokens.calendarRowHeight * (weekRows + 1)
+    function step(months) {
+        monthOffset += months;
+    }
+
+    function returnToToday() {
+        monthOffset = 0;
+    }
+
+    implicitHeight: Tokens.calendarHeaderHeight + Tokens.calendarRowHeight * (weekRows + 1)
     height: implicitHeight
+
+    Item {
+        id: header
+
+        width: parent.width
+        height: Tokens.calendarHeaderHeight
+
+        NavButton {
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            iconName: "chevron-left"
+            onActivated: calendar.step(-1)
+        }
+
+        // Doubles as the way back to today, so browsing needs no third
+        // control. Only offers it when there is somewhere to go back from -
+        // otherwise it is a button that does nothing on the day you most
+        // expect it to work.
+        Text {
+            id: monthLabel
+
+            anchors.centerIn: parent
+            text: Qt.formatDate(calendar.shown, calendar.showingToday ? "MMMM" : "MMMM yyyy").toUpperCase()
+            // Lifts out of the faint tier while browsing: it is the only thing
+            // saying the grid is not showing the current month.
+            color: calendar.showingToday ? calendar.mutedTextColor : calendar.accentColor
+            font.family: calendar.textFamily
+            font.pixelSize: Tokens.textCaption
+            font.weight: Tokens.weightTitle
+            font.letterSpacing: 0.4
+
+            MouseArea {
+                anchors.fill: parent
+                anchors.margins: -Tokens.space1
+                enabled: !calendar.showingToday
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: calendar.returnToToday()
+            }
+        }
+
+        NavButton {
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            iconName: "chevron-right"
+            onActivated: calendar.step(1)
+        }
+    }
 
     Row {
         id: weekdayRow
 
+        anchors.top: header.bottom
         width: parent.width
         height: Tokens.calendarRowHeight
 
@@ -94,7 +168,7 @@ Item {
                 required property var modelData
                 required property int index
 
-                readonly property bool isToday: modelData === calendar.today
+                readonly property bool isToday: calendar.showingToday && modelData === calendar.today
                 readonly property bool isWeekend: index % 7 === 0 || index % 7 === 6
 
                 width: calendar.cellWidth
@@ -124,6 +198,43 @@ Item {
                     verticalAlignment: Text.AlignVCenter
                 }
             }
+        }
+    }
+
+    // Square hit target around a chevron. The icon is 14px but the target is
+    // the header's full height - at a 26px column a 14px button is a miss
+    // waiting to happen, and there is nothing else in this row to collide
+    // with.
+    component NavButton: Rectangle {
+        id: navButton
+
+        property string iconName: ""
+
+        signal activated()
+
+        width: Tokens.calendarHeaderHeight
+        height: Tokens.calendarHeaderHeight
+        radius: Tokens.radiusChip
+        color: navMouse.containsMouse ? calendar.hoverColor : "transparent"
+
+        Behavior on color {
+            ColorAnimation { duration: Tokens.durFast; easing.type: Tokens.easeStandard }
+        }
+
+        SvgIcon {
+            anchors.centerIn: parent
+            iconName: navButton.iconName
+            iconSize: Tokens.iconSmall
+            iconColor: navMouse.containsMouse ? calendar.textColor : calendar.faintTextColor
+        }
+
+        MouseArea {
+            id: navMouse
+
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: navButton.activated()
         }
     }
 }
