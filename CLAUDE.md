@@ -98,6 +98,8 @@
 
 ### 야간 조명 / DND (2026-09-09)
 - 야간 조명은 **`decoration:screen_shader`**(`assets/shaders/night-light.frag`)로 구현. hyprsunset/wlsunset/gammastep 중 설치된 게 없고, 데몬 없는 토글은 없느니만 못하다. 켜기/끄기 모두 `hyprctl eval 'hl.config({ decoration = { screen_shader = "..." } })'` (빈 문자열이 끄기). 이 옵션은 이 서비스가 독점 소유한다 — 끌 때 이전 값을 복원하지 않는다.
+- **스크린 셰이더는 GLES 3.00으로 써야 한다.** Hyprland 0.56이 동봉한 프래그먼트 셰이더는 예외 없이 `#version 300 es`이고(`/usr/include/hyprland/src/render/shaders/`), 이게 `tex300.vert`/`tex320.vert`와 링크된다. 옛날 `varying`/`texture2D`/`gl_FragColor` 형식은 `#version`이 없어서 100으로 떨어지고 **`Screen shader parser: Error linking program: all shaders must use the same shading language version`**로 링크 자체가 실패한다. 기준 원본은 같은 디렉터리의 `passthru.frag` — `in vec2 v_texcoord;` + `layout(location = 0) out vec4 fragColor;` + `texture()`. `#version`은 파일 첫 줄에 둘 것.
+- **이 오류는 Hyprland 로그에 안 남는다.** 화면 알림으로만 뜬다(`hyprland.log`는 셰이더 적용 중에도 한 바이트도 안 늘어난다). 검증은 `grim -t ppm`으로 작은 영역을 찍어 채널 평균을 비교하는 게 확실하다 — 정상 적용 시 R 그대로 / G ×0.82 / B ×0.58 (실측 29.51→29.51, 35.79→29.18, 47.53→27.30).
 - 컴포지터는 셸이 죽어도 셰이더를 유지하므로, `shell.qml`은 부팅 시 **false여도 무조건** `NightLightService.apply()`를 호출한다.
 - DND는 토스트만 막고 알림 자체는 계속 수신·기록한다(사이드패널 목록에 남는다). 상단바 `NotificationButton`이 `bell-off`로 바뀌는 게 패널을 다 닫았을 때 유일한 표시다.
 
