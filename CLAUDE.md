@@ -71,9 +71,20 @@
 - `SystemMetrics.active`는 컨트롤 센터가 열려 있을 때만 true다. **그래프용 히스토리(`diskHistory`/`netHistory`)만은 예외로 항상 수집한다** — 열 때마다 빈 축에서 48초를 기다리게 할 수는 없다. 순간값 readout을 추가할 때는 `active` 게이트를 따르고, 히스토리성 데이터만 상시 타이머에 얹을 것.
 - 텍스트 위계는 **3단**이다: `textColor`(값) > `mutedTextColor`(라벨·상태) > `faintTextColor`(맥락 — uptime, 데스크톱 이름, 지역명, 그래프의 보조 수치, 배터리 잔여시간). 2단만 쓰면 값과 그 값을 수식하는 정보가 같은 무게로 읽혀 모든 카드가 동등하게 중요해 보인다.
 - 오버레이 상호배제는 `shell.qml`의 `closeOverlaysExcept(keep)` 하나로 처리한다. GlobalShortcut과 컨트롤 센터 퀵 액션이 같은 함수를 쓴다 — 복사본을 두면 오버레이가 추가될 때 갈라진다. **`keep === "power"`만 예외**로 확인 다이얼로그만 닫고 런치패드는 남긴다(안 그러면 토글로 닫자마자 다시 열린다).
-- 퀵 액션에 Wi-Fi/Bluetooth를 넣지 말 것 — 우측 컬럼에 이미 토글 행이 있고, 같은 상태에 컨트롤이 둘이면 패널이 자기모순을 일으킨다.
+- 퀵 액션에 Wi-Fi/Bluetooth를 넣지 말 것 — 우측 컬럼에 이미 토글 행이 있고, 같은 상태에 컨트롤이 둘이면 패널이 자기모순을 일으킨다. 현재 4칸은 **DND / 야간 조명 / 잠금 / 전원**이다. 앞 둘은 모드(`active` 상태 표시 필요), 뒤 둘은 일회성 액션.
+- `Tokens.controlCenterHeight`는 **content + 72**다 (`barHeight` 44 + `padPanel` 2×14). 컬럼 실측(2026-09-09): 중앙 371, 좌측 357. **443 미만이면 미디어 패널 밑이 잘리는데 이건 Tokens.qml에서 안 보인다** — 값을 줄이기 전에 반드시 `implicitHeight`를 로그로 재보고 판단할 것.
 - 인라인 `component`에서 **바깥 스코프의 id 참조는 동작한다**(실측: `quickActions.tileSize` → 40). Qt6 qmllint가 "Unqualified access"로 경고하지만 정상 패턴이다.
 - 네트워크 처리량은 **기본 경로 인터페이스 하나만** 읽는다(`/proc/net/route`의 destination 00000000, metric 최소). 비루프백 인터페이스를 합산하면 VPN 터널 바이트가 그 아래 물리 링크에서 한 번 더 세어지고 docker 브리지/veth까지 얹힌다.
+
+### 사이드패널 레일 (2026-09-09)
+- 레일 항목은 Notifications / Wi-Fi / Bluetooth / Volume. **Wi-Fi와 Bluetooth는 같은 페이지(`connectivity`)의 두 모드**라 `launchItems`의 `mode` 필드로 구분하고, 선택 표시는 `action`과 `mode`를 **둘 다** 비교해야 한다(하나만 보면 두 아이콘이 같이 켜진다).
+- `connectivityMode`는 **절대 빈 문자열이 되지 않는다.** 예전엔 페이지를 떠날 때 비웠는데(스캔 폴 정지 목적), 페이지의 모든 "wifi냐 bluetooth냐" 삼항이 bluetooth로 떨어지기 때문에 진입 시 다시 채워야 했고 그 대입이 **복원된 값의 바인딩을 덮어썼다.**
+- 두 스캔 폴(`ConnectivityService.scanning`, `BluetoothService.scanning`)은 `Binding`으로 `open && page === "connectivity"` + 모드에 묶는다. 핸들러로 명령형 대입하면 "닫힌 패널에 폴이 걸린 채 부팅" 같은 조합을 놓친다 — 블루투스 쪽은 3초마다 busctl tree + 디바이스당 프로퍼티 4개다.
+
+### 야간 조명 / DND (2026-09-09)
+- 야간 조명은 **`decoration:screen_shader`**(`assets/shaders/night-light.frag`)로 구현. hyprsunset/wlsunset/gammastep 중 설치된 게 없고, 데몬 없는 토글은 없느니만 못하다. 켜기/끄기 모두 `hyprctl eval 'hl.config({ decoration = { screen_shader = "..." } })'` (빈 문자열이 끄기). 이 옵션은 이 서비스가 독점 소유한다 — 끌 때 이전 값을 복원하지 않는다.
+- 컴포지터는 셸이 죽어도 셰이더를 유지하므로, `shell.qml`은 부팅 시 **false여도 무조건** `NightLightService.apply()`를 호출한다.
+- DND는 토스트만 막고 알림 자체는 계속 수신·기록한다(사이드패널 목록에 남는다). 상단바 `NotificationButton`이 `bell-off`로 바뀌는 게 패널을 다 닫았을 때 유일한 표시다.
 
 ### 다이내믹 액센트 (2026-09-09)
 - 샘플링은 `gaia-extract-accent.sh`. 톤 연산은 전부 **CIE L\* + 선형 광량**에서 한다 — 감마 채널을 그대로 스케일하면 색상(hue)이 끌려간다.

@@ -57,8 +57,6 @@ Item {
 
     signal wifiToggleRequested()
     signal bluetoothToggleRequested()
-    signal settingsRequested()
-    signal workspacesRequested()
     signal lockRequested()
     signal powerRequested()
 
@@ -162,17 +160,41 @@ Item {
                     }
                 }
 
+                // Uncarded, unlike everything else in this column. It is the
+                // same subject as the clock and date above it, and an outline
+                // would break that group in half and put the month grid in
+                // competition with the weather card instead.
+                MiniCalendar {
+                    width: parent.width
+                    date: controlCenter.nowTime
+                    textColor: controlCenter.textColor
+                    mutedTextColor: controlCenter.mutedTextColor
+                    faintTextColor: controlCenter.faintTextColor
+                    accentColor: controlCenter.accentColor
+                    textFamily: controlCenter.textFamily
+                }
+
+                // Sized to its content (two 11-13px lines plus padRow) rather
+                // than to rowHeight + space4, which left this card two thirds
+                // empty. The calendar needs that height and this is the only
+                // thing in the column that was not using what it occupied.
                 SettingsCard {
                     width: parent.width
-                    height: Tokens.rowHeight + Tokens.space4
+                    height: weatherContent.height + Tokens.padRow * 2
                     cardRadius: Tokens.radiusRow
                     fillColor: controlCenter.cardColor
                     strokeColor: controlCenter.softBorderColor
                     strokeWidth: Tokens.borderThin
                     visible: controlCenter.weatherAvailable
 
+                    // Top/left/right rather than fill: the card's height is
+                    // this Row's height, so filling the card would be a loop.
                     Row {
-                        anchors.fill: parent
+                        id: weatherContent
+
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
                         anchors.margins: Tokens.padRow
                         spacing: Tokens.space2
 
@@ -183,43 +205,52 @@ Item {
                             iconColor: controlCenter.textColor
                         }
 
-                        Column {
+                        // One line, not two. The locality used to sit on its
+                        // own row below the reading; folded in behind the
+                        // summary it is still the first thing to elide (it
+                        // changes least) and the card gives its height back to
+                        // the calendar above, which needs it.
+                        Row {
                             width: parent.width - Tokens.iconLarge - parent.spacing
                             anchors.verticalCenter: parent.verticalCenter
-                            spacing: Tokens.space0
+                            spacing: Tokens.space1
 
-                            Row {
-                                width: parent.width
-                                spacing: Tokens.space1
+                            Text {
+                                id: weatherTempText
 
-                                Text {
-                                    id: weatherTempText
-
-                                    text: controlCenter.weatherTemperatureText
-                                    color: controlCenter.textColor
-                                    font.family: controlCenter.textFamily
-                                    font.pixelSize: Tokens.textBody
-                                    font.weight: Tokens.weightTitle
-                                }
-
-                                Text {
-                                    width: parent.width - weatherTempText.implicitWidth - parent.spacing
-                                    text: controlCenter.weatherSummary
-                                    color: controlCenter.mutedTextColor
-                                    font.family: controlCenter.textFamily
-                                    font.pixelSize: Tokens.textCaption
-                                    font.weight: Tokens.weightBody
-                                    elide: Text.ElideRight
-                                }
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: controlCenter.weatherTemperatureText
+                                color: controlCenter.textColor
+                                font.family: controlCenter.textFamily
+                                font.pixelSize: Tokens.textBody
+                                font.weight: Tokens.weightTitle
                             }
 
                             Text {
-                                width: parent.width
+                                id: weatherSummaryText
+
+                                anchors.verticalCenter: parent.verticalCenter
+                                // Capped so a long condition cannot push the
+                                // locality out entirely - past that it elides
+                                // and the place name still gets its share.
+                                width: Math.min(implicitWidth, (parent.width - weatherTempText.implicitWidth - parent.spacing * 2) * 0.62)
+                                text: controlCenter.weatherSummary
+                                color: controlCenter.mutedTextColor
+                                font.family: controlCenter.textFamily
+                                font.pixelSize: Tokens.textCaption
+                                font.weight: Tokens.weightBody
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width - weatherTempText.implicitWidth - weatherSummaryText.width - parent.spacing * 2
                                 text: controlCenter.weatherLocation
                                 color: controlCenter.faintTextColor
                                 font.family: controlCenter.textFamily
                                 font.pixelSize: Tokens.textCaption
                                 font.weight: Tokens.weightBody
+                                horizontalAlignment: Text.AlignRight
                                 elide: Text.ElideRight
                             }
                         }
@@ -287,8 +318,8 @@ Item {
                 // Deliberately not Wi-Fi/Bluetooth: those already have full
                 // toggle rows in the right column, and a second control for
                 // the same state is how a panel starts disagreeing with
-                // itself. These are the overlays that otherwise need a
-                // keybind, plus the two session actions.
+                // itself. Two modes with no other UI anywhere in the shell,
+                // then the two session actions.
                 Row {
                     id: quickActions
 
@@ -298,15 +329,17 @@ Item {
                     readonly property int tileSize: (width - spacing * 3) / 4
 
                     QuickAction {
-                        iconName: "settings"
-                        tooltipText: "Settings"
-                        onActivated: controlCenter.settingsRequested()
+                        iconName: NotificationService.doNotDisturb ? "bell-off" : "bell"
+                        tooltipText: NotificationService.doNotDisturb ? "Do Not Disturb · on" : "Do Not Disturb"
+                        active: NotificationService.doNotDisturb
+                        onActivated: NotificationService.toggleDoNotDisturb()
                     }
 
                     QuickAction {
-                        iconName: "layout-grid"
-                        tooltipText: "Workspaces"
-                        onActivated: controlCenter.workspacesRequested()
+                        iconName: "moon"
+                        tooltipText: NightLightService.enabled ? "Night Light · on" : "Night Light"
+                        active: NightLightService.enabled
+                        onActivated: NightLightService.toggle()
                     }
 
                     QuickAction {
@@ -683,20 +716,30 @@ Item {
     // Square icon tile in the quick-action strip. Sized by its parent Row so
     // the four of them divide the column exactly, rather than each carrying a
     // width that has to be kept in sync with the count.
+    //
+    // Half of them are modes and half are one-shot actions, so `active` has to
+    // read at 40px with no room for a label. Same cue as ToggleRow: the tile
+    // is the badge here, so the tint that lands on the badge there lands on
+    // the tile fill, and stateColor keeps "this is on" in the same desaturated
+    // language as the Wi-Fi/Bluetooth rows rather than the saturated accents
+    // the graphs and sliders use for data.
     component QuickAction: SettingsCard {
         id: quickAction
 
         property string iconName: ""
         property string tooltipText: ""
+        property bool active: false
         // Reserved for the one action that cannot be undone by clicking again.
         property bool danger: false
 
         signal activated()
 
+        readonly property color restFillColor: active ? Qt.rgba(controlCenter.stateColor.r, controlCenter.stateColor.g, controlCenter.stateColor.b, 0.24) : controlCenter.cardColor
+
         width: quickActions.tileSize
         height: quickActions.tileSize
         cardRadius: Tokens.radiusTile
-        fillColor: quickActionMouse.pressed ? Qt.darker(controlCenter.cardColor, 1.08) : quickActionMouse.containsMouse ? Qt.lighter(controlCenter.cardColor, 1.12) : controlCenter.cardColor
+        fillColor: quickActionMouse.pressed ? Qt.darker(restFillColor, 1.08) : quickActionMouse.containsMouse ? Qt.lighter(restFillColor, 1.12) : restFillColor
         strokeColor: quickActionMouse.containsMouse ? (danger ? controlCenter.warningColor : controlCenter.stateColor) : controlCenter.softBorderColor
         strokeWidth: Tokens.borderThin
 
@@ -714,7 +757,7 @@ Item {
             iconSize: Tokens.iconMedium
             // Danger only colours on hover: a permanently red power button
             // would be the loudest thing in a panel full of quiet cards.
-            iconColor: quickAction.danger && quickActionMouse.containsMouse ? controlCenter.warningColor : controlCenter.textColor
+            iconColor: quickAction.danger && quickActionMouse.containsMouse ? controlCenter.warningColor : quickAction.active ? controlCenter.stateColor : controlCenter.textColor
         }
 
         MinimalTooltip {

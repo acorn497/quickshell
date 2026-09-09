@@ -23,6 +23,16 @@ Singleton {
 
     readonly property var tracked: server.trackedNotifications.values
 
+    // Suppresses the toast only. Notifications are still received, tracked and
+    // listed on the side panel's page - dropping them on the floor would make
+    // this a mute switch for the notification *server*, and the point of Do
+    // Not Disturb is that you read them later, not that they never happened.
+    property bool doNotDisturb: false
+
+    function toggleDoNotDisturb() {
+        doNotDisturb = !doNotDisturb;
+    }
+
     // Group key -> expanded. Kept here rather than in the page so the
     // expansion survives navigating away and back.
     property var expandedGroups: ({})

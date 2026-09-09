@@ -59,6 +59,10 @@ Scope {
     property string expandedWeatherVideoKind: ""
     property string sidePanelSelectedLaunchPage: "notifications"
     property string sidePanelConnectivityMode: "wifi"
+    // Mirrors of the two quick-action modes, kept here only because this file
+    // owns settings.json. The services are the source of truth.
+    property bool doNotDisturb: false
+    property bool nightLightEnabled: false
     property string sidePanelWallpaperDir: "/usr/share/wallpapers"
     property string sidePanelWallpaperViewMode: "favorites"
     property var favoriteWallpapers: []
@@ -488,6 +492,19 @@ Scope {
             if (data.sidePanelConnectivityMode === "wifi" || data.sidePanelConnectivityMode === "bluetooth")
                 sidePanelConnectivityMode = data.sidePanelConnectivityMode;
 
+            if (typeof data.doNotDisturb === "boolean")
+                doNotDisturb = data.doNotDisturb;
+
+            if (typeof data.nightLightEnabled === "boolean")
+                nightLightEnabled = data.nightLightEnabled;
+
+            NotificationService.doNotDisturb = doNotDisturb;
+            // Pushed even when false: the compositor keeps the shader across a
+            // shell restart, so a crash while on would otherwise leave the
+            // screen tinted with nothing showing the toggle as active.
+            NightLightService.enabled = nightLightEnabled;
+            NightLightService.apply();
+
             if (typeof data.sidePanelWallpaperDir === "string" && data.sidePanelWallpaperDir.length > 0)
                 sidePanelWallpaperDir = data.sidePanelWallpaperDir;
 
@@ -566,6 +583,8 @@ Scope {
             "expandedWeatherVideoKind": expandedWeatherVideoKind,
             "sidePanelSelectedLaunchPage": sidePanelSelectedLaunchPage,
             "sidePanelConnectivityMode": sidePanelConnectivityMode,
+            "doNotDisturb": doNotDisturb,
+            "nightLightEnabled": nightLightEnabled,
             "sidePanelWallpaperDir": sidePanelWallpaperDir,
             "sidePanelWallpaperViewMode": sidePanelWallpaperViewMode,
             "weatherVideoModes": weatherVideoModes,
@@ -1220,8 +1239,6 @@ Scope {
             }
             onWifiToggleRequested: ConnectivityService.toggleWifi()
             onBluetoothToggleRequested: BluetoothService.toggleRadio()
-            onSettingsRequested: root.toggleSettings()
-            onWorkspacesRequested: root.toggleWorkspaceManager()
             onLockRequested: root.triggerLockScreen()
             onPowerRequested: root.togglePowerLaunchpad()
             onNotificationsRequested: {
@@ -1553,10 +1570,25 @@ Scope {
 
     Connections {
         function onNotificationReceived(notification) {
+            if (NotificationService.doNotDisturb)
+                return ;
+
             notificationToast.enqueue(notification);
         }
 
+        function onDoNotDisturbChanged() {
+            root.doNotDisturb = NotificationService.doNotDisturb;
+        }
+
         target: NotificationService
+    }
+
+    Connections {
+        function onEnabledChanged() {
+            root.nightLightEnabled = NightLightService.enabled;
+        }
+
+        target: NightLightService
     }
 
     NotificationToast {

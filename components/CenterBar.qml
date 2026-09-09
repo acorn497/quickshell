@@ -7,8 +7,6 @@ Rectangle {
     signal controlCenterRequested()
     signal wifiToggleRequested()
     signal bluetoothToggleRequested()
-    signal settingsRequested()
-    signal workspacesRequested()
     signal lockRequested()
     signal powerRequested()
 
@@ -192,6 +190,11 @@ Rectangle {
         }
 
         NotificationButton {
+            // The only place Do Not Disturb is visible with every panel shut,
+            // and toasts going quiet is otherwise indistinguishable from
+            // nothing having arrived.
+            iconName: NotificationService.doNotDisturb ? "bell-off" : "bell-ring"
+            tooltipText: NotificationService.doNotDisturb ? "Notifications · Do Not Disturb" : "Notifications"
             hoverColor: centerBar.segmentColor
             pressedColor: Qt.rgba(centerBar.accentColor.r, centerBar.accentColor.g, centerBar.accentColor.b, 0.22)
             borderColor: centerBar.borderColor
@@ -404,8 +407,6 @@ Rectangle {
             transformOrigin: Item.Center
             onWifiToggleRequested: centerBar.wifiToggleRequested()
             onBluetoothToggleRequested: centerBar.bluetoothToggleRequested()
-            onSettingsRequested: centerBar.settingsRequested()
-            onWorkspacesRequested: centerBar.workspacesRequested()
             onLockRequested: centerBar.lockRequested()
             onPowerRequested: centerBar.powerRequested()
 

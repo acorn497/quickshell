@@ -79,10 +79,17 @@ Singleton {
     readonly property int barHeight: 44
     // CenterBar expanded (control-center) size. Width started as the side
     // panel's footprint rotated 90deg; height is tuned to the tallest
-    // column's actual content, not derived from a fixed ratio. That column is
-    // now the centre one (SYSTEM label + gauge pair + the two throughput
-    // graphs + media panel); the left and right columns are shorter and pin
-    // their last element to the bottom so all three share a baseline.
+    // column's actual content, not derived from a fixed ratio.
+    //
+    // ControlCenter gets this minus barHeight, and its body another
+    // 2 * padPanel below that, so the number here is 72 more than the content
+    // it has to hold. Measured (2026-09-09): centre column 371 - the SYSTEM
+    // label, the gauge pair, the two throughput graphs and the media panel -
+    // and the left column 357 once the calendar went in. Anything under 443
+    // shears the bottom off the media panel, which is not visible from this
+    // file. The right column is shorter and pins its slider card to the
+    // bottom, as the left does with its session card, so all three share a
+    // baseline.
     readonly property int controlCenterWidth: 676
     readonly property int controlCenterHeight: 444
     readonly property int backButtonHeight: 36
@@ -105,6 +112,11 @@ Singleton {
     // Disk/network rolling graph. Short enough that the DISK and NET rows
     // together stay subordinate to the CPU/MEM gauges above them.
     readonly property int sparklineHeight: 22
+    // One week row of MiniCalendar, and the diameter of the marker behind
+    // today. Not square with the cell: the grid is seven columns wide across
+    // the left column (~26px each), and seven square rows of that would make
+    // the calendar taller than everything else in the column put together.
+    readonly property int calendarRowHeight: 16
 
     // ---- Motion ------------------------------------------------------------
     // shell.qml assigns motionLevel once at startup and whenever the setting
