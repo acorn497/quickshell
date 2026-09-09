@@ -65,6 +65,12 @@
 - 레이어룰 `blur-quickshell` (`window-rules.lua`): namespace `^quickshell$`, `blur_popups = true`, `ignore_alpha = 0.01`.
 - Hyprland 블러는 픽셀 단위 **이진** 마스크 — 강도를 서서히 줄이는 API 없음. 클라이언트 측 페이드 중에는 블러가 풀 강도 유지됨을 전제로 안무를 설계할 것.
 
+### 컨트롤 센터 본문 (2026-09-09)
+- 3열 구조이고 폭은 고정 px가 아니라 `leftColumnFraction`/`rightColumnFraction` 비율이다. 세로는 **가장 긴 중앙 컬럼**(SYSTEM 라벨 + 게이지 2개 + DISK/NET 그래프 2줄 + 미디어 패널)에 맞춰 `Tokens.controlCenterHeight`를 정한다.
+- 좌/우 컬럼은 중앙보다 짧다. **그래서 둘 다 `Column`이 아니라 `Item` + (상단 `Column` / 하단 앵커 요소)** 구조다 — 위에서만 쌓으면 남는 높이가 바닥에 큰 구멍으로 몰린다. 좌측은 세션 카드, 우측은 슬라이더 쌍을 `anchors.bottom`으로 고정해 세 컬럼이 같은 밑변을 공유한다. 중앙 컬럼 높이를 바꾸면 이 정렬이 깨지므로 `controlCenterHeight`도 같이 조정할 것.
+- `SystemMetrics.active`는 컨트롤 센터가 열려 있을 때만 true다. **그래프용 히스토리(`diskHistory`/`netHistory`)만은 예외로 항상 수집한다** — 열 때마다 빈 축에서 48초를 기다리게 할 수는 없다. 순간값 readout을 추가할 때는 `active` 게이트를 따르고, 히스토리성 데이터만 상시 타이머에 얹을 것.
+- 네트워크 처리량은 **기본 경로 인터페이스 하나만** 읽는다(`/proc/net/route`의 destination 00000000, metric 최소). 비루프백 인터페이스를 합산하면 VPN 터널 바이트가 그 아래 물리 링크에서 한 번 더 세어지고 docker 브리지/veth까지 얹힌다.
+
 ### 다이내믹 액센트 (2026-09-09)
 - 샘플링은 `gaia-extract-accent.sh`. 톤 연산은 전부 **CIE L\* + 선형 광량**에서 한다 — 감마 채널을 그대로 스케일하면 색상(hue)이 끌려간다.
 - **대비 보정은 `surface` 확정 이후에 돌려야 한다.** 액센트가 실제로 얹히는 배경은 `surface`가 아니라 `AppTheme`가 흐린 벽지 위에 알파(어두움 0.58 / 밝음 0.78)로 합성한 결과다. 그래서 선형 광량으로 `surfaceY*α + wallY*(1-α)`를 만들어 그걸 기준으로 4.5:1(secondary/tertiary는 그 2/3)을 보장한다. 스크립트 상단 `accent_contrast` 한 값으로 조절.
@@ -86,6 +92,9 @@
 ## 검증 체크리스트 (모든 수정 후)
 
 1. `qmllint <touched files>` — 현재 전 파일 클린 통과 상태를 유지할 것.
+   - **PATH의 `qmllint`는 Qt5판(`qmllint 1.0`)이고 문법만 본다.** 오탈자·괄호는 잡지만 없는 프로퍼티(`Item { bogus: 1 }`)는 통과시킨다. 게다가 진단을 stdout이 아니라 **저널로** 보내서, 실패해도 화면엔 아무것도 안 나온다 — **출력이 비었다고 통과가 아니다. 반드시 종료 코드로 판정할 것** (문법 오류 시 255).
+   - 의미 검사가 필요하면 `/usr/lib/qt6/bin/qmllint -I . -I /usr/lib/qt6/qml <files>` (Qt 6.11, stderr로 정상 출력). 단 이 코드베이스에선 노이즈가 압도적이다: `Tokens`/`SystemMetrics` 등이 qmldir 없는 `pragma Singleton`이라 **모든 멤버가 "not found"로 뜬다.** 인라인 `component`의 바깥 id 접근도 전부 "Unqualified access"로 잡힌다. 둘 다 정상 패턴이므로 걸러서 볼 것.
+   - 결국 실질적인 검증은 2번(리로드 로그)이다.
 2. quickshell 로그에서 리로드 성공 + QML 에러 부재 확인. (크래시는 여기서 드러난다 — 리로드 쌍이 안 찍히거나 로그 디렉터리가 바뀐다. PID 대조는 불필요.)
 3. 팝업류는 글로벌 디스패치로 실제 열고 닫기까지. 잠금화면은 2번까지만 하고 라이브 테스트는 사용자에게.
 4. Hyprland Lua 설정을 건드렸으면 `hyprctl reload` 후 `hyprctl configerrors` 확인.

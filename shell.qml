@@ -73,6 +73,29 @@ Scope {
     readonly property bool systemBatteryCharging: UPower.displayDevice && UPower.displayDevice.ready && (UPower.displayDevice.state === UPowerDeviceState.Charging || UPower.displayDevice.state === UPowerDeviceState.PendingCharge)
     readonly property bool systemOnBattery: UPower.onBattery
 
+    // Runtime left, or time to a full charge. UPower reports both in seconds
+    // and publishes 0 while it has not yet estimated a rate - right after a
+    // charger is plugged or unplugged, and indefinitely on a fully charged
+    // battery - so 0 has to read as "no estimate" rather than "no time left".
+    readonly property string systemBatteryTimeText: {
+        if (!UPower.displayDevice || !UPower.displayDevice.ready || !UPower.displayDevice.isPresent)
+            return "";
+
+        if (UPower.displayDevice.state === UPowerDeviceState.Full)
+            return "Full";
+
+        const charging = root.systemBatteryCharging;
+        const seconds = charging ? UPower.displayDevice.timeToFull : UPower.displayDevice.timeToEmpty;
+        if (!isFinite(seconds) || seconds <= 0)
+            return charging ? "Charging" : "";
+
+        const totalMinutes = Math.round(seconds / 60);
+        const hours = Math.floor(totalMinutes / 60);
+        const minutes = totalMinutes % 60;
+        const span = hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
+        return charging ? `${span} to full` : `${span} left`;
+    }
+
     onSystemBatteryPercentageChanged: batteryWarningTimer.restart()
     onSystemBatteryPresentChanged: batteryWarningTimer.restart()
     onSystemOnBatteryChanged: batteryWarningTimer.restart()
@@ -1186,6 +1209,7 @@ Scope {
             secondaryAccentColor: theme.secondaryAccentColor
             tertiaryAccentColor: theme.tertiaryAccentColor
             batteryPercentage: root.systemBatteryPercentage
+            batteryTimeText: root.systemBatteryTimeText
             batteryPresent: root.systemBatteryPresent
             batteryCharging: root.systemBatteryCharging
             networkStatusReady: ConnectivityService.ready

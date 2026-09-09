@@ -40,6 +40,7 @@ Rectangle {
     property real batteryPercentage: 100
     property bool batteryPresent: true
     property bool batteryCharging: false
+    property string batteryTimeText: ""
     property bool networkStatusReady: false
     property bool wifiDisconnected: false
     property bool vpnActive: false
@@ -371,6 +372,7 @@ Rectangle {
             titleFamily: centerBar.titleFamily
             batteryPercentage: centerBar.batteryPercentage
             batteryCharging: centerBar.batteryCharging
+            batteryTimeText: centerBar.batteryTimeText
             weatherAvailable: centerBar.weatherAvailable
             weatherTemperatureText: centerBar.weatherTemperatureText
             weatherSummary: centerBar.weatherSummary

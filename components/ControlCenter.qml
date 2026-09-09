@@ -32,6 +32,7 @@ Item {
 
     property real batteryPercentage: 100
     property bool batteryCharging: false
+    property string batteryTimeText: ""
 
     property bool weatherAvailable: false
     property string weatherTemperatureText: ""
@@ -106,78 +107,103 @@ Item {
         anchors.leftMargin: Tokens.space5
         spacing: Tokens.space3
 
-        Column {
+        // Not a plain Column: this column's content is shorter than the other
+        // two, so stacking it from the top alone leaves the slack dangling as
+        // one large gap at the bottom. Time and weather stay top-aligned while
+        // the session card is pinned to the bottom, which puts the slack
+        // between two groups that are already unrelated and lines the card's
+        // lower edge up with the media panel and the sliders beside it.
+        Item {
             id: leftColumn
 
             width: (bodyRow.width - bodyRow.spacing * 2) * controlCenter.leftColumnFraction
             height: parent.height
-            spacing: Tokens.space3
 
-            // Tight (negative) spacing so the date reads as attached to the
-            // clock instead of floating at the column's default space3 gap -
-            // the 42px display font carries enough internal leading on its
-            // own that space0 alone still looks disconnected.
             Column {
-                spacing: -Tokens.space1
+                id: leftColumnTop
 
-                SlidingClock {
-                    time: controlCenter.nowTime
-                    textColor: controlCenter.textColor
-                    mutedTextColor: controlCenter.mutedTextColor
-                    titleFamily: controlCenter.titleFamily
-                }
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                spacing: Tokens.space3
 
-                DateText {
-                    format: "dddd, MM/dd"
-                    textColor: controlCenter.mutedTextColor
-                    textFamily: controlCenter.textFamily
-                    textSize: Tokens.textBody
-                }
-            }
+                // Tight (negative) spacing so the date reads as attached to
+                // the clock instead of floating at the column's default
+                // space3 gap - the 42px display font carries enough internal
+                // leading on its own that space0 alone still looks
+                // disconnected.
+                Column {
+                    spacing: -Tokens.space1
 
-            SettingsCard {
-                width: parent.width
-                height: Tokens.rowHeight + Tokens.space4
-                cardRadius: Tokens.radiusRow
-                fillColor: controlCenter.cardColor
-                strokeColor: controlCenter.softBorderColor
-                strokeWidth: Tokens.borderThin
-                visible: controlCenter.weatherAvailable
-
-                Row {
-                    anchors.fill: parent
-                    anchors.margins: Tokens.padRow
-                    spacing: Tokens.space2
-
-                    SvgIcon {
-                        anchors.verticalCenter: parent.verticalCenter
-                        iconName: controlCenter.weatherIconName
-                        iconSize: Tokens.iconLarge
-                        iconColor: controlCenter.textColor
+                    SlidingClock {
+                        time: controlCenter.nowTime
+                        textColor: controlCenter.textColor
+                        mutedTextColor: controlCenter.mutedTextColor
+                        titleFamily: controlCenter.titleFamily
                     }
 
-                    Column {
-                        width: parent.width - Tokens.iconLarge - parent.spacing
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: Tokens.space0
+                    DateText {
+                        format: "dddd, MM/dd"
+                        textColor: controlCenter.mutedTextColor
+                        textFamily: controlCenter.textFamily
+                        textSize: Tokens.textBody
+                    }
+                }
 
-                        Row {
-                            width: parent.width
-                            spacing: Tokens.space1
+                SettingsCard {
+                    width: parent.width
+                    height: Tokens.rowHeight + Tokens.space4
+                    cardRadius: Tokens.radiusRow
+                    fillColor: controlCenter.cardColor
+                    strokeColor: controlCenter.softBorderColor
+                    strokeWidth: Tokens.borderThin
+                    visible: controlCenter.weatherAvailable
 
-                            Text {
-                                id: weatherTempText
+                    Row {
+                        anchors.fill: parent
+                        anchors.margins: Tokens.padRow
+                        spacing: Tokens.space2
 
-                                text: controlCenter.weatherTemperatureText
-                                color: controlCenter.textColor
-                                font.family: controlCenter.textFamily
-                                font.pixelSize: Tokens.textBody
-                                font.weight: Tokens.weightTitle
+                        SvgIcon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            iconName: controlCenter.weatherIconName
+                            iconSize: Tokens.iconLarge
+                            iconColor: controlCenter.textColor
+                        }
+
+                        Column {
+                            width: parent.width - Tokens.iconLarge - parent.spacing
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: Tokens.space0
+
+                            Row {
+                                width: parent.width
+                                spacing: Tokens.space1
+
+                                Text {
+                                    id: weatherTempText
+
+                                    text: controlCenter.weatherTemperatureText
+                                    color: controlCenter.textColor
+                                    font.family: controlCenter.textFamily
+                                    font.pixelSize: Tokens.textBody
+                                    font.weight: Tokens.weightTitle
+                                }
+
+                                Text {
+                                    width: parent.width - weatherTempText.implicitWidth - parent.spacing
+                                    text: controlCenter.weatherSummary
+                                    color: controlCenter.mutedTextColor
+                                    font.family: controlCenter.textFamily
+                                    font.pixelSize: Tokens.textCaption
+                                    font.weight: Tokens.weightBody
+                                    elide: Text.ElideRight
+                                }
                             }
 
                             Text {
-                                width: parent.width - weatherTempText.implicitWidth - parent.spacing
-                                text: controlCenter.weatherSummary
+                                width: parent.width
+                                text: controlCenter.weatherLocation
                                 color: controlCenter.mutedTextColor
                                 font.family: controlCenter.textFamily
                                 font.pixelSize: Tokens.textCaption
@@ -185,22 +211,14 @@ Item {
                                 elide: Text.ElideRight
                             }
                         }
-
-                        Text {
-                            width: parent.width
-                            text: controlCenter.weatherLocation
-                            color: controlCenter.mutedTextColor
-                            font.family: controlCenter.textFamily
-                            font.pixelSize: Tokens.textCaption
-                            font.weight: Tokens.weightBody
-                            elide: Text.ElideRight
-                        }
                     }
                 }
             }
 
             SettingsCard {
-                width: parent.width
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
                 height: Tokens.rowHeight + Tokens.space2
                 cardRadius: Tokens.radiusRow
                 fillColor: controlCenter.cardColor
@@ -307,6 +325,36 @@ Item {
                 }
             }
 
+            Column {
+                width: parent.width
+                spacing: Tokens.space2
+
+                MetricGraph {
+                    width: parent.width
+                    label: "DISK"
+                    detail: SystemMetrics.diskUsageAvailable ? Math.round(SystemMetrics.diskUsed * 100) + "%" : ""
+                    value: SystemMetrics.diskIoAvailable ? SystemMetrics.formatBytes(SystemMetrics.diskReadBps + SystemMetrics.diskWriteBps, "/s") : "–"
+                    values: SystemMetrics.diskHistory
+                    available: SystemMetrics.diskIoAvailable
+                    // An idle NVMe still ticks over with journal and metadata
+                    // writes; without a floor the axis rescales to those and
+                    // draws them as if the disk were busy.
+                    minimumScale: 4 * 1024 * 1024
+                    lineColor: controlCenter.tertiaryAccentColor
+                }
+
+                MetricGraph {
+                    width: parent.width
+                    label: "NET"
+                    detail: SystemMetrics.netInterface
+                    value: SystemMetrics.netAvailable ? "↓ " + SystemMetrics.formatBytes(SystemMetrics.netRxBps, "") + "  ↑ " + SystemMetrics.formatBytes(SystemMetrics.netTxBps, "/s") : "–"
+                    values: SystemMetrics.netHistory
+                    available: SystemMetrics.netAvailable
+                    minimumScale: 256 * 1024
+                    lineColor: controlCenter.secondaryAccentColor
+                }
+            }
+
             MediaLpPanel {
                 width: parent.width
                 player: controlCenter.mprisPlayer
@@ -321,62 +369,93 @@ Item {
             }
         }
 
-        Column {
+        // Same reasoning as the left column: status and toggles stay top
+        // aligned and the slider pair is pinned to the bottom, so its feet
+        // land on the same line as the media panel and the session card.
+        Item {
             id: rightColumn
 
             width: (bodyRow.width - bodyRow.spacing * 2) * controlCenter.rightColumnFraction
             height: parent.height
-            spacing: Tokens.space3
 
-            Item {
-                width: parent.width
-                height: Tokens.controlLarge
+            Column {
+                id: rightColumnTop
 
-                VpnBadge {
-                    anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
-                    active: controlCenter.vpnActive
-                    stateColor: controlCenter.stateColor
-                    mutedTextColor: controlCenter.mutedTextColor
-                    textColor: controlCenter.textColor
-                    textFamily: controlCenter.textFamily
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                spacing: Tokens.space3
+
+                Item {
+                    width: parent.width
+                    // The runtime caption hangs below the chip rather than beside
+                    // it: at this column's width a "2h 31m to full" alongside the
+                    // VPN badge and the chip would elide down to nothing.
+                    height: Tokens.controlLarge + (batteryTime.visible ? batteryTime.height + Tokens.space0 : 0)
+
+                    VpnBadge {
+                        anchors.left: parent.left
+                        y: (Tokens.controlLarge - height) / 2
+                        active: controlCenter.vpnActive
+                        stateColor: controlCenter.stateColor
+                        mutedTextColor: controlCenter.mutedTextColor
+                        textColor: controlCenter.textColor
+                        textFamily: controlCenter.textFamily
+                    }
+
+                    BatteryGauge {
+                        id: batteryChip
+
+                        anchors.right: parent.right
+                        y: (Tokens.controlLarge - height) / 2
+                        percentage: controlCenter.batteryPercentage
+                        charging: controlCenter.batteryCharging
+                        textColor: controlCenter.textColor
+                        mutedTextColor: controlCenter.mutedTextColor
+                        warningColor: controlCenter.warningColor
+                        fillColor: controlCenter.accentColor
+                        textFamily: controlCenter.textFamily
+                    }
+
+                    Text {
+                        id: batteryTime
+
+                        anchors.right: parent.right
+                        anchors.top: batteryChip.bottom
+                        anchors.topMargin: Tokens.space0
+                        text: controlCenter.batteryTimeText
+                        color: controlCenter.mutedTextColor
+                        font.family: controlCenter.textFamily
+                        font.pixelSize: Tokens.textCaption
+                        font.weight: Tokens.weightBody
+                        visible: text.length > 0
+                    }
                 }
 
-                BatteryGauge {
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    percentage: controlCenter.batteryPercentage
-                    charging: controlCenter.batteryCharging
-                    textColor: controlCenter.textColor
-                    mutedTextColor: controlCenter.mutedTextColor
-                    warningColor: controlCenter.warningColor
-                    fillColor: controlCenter.accentColor
-                    textFamily: controlCenter.textFamily
+                ToggleRow {
+                    width: parent.width
+                    theme: controlCenter
+                    iconName: controlCenter.wifiEnabled ? "wifi" : "wifi-off"
+                    title: "Wi-Fi"
+                    status: controlCenter.wifiStatusText
+                    active: controlCenter.wifiEnabled
+                    onToggled: controlCenter.wifiToggleRequested()
                 }
-            }
 
-            ToggleRow {
-                width: parent.width
-                theme: controlCenter
-                iconName: controlCenter.wifiEnabled ? "wifi" : "wifi-off"
-                title: "Wi-Fi"
-                status: controlCenter.wifiStatusText
-                active: controlCenter.wifiEnabled
-                onToggled: controlCenter.wifiToggleRequested()
-            }
-
-            ToggleRow {
-                width: parent.width
-                theme: controlCenter
-                iconName: "bluetooth"
-                title: "Bluetooth"
-                status: controlCenter.bluetoothEnabled ? controlCenter.bluetoothConnectedCount + (controlCenter.bluetoothConnectedCount === 1 ? " device" : " devices") : "Off"
-                active: controlCenter.bluetoothEnabled
-                onToggled: controlCenter.bluetoothToggleRequested()
+                ToggleRow {
+                    width: parent.width
+                    theme: controlCenter
+                    iconName: "bluetooth"
+                    title: "Bluetooth"
+                    status: controlCenter.bluetoothEnabled ? controlCenter.bluetoothConnectedCount + (controlCenter.bluetoothConnectedCount === 1 ? " device" : " devices") : "Off"
+                    active: controlCenter.bluetoothEnabled
+                    onToggled: controlCenter.bluetoothToggleRequested()
+                }
             }
 
             Row {
                 anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
                 spacing: Tokens.space5
 
                 VerticalSlider {
@@ -513,6 +592,79 @@ Item {
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: toggleRow.toggled()
+        }
+    }
+
+    // A throughput readout over its own rolling graph. Uncarded on purpose,
+    // like the gauges above it: the sparkline's baseline already delimits the
+    // row, and a card outline around each would out-weigh the CPU/MEM pair
+    // these sit under.
+    //
+    // `detail` is the slow-moving companion figure (disk fill, interface
+    // name) and `value` the live rate, so the row answers "how full" and
+    // "how busy" without the two competing for the same slot.
+    component MetricGraph: Column {
+        id: metricGraph
+
+        property string label: ""
+        property string detail: ""
+        property string value: ""
+        property var values: []
+        property bool available: true
+        property real minimumScale: 1
+        property color lineColor: controlCenter.accentColor
+
+        spacing: Tokens.space0
+
+        Row {
+            width: parent.width
+            spacing: Tokens.space1
+
+            Text {
+                id: metricGraphLabel
+
+                text: metricGraph.label
+                color: controlCenter.textColor
+                font.family: controlCenter.textFamily
+                font.pixelSize: Tokens.textCaption
+                font.weight: Tokens.weightTitle
+                font.letterSpacing: 0.4
+            }
+
+            Text {
+                id: metricGraphDetail
+
+                text: metricGraph.detail
+                color: controlCenter.mutedTextColor
+                font.family: controlCenter.textFamily
+                font.pixelSize: Tokens.textCaption
+                font.weight: Tokens.weightBody
+            }
+
+            Text {
+                // Takes whatever the two labels left behind rather than a
+                // fixed share, so a long interface name shortens the rate
+                // instead of overlapping it.
+                width: parent.width - metricGraphLabel.implicitWidth - metricGraphDetail.implicitWidth - parent.spacing * 2
+                text: metricGraph.value
+                color: controlCenter.mutedTextColor
+                font.family: controlCenter.textFamily
+                font.pixelSize: Tokens.textCaption
+                font.weight: Tokens.weightBody
+                horizontalAlignment: Text.AlignRight
+                elide: Text.ElideRight
+            }
+        }
+
+        Sparkline {
+            width: parent.width
+            height: Tokens.sparklineHeight
+            values: metricGraph.values
+            capacity: SystemMetrics.historyLength
+            minimumScale: metricGraph.minimumScale
+            available: metricGraph.available
+            lineColor: metricGraph.lineColor
+            baselineColor: controlCenter.softBorderColor
         }
     }
 

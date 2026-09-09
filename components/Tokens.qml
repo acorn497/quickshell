@@ -79,11 +79,12 @@ Singleton {
     readonly property int barHeight: 44
     // CenterBar expanded (control-center) size. Width started as the side
     // panel's footprint rotated 90deg; height is tuned to the tallest
-    // column's actual content (right column: battery/VPN row + two toggle
-    // rows + slider pair) plus a comfortable bottom margin, not derived
-    // from a fixed ratio.
+    // column's actual content, not derived from a fixed ratio. That column is
+    // now the centre one (SYSTEM label + gauge pair + the two throughput
+    // graphs + media panel); the left and right columns are shorter and pin
+    // their last element to the bottom so all three share a baseline.
     readonly property int controlCenterWidth: 676
-    readonly property int controlCenterHeight: 316
+    readonly property int controlCenterHeight: 428
     readonly property int backButtonHeight: 36
     readonly property int backButtonWidth: 112
     readonly property int pageHeaderHeight: 82
@@ -101,6 +102,9 @@ Singleton {
     readonly property int gaugeDiameter: 104
     readonly property int sliderTrackWidth: 26
     readonly property int sliderTrackHeight: 76
+    // Disk/network rolling graph. Short enough that the DISK and NET rows
+    // together stay subordinate to the CPU/MEM gauges above them.
+    readonly property int sparklineHeight: 22
 
     // ---- Motion ------------------------------------------------------------
     // shell.qml assigns motionLevel once at startup and whenever the setting
