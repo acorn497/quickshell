@@ -58,6 +58,7 @@ Scope {
     property int selectedSettingsTab: 0
     property string expandedWeatherVideoKind: ""
     property string sidePanelSelectedLaunchPage: "notifications"
+    property string sidePanelConnectivityMode: "wifi"
     property string sidePanelWallpaperDir: "/usr/share/wallpapers"
     property string sidePanelWallpaperViewMode: "favorites"
     property var favoriteWallpapers: []
@@ -484,6 +485,9 @@ Scope {
             if (data.sidePanelSelectedLaunchPage === "volume" || data.sidePanelSelectedLaunchPage === "notifications" || data.sidePanelSelectedLaunchPage === "connectivity" || data.sidePanelSelectedLaunchPage === "wallpaper")
                 sidePanelSelectedLaunchPage = data.sidePanelSelectedLaunchPage;
 
+            if (data.sidePanelConnectivityMode === "wifi" || data.sidePanelConnectivityMode === "bluetooth")
+                sidePanelConnectivityMode = data.sidePanelConnectivityMode;
+
             if (typeof data.sidePanelWallpaperDir === "string" && data.sidePanelWallpaperDir.length > 0)
                 sidePanelWallpaperDir = data.sidePanelWallpaperDir;
 
@@ -561,6 +565,7 @@ Scope {
             "selectedSettingsTab": selectedSettingsTab,
             "expandedWeatherVideoKind": expandedWeatherVideoKind,
             "sidePanelSelectedLaunchPage": sidePanelSelectedLaunchPage,
+            "sidePanelConnectivityMode": sidePanelConnectivityMode,
             "sidePanelWallpaperDir": sidePanelWallpaperDir,
             "sidePanelWallpaperViewMode": sidePanelWallpaperViewMode,
             "weatherVideoModes": weatherVideoModes,
@@ -1417,8 +1422,12 @@ Scope {
         textSize: theme.textSize
         barRadius: theme.barRadius
         selectedLaunchPage: root.sidePanelSelectedLaunchPage
+        connectivityMode: root.sidePanelConnectivityMode
         onPanelStateChanged: function(page) {
             root.sidePanelSelectedLaunchPage = page;
+        }
+        onConnectivityStateChanged: function(mode) {
+            root.sidePanelConnectivityMode = mode;
         }
         onSettingsRequested: {
             if (workspaceManager.open)

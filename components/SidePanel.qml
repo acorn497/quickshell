@@ -45,22 +45,44 @@ PopupWindow {
     property var currentTime: new Date()
     property string uptimeText: "UP FOR"
     property string selectedLaunchPage: "notifications"
-    // Which connectivity manager page is showing ("wifi", "bluetooth", or ""
-    // for neither). Purely this panel's navigation state — the radios, their
-    // status and the Wi-Fi network list live in ConnectivityService.
-    property string connectivityMode: ""
+    // Which half of the connectivity page is showing, "wifi" or "bluetooth".
+    // Purely this panel's navigation state — the radios, their status and the
+    // Wi-Fi network list live in ConnectivityService.
+    //
+    // Never empty. It used to be cleared on leaving the page, purely so the
+    // two scan gates below went quiet; connectivityVisible does that now, and
+    // an empty value only created work - the page's every "wifi or bluetooth"
+    // ternary fell to bluetooth, so it had to be refilled on entry, which
+    // overwrote the restored mode before its binding had even evaluated.
+    property string connectivityMode: "wifi"
+    // Both scan gates. The page being *reachable* is not enough: the mode is
+    // pushed in from persistence, so it can name a half while the panel is
+    // closed or another page is showing.
+    readonly property bool connectivityVisible: open && selectedLaunchPage === "connectivity"
     // Every page the rail can reach. With the dashboard gone there is no
     // landing page behind these, so Connectivity is promoted out of the
     // dashboard card it used to hang off - it is the only way into network
     // selection and bluetooth pairing.
+    //
+    // Wi-Fi and Bluetooth are one page in two modes, but they get a rail entry
+    // each: the page has no mode switch of its own, so the Bluetooth half was
+    // unreachable once the dashboard's pair of entry buttons went away and a
+    // single "Connectivity" rail icon was all that was left. `mode` is what
+    // marks an item as one of the two.
     property var launchItems: [{
         "icon": "bell",
         "label": "Notifications",
         "action": "notifications"
     }, {
         "icon": "wifi",
-        "label": "Connectivity",
-        "action": "connectivity"
+        "label": "Wi-Fi",
+        "action": "connectivity",
+        "mode": "wifi"
+    }, {
+        "icon": "bluetooth",
+        "label": "Bluetooth",
+        "action": "connectivity",
+        "mode": "bluetooth"
     }, {
         "icon": "volume-2",
         "label": "Volume",
@@ -95,25 +117,13 @@ PopupWindow {
     signal workspaceRequested()
     signal launchpadRequested()
     signal panelStateChanged(string page)
+    // Which half of the connectivity page the rail is on. Mirrored out for
+    // persistence like panelStateChanged, so restoring "connectivity" doesn't
+    // always land on Wi-Fi now that Bluetooth is its own rail destination.
+    signal connectivityStateChanged(string mode)
 
-    onSelectedLaunchPageChanged: {
-        panelStateChanged(selectedLaunchPage);
-        // Owned here rather than in selectLaunchPage() because the page can
-        // also be restored straight from shell.qml's binding, which never runs
-        // that function. An empty mode is not neutral - every "wifi or
-        // bluetooth" ternary on the connectivity page falls to bluetooth - so
-        // entering the page without one opens the wrong half of it.
-        if (selectedLaunchPage !== "connectivity")
-            connectivityMode = "";
-        else if (connectivityMode.length === 0)
-            connectivityMode = "wifi";
-    }
-    // Every path that leaves the Wi-Fi picker routes through this property,
-    // so the rescan gate is set here instead of in each of the five callers.
-    onConnectivityModeChanged: {
-        ConnectivityService.scanning = connectivityMode === "wifi";
-        BluetoothService.scanning = connectivityMode === "bluetooth";
-    }
+    onSelectedLaunchPageChanged: panelStateChanged(selectedLaunchPage)
+    onConnectivityModeChanged: connectivityStateChanged(connectivityMode)
 
     // Deprecated. Every offset from -4 down clamps to 11px, so the whole lower
     // half of the scale collapsed into one size. Side-panel pages now use the
@@ -143,17 +153,18 @@ PopupWindow {
     }
 
     function runLaunchAction(item) {
+        if (item.mode) {
+            openConnectivityManager(item.mode);
+            return ;
+        }
         selectLaunchPage(item.action);
     }
 
-    // The connectivity sub-tab is not set here — onSelectedLaunchPageChanged
-    // owns it, so clicking the rail icon while already on the bluetooth half
-    // doesn't snap the user back to Wi-Fi.
+    // Only for the pages that are not one of the connectivity halves - those
+    // go through openConnectivityManager, which owns both the mode and the
+    // rescan that entering the page should trigger.
     function selectLaunchPage(page) {
         selectedLaunchPage = page;
-        if (connectivityMode === "wifi")
-            ConnectivityService.refreshWifiNetworks(true);
-
     }
 
     function runCommand(command) {
@@ -328,6 +339,26 @@ PopupWindow {
         radius: sidePanel.barRadius
     }
 
+    // Bindings rather than an imperative sync in onConnectivityModeChanged:
+    // the mode is now also pushed in from persistence, so it can be set while
+    // the panel is closed or while another page is showing, and each of these
+    // arms a poll (bluetooth's is a busctl tree plus four property reads per
+    // device, every 3s). A binding covers every combination without a handler
+    // on each of the three inputs.
+    Binding {
+        target: ConnectivityService
+        property: "scanning"
+        value: sidePanel.connectivityVisible && sidePanel.connectivityMode === "wifi"
+        restoreMode: Binding.RestoreNone
+    }
+
+    Binding {
+        target: BluetoothService
+        property: "scanning"
+        value: sidePanel.connectivityVisible && sidePanel.connectivityMode === "bluetooth"
+        restoreMode: Binding.RestoreNone
+    }
+
     Timer {
         id: cpuTimer
 
@@ -453,7 +484,9 @@ PopupWindow {
 
                                 iconName: modelData.icon
                                 tooltipText: modelData.label
-                                selected: modelData.action === sidePanel.selectedLaunchPage
+                                // Wi-Fi and Bluetooth share `action`, so the
+                                // page alone would light both of them up.
+                                selected: modelData.action === sidePanel.selectedLaunchPage && (!modelData.mode || modelData.mode === sidePanel.connectivityMode)
                                 onClicked: sidePanel.runLaunchAction(modelData)
                             }
 
