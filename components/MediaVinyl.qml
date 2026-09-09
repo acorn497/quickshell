@@ -1,6 +1,5 @@
 import QtQuick
 import Qt5Compat.GraphicalEffects
-import Quickshell.Services.Mpris
 
 Item {
     id: mediaVinyl
@@ -19,29 +18,11 @@ Item {
     property color playGlyphColor: "#F8FFF5"
     property string textFamily: "SF Pro Text"
 
-    readonly property var player: preferredPlayer()
-    readonly property bool available: player !== null && player.trackTitle.length > 0
+    // Resolved centrally so this and the control center's player follow the
+    // same client - the chip that picks it lives over there.
+    readonly property var player: PlayerTargetService.player
+    readonly property bool available: player !== null && player !== undefined && player.trackTitle.length > 0
     readonly property bool playing: available && player.isPlaying
-
-    function preferredPlayer() {
-        const players = Mpris.players.values || [];
-        let playingPlayer = null;
-        let fallbackPlayer = null;
-
-        for (let i = 0; i < players.length; i++) {
-            const candidate = players[i];
-            const identifier = (candidate.identity + " " + candidate.desktopEntry + " " + candidate.dbusName).toLowerCase();
-
-            if (identifier.indexOf("spotify") !== -1)
-                return candidate;
-            if (candidate.isPlaying && playingPlayer === null)
-                playingPlayer = candidate;
-            if (fallbackPlayer === null)
-                fallbackPlayer = candidate;
-        }
-
-        return playingPlayer || fallbackPlayer;
-    }
 
     visible: available
     width: available ? 175 : 0

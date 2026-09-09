@@ -9,8 +9,9 @@ import Qt5Compat.GraphicalEffects
 // out as three separate siblings (title/artist text, transport row,
 // progress row), plus its own "NOW PLAYING" section label and Spotify/All
 // target selector as a top strip - callers only supply `player`, the theme
-// colors below, and `playerTargetMode` (the actual Spotify/All flip stays
-// in ControlCenter.qml, driven by the `playerTargetToggled` signal).
+// colors below, and `playerTargetMode` (the target itself lives in
+// PlayerTargetService; this only reports the click through
+// `playerTargetToggled`).
 Item {
     id: mediaLpPanel
 

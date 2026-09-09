@@ -63,6 +63,7 @@ Scope {
     // owns settings.json. The services are the source of truth.
     property bool doNotDisturb: false
     property bool nightLightEnabled: false
+    property string playerTargetMode: "Spotify"
     property string sidePanelWallpaperDir: "/usr/share/wallpapers"
     property string sidePanelWallpaperViewMode: "favorites"
     property var favoriteWallpapers: []
@@ -498,6 +499,17 @@ Scope {
             if (typeof data.nightLightEnabled === "boolean")
                 nightLightEnabled = data.nightLightEnabled;
 
+            // Validated against the service's own list rather than a literal,
+            // so adding a target there does not silently drop restores here.
+            if (typeof data.playerTargetMode === "string") {
+                for (let i = 0; i < PlayerTargetService.targets.length; i++) {
+                    if (PlayerTargetService.targets[i].label === data.playerTargetMode)
+                        playerTargetMode = data.playerTargetMode;
+
+                }
+            }
+            PlayerTargetService.mode = playerTargetMode;
+
             NotificationService.doNotDisturb = doNotDisturb;
             // Pushed even when false: the compositor keeps the shader across a
             // shell restart, so a crash while on would otherwise leave the
@@ -585,6 +597,7 @@ Scope {
             "sidePanelConnectivityMode": sidePanelConnectivityMode,
             "doNotDisturb": doNotDisturb,
             "nightLightEnabled": nightLightEnabled,
+            "playerTargetMode": playerTargetMode,
             "sidePanelWallpaperDir": sidePanelWallpaperDir,
             "sidePanelWallpaperViewMode": sidePanelWallpaperViewMode,
             "weatherVideoModes": weatherVideoModes,
@@ -1589,6 +1602,14 @@ Scope {
         }
 
         target: NightLightService
+    }
+
+    Connections {
+        function onModeChanged() {
+            root.playerTargetMode = PlayerTargetService.mode;
+        }
+
+        target: PlayerTargetService
     }
 
     NotificationToast {

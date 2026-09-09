@@ -82,6 +82,9 @@
 - **`SvgIcon`은 자기 부모의 `verticalCenter`에 스스로 앵커한다.** `anchors.bottom`/`top`을 걸 때는 `anchors.verticalCenter: undefined`로 먼저 풀어야 한다 — 안 그러면 Qt가 "cannot specify both"로 경고하고 앵커 하나를 버린다.
 - 슬라이더(볼륨/밝기)는 **아이콘이 트랙 안쪽 하단에** 있고 수치는 트랙 위에 있다. 아이콘 색은 채움이 글리프 중심선을 지나면 `Qt.darker(fillColor, 4)`로 뒤집힌다 — 액센트 채움 위에서 밝은 텍스트 색은 대비가 거의 없다. 트랙은 `clip: true`여야 한다(채움의 둥근 윗변이 트랙의 둥근 아랫변 밖으로 삐져나온다).
 - 미디어 트랜스포트는 **폰트 글리프가 아니라 원형 버튼 + Lucide 아이콘**이다. 글리프는 크기·굵기·세로정렬이 폰트 패밀리에 좌우되고, 히트 영역이 글리프의 잉크 넓이(일시정지 막대 몇 px)에 불과했다. 재생/일시정지만 `primary`로 반전(textColor 채움 + `discColor` 글리프)한다.
+- **어느 MPRIS 클라이언트를 따를지는 `PlayerTargetService`가 단독으로 정한다.** 접힌 바(`MediaVinyl`)와 컨트롤 센터 플레이어가 반드시 같은 플레이어를 잡아야 한다 — 선택 칩은 후자에, 디스크는 전자에 있어서 둘이 어긋나면 패널이 자기모순을 일으킨다. 예전에는 `MediaVinyl` 안에 "spotify 우선"이 하드코딩되어 있었고 칩은 아무것도 안 했다.
+- 타깃은 `targets` 배열(라벨 + 소문자 부분문자열 토큰)로 정의하고 칩 클릭이 순환시킨다. 토큰은 `identity + desktopEntry + dbusName`을 소문자로 이어붙인 문자열에 매칭한다 — SoundCloud 데스크톱 앱은 `'soundcloud desktop  org.mpris.mediaplayer2.soundcloud_desktop'`으로 잡힌다(`desktopEntry`가 비어서 공백이 둘). **`All`은 빈 토큰**이라 별도 분기가 아니다.
+- 타깃 앱이 안 떠 있으면 재생 중인 것 → 아무거나 순으로 **폴백한다.** Spotify가 닫혔다고 패널이 비는 것보다 낫고, 칩은 어차피 "무엇을 따르려 하는지"를 계속 말한다.
 - 인라인 `component`에서 **바깥 스코프의 id 참조는 동작한다**(실측: `quickActions.tileSize` → 40). Qt6 qmllint가 "Unqualified access"로 경고하지만 정상 패턴이다.
 - 네트워크 처리량은 **기본 경로 인터페이스 하나만** 읽는다(`/proc/net/route`의 destination 00000000, metric 최소). 비루프백 인터페이스를 합산하면 VPN 터널 바이트가 그 아래 물리 링크에서 한 번 더 세어지고 docker 브리지/veth까지 얹힌다.
 

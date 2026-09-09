@@ -50,10 +50,6 @@ Item {
     property var bluetoothDevices: []
 
     property var mprisPlayer: null
-    // UI-only for now: doesn't yet filter which player mprisPlayer resolves
-    // to (that's still MediaVinyl's own "prefer Spotify" pick). A real
-    // per-target switch needs Mpris.players exposed and threaded down.
-    property string playerTargetMode: "Spotify"
 
     signal wifiToggleRequested()
     signal bluetoothToggleRequested()
@@ -510,8 +506,8 @@ Item {
                 softBorderColor: controlCenter.softBorderColor
                 cardColor: controlCenter.cardColor
                 textFamily: controlCenter.textFamily
-                playerTargetMode: controlCenter.playerTargetMode
-                onPlayerTargetToggled: controlCenter.playerTargetMode = controlCenter.playerTargetMode === "Spotify" ? "All" : "Spotify"
+                playerTargetMode: PlayerTargetService.mode
+                onPlayerTargetToggled: PlayerTargetService.cycle()
             }
         }
 
