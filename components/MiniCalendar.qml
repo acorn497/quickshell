@@ -6,9 +6,12 @@ import QtQuick
 // date line directly above it already names the day and the month, and a
 // heading would be the third thing in that group saying the same thing.
 //
-// Fixed at six week rows even when five would do. Letting the grid shrink for
-// short months would move everything pinned below it - the session card and
-// the quick actions - depending on which month you happened to open it in.
+// The row count follows the month (4-6) rather than being fixed at six. A
+// fixed grid reserves a blank row for the ~7 months a year that do not need
+// one, and that gap sits inside the block where it reads as an unfinished
+// grid. Nothing below this moves as a result: the control center's left
+// column pins its lower group to the bottom, so a short month only widens the
+// gap between the two groups, which is where slack is supposed to go.
 //
 // Days outside the month are left blank rather than filled with the
 // neighbouring month's numbers. At this size (a 26px column, 11px type) the
@@ -31,18 +34,19 @@ Item {
     readonly property int month: date.getMonth()
     readonly property int today: date.getDate()
 
-    readonly property int weekRows: 6
     readonly property real cellWidth: width / 7
 
-    // Day of the month for each of the 6x7 cells, 0 where the cell falls
-    // outside it. Day 0 of the next month is the last day of this one.
+    // Day 0 of the next month is the last day of this one.
+    readonly property int leadingBlanks: new Date(year, month, 1).getDay()
+    readonly property int daysInMonth: new Date(year, month + 1, 0).getDate()
+    readonly property int weekRows: Math.ceil((leadingBlanks + daysInMonth) / 7)
+
+    // Day of the month for each cell, 0 where the cell falls outside it.
     readonly property var cells: {
-        const leading = new Date(year, month, 1).getDay();
-        const days = new Date(year, month + 1, 0).getDate();
         const result = [];
         for (let i = 0; i < weekRows * 7; i++) {
-            const day = i - leading + 1;
-            result.push(day >= 1 && day <= days ? day : 0);
+            const day = i - leadingBlanks + 1;
+            result.push(day >= 1 && day <= daysInMonth ? day : 0);
         }
         return result;
     }

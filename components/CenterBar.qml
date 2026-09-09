@@ -57,7 +57,6 @@ Rectangle {
     property bool weatherAvailable: false
     property string weatherTemperatureText: ""
     property string weatherSummary: ""
-    property string weatherLocation: ""
     property string weatherIconName: "cloud"
     property bool wifiEnabled: false
     property bool wifiConnected: false
@@ -383,7 +382,6 @@ Rectangle {
             weatherAvailable: centerBar.weatherAvailable
             weatherTemperatureText: centerBar.weatherTemperatureText
             weatherSummary: centerBar.weatherSummary
-            weatherLocation: centerBar.weatherLocation
             weatherIconName: centerBar.weatherIconName
             wifiEnabled: centerBar.wifiEnabled
             wifiConnected: centerBar.wifiConnected

@@ -108,7 +108,12 @@ Singleton {
     // place instead of scattered literals across ControlCenter.qml.
     readonly property int gaugeDiameter: 104
     readonly property int sliderTrackWidth: 26
-    readonly property int sliderTrackHeight: 76
+    // Sized to the column, not to the control. The right column holds three
+    // things where the left holds five, so at 76 the slider card ended 82px
+    // short of the bottom-anchored baseline and that slack read as a hole
+    // rather than as spacing. The sliders are the one thing here that gets
+    // better with height - this is 0.8%/px of travel instead of 1.3%.
+    readonly property int sliderTrackHeight: 128
     // Disk/network rolling graph. Short enough that the DISK and NET rows
     // together stay subordinate to the CPU/MEM gauges above them.
     readonly property int sparklineHeight: 22
@@ -116,7 +121,7 @@ Singleton {
     // today. Not square with the cell: the grid is seven columns wide across
     // the left column (~26px each), and seven square rows of that would make
     // the calendar taller than everything else in the column put together.
-    readonly property int calendarRowHeight: 16
+    readonly property int calendarRowHeight: 18
 
     // ---- Motion ------------------------------------------------------------
     // shell.qml assigns motionLevel once at startup and whenever the setting

@@ -1218,7 +1218,6 @@ Scope {
             weatherAvailable: WeatherService.available
             weatherTemperatureText: WeatherService.temperatureText
             weatherSummary: WeatherService.summary
-            weatherLocation: WeatherService.location
             weatherIconName: WeatherService.iconName()
             wifiEnabled: ConnectivityService.wifiEnabled
             wifiConnected: ConnectivityService.wifiConnected

@@ -37,7 +37,6 @@ Item {
     property bool weatherAvailable: false
     property string weatherTemperatureText: ""
     property string weatherSummary: ""
-    property string weatherLocation: ""
     property string weatherIconName: "cloud"
 
     property bool wifiEnabled: false
@@ -90,8 +89,8 @@ Item {
     readonly property color stateColor: mixColor(accentColor, mutedTextColor, 0.5)
 
     // Third text tier below textColor/mutedTextColor, for figures that are
-    // context rather than content: uptime, desktop name, locality, the
-    // slow-moving companion figure on a throughput row. Two tiers had these
+    // context rather than content: uptime, desktop name, weekday initials,
+    // the slow-moving companion figure on a throughput row. Two tiers had these
     // sitting at the same weight as the values they qualify, which is what
     // made every card read as equally important. Alpha rather than a mixed
     // colour so it stays correct over both the panel and a card fill.
@@ -174,10 +173,9 @@ Item {
                     textFamily: controlCenter.textFamily
                 }
 
-                // Sized to its content (two 11-13px lines plus padRow) rather
-                // than to rowHeight + space4, which left this card two thirds
-                // empty. The calendar needs that height and this is the only
-                // thing in the column that was not using what it occupied.
+                // Sized to its content rather than to rowHeight + space4,
+                // which left the card two thirds empty. The calendar needs
+                // that height.
                 SettingsCard {
                     width: parent.width
                     height: weatherContent.height + Tokens.padRow * 2
@@ -205,11 +203,12 @@ Item {
                             iconColor: controlCenter.textColor
                         }
 
-                        // One line, not two. The locality used to sit on its
-                        // own row below the reading; folded in behind the
-                        // summary it is still the first thing to elide (it
-                        // changes least) and the card gives its height back to
-                        // the calendar above, which needs it.
+                        // One line, and no locality. It used to have a row of
+                        // its own below the reading; at this column's width
+                        // there is no share of one line that fits a place name
+                        // next to a temperature and a condition, and a
+                        // permanent "Uiseon…" says less than nothing. The
+                        // height goes to the calendar above, which needs it.
                         Row {
                             width: parent.width - Tokens.iconLarge - parent.spacing
                             anchors.verticalCenter: parent.verticalCenter
@@ -232,25 +231,12 @@ Item {
                                 anchors.verticalCenter: parent.verticalCenter
                                 // Capped so a long condition cannot push the
                                 // locality out entirely - past that it elides
-                                // and the place name still gets its share.
-                                width: Math.min(implicitWidth, (parent.width - weatherTempText.implicitWidth - parent.spacing * 2) * 0.62)
+                                width: parent.width - weatherTempText.implicitWidth - parent.spacing
                                 text: controlCenter.weatherSummary
                                 color: controlCenter.mutedTextColor
                                 font.family: controlCenter.textFamily
                                 font.pixelSize: Tokens.textCaption
                                 font.weight: Tokens.weightBody
-                                elide: Text.ElideRight
-                            }
-
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: parent.width - weatherTempText.implicitWidth - weatherSummaryText.width - parent.spacing * 2
-                                text: controlCenter.weatherLocation
-                                color: controlCenter.faintTextColor
-                                font.family: controlCenter.textFamily
-                                font.pixelSize: Tokens.textCaption
-                                font.weight: Tokens.weightBody
-                                horizontalAlignment: Text.AlignRight
                                 elide: Text.ElideRight
                             }
                         }
@@ -266,22 +252,33 @@ Item {
 
                 SettingsCard {
                     width: parent.width
-                    height: Tokens.rowHeight + Tokens.space2
+                    // Content-sized, like the weather card. At the fixed
+                    // rowHeight + space2 it was a 66px box around 29px of
+                    // text, and a Column anchored to fill it stacks from the
+                    // top - so the whole card read as top-jammed with a hole
+                    // under it.
+                    height: sessionContent.height + Tokens.padRow * 2
                     cardRadius: Tokens.radiusRow
                     fillColor: controlCenter.cardColor
                     strokeColor: controlCenter.softBorderColor
                     strokeWidth: Tokens.borderThin
 
                     Column {
-                        anchors.fill: parent
+                        id: sessionContent
+
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
                         anchors.margins: Tokens.padRow
                         spacing: Tokens.space0
 
                         Row {
                             width: parent.width
-                            height: Tokens.textBody
+                            height: sessionUser.implicitHeight
 
                             Text {
+                                id: sessionUser
+
                                 width: parent.width - sessionDesktop.implicitWidth
                                 text: SystemMetrics.userName.length > 0 ? SystemMetrics.userName : "…"
                                 color: controlCenter.textColor
