@@ -1,4 +1,5 @@
 import QtQuick
+import Qt5Compat.GraphicalEffects
 import Quickshell.Services.Pipewire
 
 // Body of the expanded control center: the area below CenterBar's header
@@ -151,10 +152,20 @@ Item {
                 // space3 gap - the 42px display font carries enough internal
                 // leading on its own that space0 alone still looks
                 // disconnected.
+                //
+                // Centred rather than left-aligned like the cards below it.
+                // Both children are content-width, so this Column is exactly
+                // as wide as the clock and everything else in the column runs
+                // the full width - flush left, the clock read as hanging off
+                // the edge of a block it was not part of. The date is centred
+                // inside the block too, so it sits under the clock's middle
+                // rather than under its first digit.
                 Column {
+                    anchors.horizontalCenter: parent.horizontalCenter
                     spacing: -Tokens.space1
 
                     SlidingClock {
+                        anchors.horizontalCenter: parent.horizontalCenter
                         time: controlCenter.nowTime
                         textColor: controlCenter.textColor
                         mutedTextColor: controlCenter.mutedTextColor
@@ -162,6 +173,7 @@ Item {
                     }
 
                     DateText {
+                        anchors.horizontalCenter: parent.horizontalCenter
                         format: "dddd, MM/dd"
                         textColor: controlCenter.mutedTextColor
                         textFamily: controlCenter.textFamily
@@ -954,6 +966,18 @@ Item {
             opacity: slider.interactive ? 1 : 0.4
         }
 
+        // Pill the track's layer is masked to. A sibling rather than a child:
+        // it must not be part of the layer it is masking.
+        Rectangle {
+            id: trackMask
+
+            width: Tokens.sliderTrackWidth
+            height: track.height
+            radius: width / 2
+            visible: false
+            layer.enabled: true
+        }
+
         Rectangle {
             id: track
 
@@ -972,10 +996,18 @@ Item {
             radius: width / 2
             color: trackMouse.containsMouse ? Qt.lighter(slider.trackColor, 1.5) : slider.trackColor
             opacity: slider.interactive ? 1 : 0.4
-            // The fill is a plain rectangle with the same radius, so at low
-            // values its own rounded top would poke out of the track's rounded
-            // bottom. Clipped to the pill instead.
+            // `clip: true` clips to the bounding RECT, not to the rounded
+            // corners, so it cannot hold the fill inside the pill on its own -
+            // below ~10% Qt clamps the fill's corner radius to half its own
+            // height, which makes its bottom corners far squarer than the
+            // track's and pushes them out past the outline. The layer mask
+            // below is what actually confines it; the clip stays because the
+            // mask only rounds what is already inside the layer's bounds.
             clip: true
+            layer.enabled: true
+            layer.effect: OpacityMask {
+                maskSource: trackMask
+            }
 
             Behavior on color {
                 ColorAnimation { duration: Tokens.durFast; easing.type: Tokens.easeStandard }

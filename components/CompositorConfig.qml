@@ -40,10 +40,20 @@ Singleton {
     // would latch the broken state in permanently. Nothing in ~/.config/hypr
     // sets this option, so the default is the whole truth.
     readonly property int damageTracking: 2
-    // Long enough for the change to reach the whole output - roughly 15 frames
-    // at 60Hz. Short enough that the untracked-damage cost is not something
-    // anyone can feel.
+    // Default hold. Long enough for the change to reach the whole output -
+    // roughly 15 frames at 60Hz. Short enough that the untracked-damage cost is
+    // not something anyone can feel. Callers whose change is *animated* rather
+    // than instant pass their own, longer hold (see NightLightService).
     readonly property int settleMs: 250
+    // How often the hold is re-checked. Only bounds how late the restore can
+    // be, so it does not have to be tight.
+    readonly property int pollMs: 80
+
+    // Wall-clock instant the damage window may close at, as the latest deadline
+    // any in-flight caller asked for. A deadline rather than a restartable
+    // timer because two calls with different holds overlap: restarting a timer
+    // would let a short one cut a long one short.
+    property double holdUntil: 0
 
     // Expressions waiting on the single Process below. A queue rather than a
     // "pending" flag because the callers are not independent: the blur slider
@@ -51,7 +61,8 @@ Singleton {
     // the compositor disagreeing with the panel.
     property var pending: []
 
-    function apply(expression) {
+    function apply(expression, holdMs) {
+        holdUntil = Math.max(holdUntil, Date.now() + (holdMs === undefined ? settleMs : holdMs));
         pending.push(expression);
         pump();
     }
@@ -61,7 +72,6 @@ Singleton {
             return ;
 
         const expression = pending.shift();
-        settleTimer.restart();
         applyProcess.exec(["hyprctl", "eval", "hl.config({ debug = { damage_tracking = 0 } }) " + expression + " hl.dsp.force_renderer_reload()"]);
     }
 
@@ -71,17 +81,16 @@ Singleton {
         onExited: root.pump()
     }
 
-    // Restarted by every apply(), so a burst of them holds the window open
-    // rather than closing it between two halves of one visual change.
+    // Runs only while a hold is outstanding, so an idle shell polls nothing.
     Timer {
-        id: settleTimer
-
-        interval: root.settleMs
+        interval: root.pollMs
+        repeat: true
+        running: root.holdUntil > 0
         onTriggered: {
-            if (applyProcess.running || root.pending.length > 0) {
-                settleTimer.restart();
+            if (applyProcess.running || root.pending.length > 0 || Date.now() < root.holdUntil)
                 return ;
-            }
+
+            root.holdUntil = 0;
             restoreProcess.exec(["hyprctl", "eval", "hl.config({ debug = { damage_tracking = " + root.damageTracking + " } })"]);
         }
     }
