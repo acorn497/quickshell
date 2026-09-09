@@ -4,6 +4,12 @@ set -euo pipefail
 mode="tonal"
 base_color="#1F2A24"
 image_path=""
+# Minimum contrast the accent must reach against the panel it is drawn on.
+# 4.5 is the WCAG figure for text and the accent is used for labels and icons,
+# not just fills. Lower it if pale wallpapers are coming out washed out: the
+# lift preserves hue but a low-chroma source has to go very light to reach a
+# high ratio, and there is nothing else for it to trade.
+accent_contrast="4.5"
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -86,9 +92,21 @@ wallpaper_luma="$(
     info:
 )"
 
+# Same average again but in linear light, which is what alpha compositing and
+# WCAG contrast actually operate on. The gamma-encoded figure above stays as
+# the light/dark decision because its 100 threshold is tuned to that scale.
+wallpaper_y="$(
+  magick "${image_path}[0]" \
+    -auto-orient \
+    -colorspace RGB \
+    -resize 1x1! \
+    -format '%[fx:0.2126*r+0.7152*g+0.0722*b]' \
+    info:
+)"
+
 palette="$(
   printf '%s\n' "$histogram" \
-    | awk -v mode="$mode" -v base="$base_color" -v wallpaperLum="$wallpaper_luma" '
+    | awk -v mode="$mode" -v base="$base_color" -v wallpaperLum="$wallpaper_luma" -v wallpaperY="$wallpaper_y" -v accentContrast="$accent_contrast" '
       function abs(v) { return v < 0 ? -v : v }
       function clamp(v) { return v < 0 ? 0 : v > 255 ? 255 : int(v + 0.5) }
       function hex(v) { return sprintf("%02X", clamp(v)) }
@@ -123,6 +141,65 @@ palette="$(
         return adjust(color(r, gg, b), 72, 210, 42)
       }
       function luma(r, gg, b) { return 0.2126 * r + 0.7152 * gg + 0.0722 * b }
+
+      # ---- tone space -------------------------------------------------------
+      # The luma() above is computed on gamma-encoded sRGB, so it is not
+      # perceived lightness and cannot be reasoned about for contrast. These
+      # work in CIE L* ("tone") and relative luminance instead.
+      function lin(c) { c = c / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ^ 2.4 }
+      function gam(c) {
+        if (c < 0) c = 0
+        if (c > 1) c = 1
+        return (c <= 0.0031308 ? c * 12.92 : 1.055 * (c ^ (1 / 2.4)) - 0.055) * 255
+      }
+      function relY(r, gg, b) { return 0.2126 * lin(r) + 0.7152 * lin(gg) + 0.0722 * lin(b) }
+      function yOfHex(h) {
+        unpack(substr(h, 2, 6), "y")
+        return relY(g["yr"], g["yg"], g["yb"])
+      }
+      function toneFromY(y) { return y <= 0.008856 ? y * 903.2963 : 116 * (y ^ (1 / 3)) - 16 }
+      function yAtTone(t) { return t <= 8 ? t / 903.2963 : ((t + 16) / 116) ^ 3 }
+      function ratioOf(y1, y2) { return y1 > y2 ? (y1 + 0.05) / (y2 + 0.05) : (y2 + 0.05) / (y1 + 0.05) }
+      # Re-tone to an exact L* while holding the hue. The scaling happens in
+      # linear light because that is what preserves hue - the old lightening
+      # path blended toward white on gamma values, which desaturates and drags
+      # the hue as it brightens. When a channel would clip, desaturate toward
+      # white instead of letting the clip skew the colour.
+      function atTone(h, t,    target, y, lr, lg, lb, peak, yb, w, v) {
+        unpack(substr(h, 2, 6), "q")
+        if (t < 0) t = 0
+        if (t > 100) t = 100
+        target = yAtTone(t)
+        y = relY(g["qr"], g["qg"], g["qb"])
+        if (y <= 0) { v = gam(target); return color(v, v, v) }
+        lr = lin(g["qr"]) * (target / y)
+        lg = lin(g["qg"]) * (target / y)
+        lb = lin(g["qb"]) * (target / y)
+        peak = lr > lg ? lr : lg
+        peak = peak > lb ? peak : lb
+        if (peak > 1) {
+          lr = lr / peak; lg = lg / peak; lb = lb / peak
+          yb = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb
+          w = yb >= 1 ? 0 : (target - yb) / (1 - yb)
+          if (w < 0) w = 0
+          if (w > 1) w = 1
+          lr = lr + (1 - lr) * w; lg = lg + (1 - lg) * w; lb = lb + (1 - lb) * w
+        }
+        return color(gam(lr), gam(lg), gam(lb))
+      }
+      # Push a colour to at least `ratio` against the background it is drawn on.
+      # Brightening is tried first; if even tone 100 cannot reach the ratio (a
+      # pale wallpaper), it goes the other way and darkens instead.
+      function ensureContrast(h, bgY, ratio,    y, need) {
+        y = yOfHex(h)
+        if (ratioOf(y, bgY) >= ratio) return h
+        need = (bgY + 0.05) * ratio - 0.05
+        if (need > 1) {
+          need = (bgY + 0.05) / ratio - 0.05
+          if (need < 0) need = 0
+        }
+        return atTone(h, toneFromY(need))
+      }
       function adjust(h, minLum, maxLum, minSat,    r, gg, b, max, min, lum, sat, target, factor, avg) {
         unpack(substr(h, 2, 6), "j")
         r = g["jr"]; gg = g["jg"]; b = g["jb"]
@@ -206,6 +283,34 @@ palette="$(
         else
           primary = adjust(chromatic, 82, 208, 34)
 
+        # The surface has to exist before the accents can be checked against
+        # it, so it is built here rather than after them as it used to be -
+        # nothing below reads the pre-contrast primary.
+        neutral = adjust(neutral, 84, 190, mode == "monochrome" ? 0 : 8)
+        if (tone == "light")
+          surface = adjust(mix(neutral, base, 0.72), 46, 96, 0)
+        else
+          surface = adjust(mix(neutral, base, 0.62), 54, 116, 0)
+
+        # What the accent is actually drawn on: AppTheme.qml lays the surface
+        # over the blurred wallpaper at 0.58 (dark) / 0.78 (light) alpha, so
+        # neither the surface nor the wallpaper alone is the real background.
+        # Composited in linear light, which is where alpha actually works.
+        panelAlpha = tone == "light" ? 0.78 : 0.58
+        wallY = wallpaperY + 0
+        if (wallY < 0) wallY = 0
+        if (wallY > 1) wallY = 1
+        bgY = yOfHex(surface) * panelAlpha + wallY * (1 - panelAlpha)
+
+        # The old adjust() only clamped into an absolute luma window and never
+        # looked at what the colour would sit on, so a muted wallpaper plus a
+        # dark base could land the accent a few points off its own panel. 4.5
+        # is the WCAG figure for text, and the accent is used for labels and
+        # icons, not just fills.
+        target = accentContrast + 0
+        if (target < 1) target = 4.5
+        primary = ensureContrast(primary, bgY, target)
+
         if (mode == "monochrome") {
           secondary = adjust(mix(neutral, "#FFFFFF", 0.16), 96, 204, 0)
           tertiary = adjust(mix(neutral, "#000000", 0.18), 72, 184, 0)
@@ -223,12 +328,15 @@ palette="$(
           tertiary = adjust(mix(rotate(primary), neutral, 0.22), 82, 210, 34)
         }
 
-        neutral = adjust(neutral, 84, 190, mode == "monochrome" ? 0 : 8)
-        if (tone == "light")
-          surface = adjust(mix(neutral, base, 0.72), 46, 96, 0)
-        else
-          surface = adjust(mix(neutral, base, 0.62), 54, 116, 0)
+        # 3.0 rather than 4.5: these carry secondary emphasis and large shapes,
+        # where the WCAG non-text threshold applies.
+        supportTarget = target * 0.667
+        if (supportTarget < 1.5) supportTarget = 1.5
+        secondary = ensureContrast(secondary, bgY, supportTarget)
+        tertiary = ensureContrast(tertiary, bgY, supportTarget)
+
         accentAlt = adjust(mix(primary, "#FFFFFF", 0.20), 98, 224, mode == "monochrome" ? 0 : 26)
+        accentAlt = ensureContrast(accentAlt, bgY, target)
 
         print "accent\t" primary
         print "accentAlt\t" accentAlt
@@ -239,6 +347,7 @@ palette="$(
         print "surface\t" surface
         print "tone\t" tone
         print "luma\t" int(wallpaperLum + 0.5)
+        print "contrast\t" sprintf("%.2f", ratioOf(yOfHex(primary), bgY))
       }
     '
 )"
@@ -248,4 +357,5 @@ printf 'mode\t%s\n' "$mode"
 printf 'base\t%s\n' "$base_color"
 printf 'source\t%s\n' "$image_path"
 tone="$(printf '%s\n' "$palette" | awk -F '\t' '$1 == "tone" { print $2; exit }')"
-printf 'status\tSampled %s · %s · %s\n' "$(basename "$image_path")" "$mode" "${tone:-dark}"
+contrast="$(printf '%s\n' "$palette" | awk -F '\t' '$1 == "contrast" { print $2; exit }')"
+printf 'status\tSampled %s · %s · %s · %s:1\n' "$(basename "$image_path")" "$mode" "${tone:-dark}" "${contrast:-?}"

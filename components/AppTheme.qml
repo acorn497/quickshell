@@ -41,8 +41,13 @@ QtObject {
     property color backgroundLevelAColor: dynamicAccentEnabled ? Qt.rgba(dynamicAccentSurfaceColor.r, dynamicAccentSurfaceColor.g, dynamicAccentSurfaceColor.b, useLightWallpaperContrast ? 0.78 : 0.58) : useInitialTheme ? "#90232721" : "#92333F36"
     property color backgroundLevelBColor: dynamicAccentEnabled ? useLightWallpaperContrast ? Qt.rgba(lightWallpaperControlColor.r, lightWallpaperControlColor.g, lightWallpaperControlColor.b, 0.76) : Qt.rgba(dynamicAccentNeutralColor.r, dynamicAccentNeutralColor.g, dynamicAccentNeutralColor.b, 0.28) : useInitialTheme ? "#33484E42" : "#3A596756"
     property color segmentColor: dynamicAccentEnabled ? Qt.rgba(accentColor.r, accentColor.g, accentColor.b, useLightWallpaperContrast ? 0.28 : 0.14) : "#248FEA63"
-    property color borderColor: "#42FFFFFF"
-    property color softBorderColor: "#22FFFFFF"
+    // Tinted by the sampled accent instead of plain white, so panel edges
+    // belong to the wallpaper's palette like every other surface does. Same
+    // alphas as the static values they replace (0x42 = 0.26, 0x22 = 0.13), and
+    // the accent is guaranteed light by the sampler's contrast pass, so this
+    // still reads as a bright edge rather than a coloured smear.
+    property color borderColor: dynamicAccentEnabled ? Qt.rgba(accentColor.r, accentColor.g, accentColor.b, 0.26) : "#42FFFFFF"
+    property color softBorderColor: dynamicAccentEnabled ? Qt.rgba(accentColor.r, accentColor.g, accentColor.b, 0.13) : "#22FFFFFF"
     property color textColor: useInitialTheme ? "#F0F4E8" : "#F4FAEE"
     property color mutedTextColor: useInitialTheme ? "#B9C2B0" : "#C8D9C1"
     property color accentColor: dynamicAccentEnabled ? dynamicAccentColor : "#8FEA63"

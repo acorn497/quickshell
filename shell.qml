@@ -441,6 +441,10 @@ Scope {
             WallpaperService.dir = sidePanelWallpaperDir;
             WallpaperService.viewMode = sidePanelWallpaperViewMode;
 
+            // The compositor starts from look-and-feel.lua's static gradient,
+            // so the restored palette has to be pushed back out on boot.
+            applyWindowBorderAccent();
+
             if (data.weatherVideoModes && typeof data.weatherVideoModes === "object")
                 weatherVideoModes = copyWeatherVideoSetting(data.weatherVideoModes);
             else if (data.weatherVideoMode === "default" || data.weatherVideoMode === "custom") {
@@ -600,7 +604,25 @@ Scope {
             sampleDynamicAccent(dynamicAccentWallpaperPath);
         } else {
             dynamicAccentStatus = "Manual";
+            // Back to whatever look-and-feel.lua declares.
+            windowBorderProcess.exec(["hyprctl", "reload"]);
         }
+    }
+
+    // Hyprland draws the border around every window; leaving it on the static
+    // gradient in look-and-feel.lua was the one surface the sampled palette
+    // never reached. `hyprctl keyword` does not work against the native Lua
+    // parser (it reports "keyword can't work with non-legacy parsers"), so the
+    // value goes in through hl.config, which is what a runtime edit of
+    // hyprland.lua would call anyway.
+    function applyWindowBorderAccent() {
+        if (!dynamicAccentEnabled)
+            return;
+
+        const active = colorHex(dynamicAccentColor).slice(1);
+        const activeAlt = colorHex(dynamicAccentAltColor).slice(1);
+        const inactive = colorHex(dynamicAccentNeutralColor).slice(1);
+        windowBorderProcess.exec(["hyprctl", "eval", "hl.config({ general = { col = { active_border = { colors = {\"rgba(" + active + "ee)\", \"rgba(" + activeAlt + "ee)\"}, angle = 45 }, inactive_border = \"rgba(" + inactive + "66)\" } } })"]);
     }
 
     function setDynamicAccentMode(mode) {
@@ -702,6 +724,7 @@ Scope {
             if (nextSource.length > 0)
                 dynamicAccentWallpaperPath = nextSource;
             dynamicAccentStatus = nextStatus.length > 0 ? nextStatus : "Sampled wallpaper";
+            applyWindowBorderAccent();
             return;
         }
 
@@ -1484,6 +1507,10 @@ Scope {
         target: WallpaperService
         property: "favorites"
         value: root.favoriteWallpapers
+    }
+
+    Process {
+        id: windowBorderProcess
     }
 
     Connections {

@@ -50,11 +50,28 @@
   xdg 팝업(PopupWindow)은 `fadePopupsOut`(180ms, almostLinear, In은 의도적으로 비활성 — QML 입장 페이드와 중복 방지), 레이어 서피스(PanelWindow)는 기존 `layersOut`(150ms).
 - **QML 퇴장 페이드(`closing` 플래그 + closeTimer로 서피스 유지) 패턴을 재도입하지 말 것.** 블러가 이진 알파 마스크(ignore_alpha)라 페이드 끝에 뿅 사라지는 문제 때문에 제거했다.
 - 단 `PowerLaunchpad`/`PowerConfirmation`의 `closing`류 타이머는 시각용이 아니라 확인 다이얼로그 핸드오프용 — 남아 있는 게 정상.
-- 예외: `SidePanel.qml`은 슬라이드 퇴장 + `BackgroundEffect.blurRegion`(panel 지오메트리에 바인딩)로 블러가 함께 움직임. 이 방식 유지.
+- ~~예외: `SidePanel.qml`은 슬라이드 퇴장~~ (2026-09-09 폐기) — 사이드패널도 이제 `visible: open`으로 다른 팝업과 동일하게 동작한다. 슬라이드가 없어졌으므로 창을 패널 폭보다 400px 넓게 잡던 것도 제거했다(그 투명 영역이 포커스 그랩으로 닫히지 않고 클릭을 먹고 있었다). `visibleMask`/`blurRegion`은 이제 고정 지오메트리.
+
+### 팝업 등장 = 단일 패턴 (2026-09-09 확정)
+- 모든 팝업은 **fade + `scale: Tokens.scaleModalEnter`(0.96) → 1**, `Tokens.durModalEnter`, `Tokens.easeEmphasis` + `easing.overshoot: Tokens.overshootModal`. 상단바 컨트롤 센터 본문과 같은 성격이다.
+- **오버슈트 값은 `overshootBar`와 같이 쓸 수 없다.** OutBack의 오버슈트는 *이동량의 비율*이라, 바의 272px 성장에서 0.75는 5.5px지만 scale 0.04 변화에서는 0.0008px로 안 보인다. 그래서 팝업은 별도로 `overshootModal = 3.0`(이동량의 25%, 즉 scale ~1.010)을 쓴다.
+- **scale이 1을 넘으므로 패널이 자기 Wayland 서피스 밖으로 나간다.** 서피스 밖은 잘려서 그 프레임 동안 둥근 모서리가 각지게 된다. 대응은 두 가지고, 팝업 구조에 따라 갈린다:
+  - 패널이 창을 꽉 채우는 팝업(Settings/PowerConfirmation/WorkspaceManager)은 `anchors.margins: overshootRoom`으로 패널을 안쪽으로 밀어 여유를 만든다.
+  - `visibleMask`/`blurRegion`을 패널 지오메트리로 만드는 팝업(SidePanel이 유일)은 **그 Region들도 `overshootRoom`만큼 부풀려야 한다.** `scale`은 `panel.width/height`를 바꾸지 않으므로 마스크는 자동으로 따라오지 않고, 보더가 마스크 경계에서 잘린다.
+  - 두 경우 모두 여유 크기는 `Tokens.modalOvershootRoom`에서 계산한다(`overshootModalPeak * (1 - scaleModalEnter)`).
+- **`PopupWindow`(xdg 팝업)에서는 `OpacityAnimator`/`ScaleAnimator`가 보간하지 않고 스냅한다** (실측 2026-09-01, 서피스 map 시점에 렌더 스레드 노드가 준비되지 않음). 등장 애니메이션은 `NumberAnimation`을 쓸 것. `PanelWindow`(레이어 서피스)에서는 Animator가 정상 동작하며 `PowerLaunchpad`가 유일한 사용처다.
 
 ### 블러
 - 레이어룰 `blur-quickshell` (`window-rules.lua`): namespace `^quickshell$`, `blur_popups = true`, `ignore_alpha = 0.01`.
 - Hyprland 블러는 픽셀 단위 **이진** 마스크 — 강도를 서서히 줄이는 API 없음. 클라이언트 측 페이드 중에는 블러가 풀 강도 유지됨을 전제로 안무를 설계할 것.
+
+### 다이내믹 액센트 (2026-09-09)
+- 샘플링은 `gaia-extract-accent.sh`. 톤 연산은 전부 **CIE L\* + 선형 광량**에서 한다 — 감마 채널을 그대로 스케일하면 색상(hue)이 끌려간다.
+- **대비 보정은 `surface` 확정 이후에 돌려야 한다.** 액센트가 실제로 얹히는 배경은 `surface`가 아니라 `AppTheme`가 흐린 벽지 위에 알파(어두움 0.58 / 밝음 0.78)로 합성한 결과다. 그래서 선형 광량으로 `surfaceY*α + wallY*(1-α)`를 만들어 그걸 기준으로 4.5:1(secondary/tertiary는 그 2/3)을 보장한다. 스크립트 상단 `accent_contrast` 한 값으로 조절.
+  - 벽지 평균은 감마/선형 **두 번** 측정한다. light/dark 판정 임계값 100이 감마 스케일에 맞춰져 있어 그대로 두고, 합성 계산용으로만 선형 값을 따로 쓴다.
+  - 트레이드오프: 저채도 벽지를 4.5까지 올리면 채도가 무너진다(거의 흰색). 색상만 보존 가능하고 더 내줄 게 없다. 3.5로 낮추면 채도가 남는다.
+- **창 보더는 `hyprctl eval 'hl.config({...})'`로 런타임에 밀어넣는다** (`applyWindowBorderAccent` in `shell.qml`). `hyprctl keyword`는 Lua 파서에서 동작하지 않는다. 팔레트 갱신 시 + 설정 복원 후에 호출하고, 끌 때는 `hyprctl reload`로 원복.
+- 그래서 `look-and-feel.lua`의 `col.active_border`/`inactive_border`는 **폴백일 뿐**이고 `hyprctl getoption` 값이 파일과 다른 게 정상이다 (해당 파일에 주석으로 명시됨).
 
 ### 잠금화면 (LockScreen.qml)
 - 커튼 전환: grim 스냅샷(→ `XDG_RUNTIME_DIR`, 잠금 해제 시 삭제)이 커튼 하단에 지오메트리 바인딩으로 종속. 애니메이션할 Item에 `anchors.fill`을 쓰면 y가 무시된다 — 명시적 width/height 사용.
