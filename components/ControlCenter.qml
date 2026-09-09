@@ -124,7 +124,6 @@ Item {
 
         anchors.fill: parent
         anchors.margins: Tokens.padPanel
-        anchors.leftMargin: Tokens.space5
         spacing: Tokens.space3
 
         // Not a plain Column: this column's content is shorter than the other

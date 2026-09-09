@@ -361,7 +361,12 @@ Rectangle {
             x: Math.round((bodyViewport.width - width) / 2)
             y: 0
             width: centerBar.expandedWidth
-            height: centerBar.expandedHeight - Tokens.barHeight
+            // The whole expanded height, not minus barHeight. This sits at
+            // y 0 - the header row it replaces has faded out and reclaimed
+            // its 44px, so subtracting that again left the body 44px short of
+            // the bar's lower edge and put a second, empty gutter under the
+            // columns' feet.
+            height: centerBar.expandedHeight
             active: centerBar.controlCenterOpen
             backgroundColor: centerBar.backgroundColor
             borderColor: centerBar.borderColor
