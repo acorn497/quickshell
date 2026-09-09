@@ -84,7 +84,7 @@ Singleton {
     // graphs + media panel); the left and right columns are shorter and pin
     // their last element to the bottom so all three share a baseline.
     readonly property int controlCenterWidth: 676
-    readonly property int controlCenterHeight: 428
+    readonly property int controlCenterHeight: 444
     readonly property int backButtonHeight: 36
     readonly property int backButtonWidth: 112
     readonly property int pageHeaderHeight: 82

@@ -7,6 +7,10 @@ Rectangle {
     signal controlCenterRequested()
     signal wifiToggleRequested()
     signal bluetoothToggleRequested()
+    signal settingsRequested()
+    signal workspacesRequested()
+    signal lockRequested()
+    signal powerRequested()
 
     // Expanded state and geometry. Callers close other popups and flip
     // this before/after calling toggleControlCenter() (see shell.qml).
@@ -400,6 +404,10 @@ Rectangle {
             transformOrigin: Item.Center
             onWifiToggleRequested: centerBar.wifiToggleRequested()
             onBluetoothToggleRequested: centerBar.bluetoothToggleRequested()
+            onSettingsRequested: centerBar.settingsRequested()
+            onWorkspacesRequested: centerBar.workspacesRequested()
+            onLockRequested: centerBar.lockRequested()
+            onPowerRequested: centerBar.powerRequested()
 
             // Held back until the panel has grown far enough to have room
             // for it, then given the rest of the expansion to land. On close

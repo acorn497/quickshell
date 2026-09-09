@@ -57,6 +57,10 @@ Item {
 
     signal wifiToggleRequested()
     signal bluetoothToggleRequested()
+    signal settingsRequested()
+    signal workspacesRequested()
+    signal lockRequested()
+    signal powerRequested()
 
     readonly property real leftColumnFraction: 190 / 624
     readonly property real rightColumnFraction: 164 / 624
@@ -86,6 +90,14 @@ Item {
     // tertiaryAccentColor trio used for data fills (gauge major/minor arcs,
     // sliders, player progress) so the same hue doesn't carry two meanings.
     readonly property color stateColor: mixColor(accentColor, mutedTextColor, 0.5)
+
+    // Third text tier below textColor/mutedTextColor, for figures that are
+    // context rather than content: uptime, desktop name, locality, the
+    // slow-moving companion figure on a throughput row. Two tiers had these
+    // sitting at the same weight as the values they qualify, which is what
+    // made every card read as equally important. Alpha rather than a mixed
+    // colour so it stays correct over both the panel and a card fill.
+    readonly property color faintTextColor: Qt.rgba(mutedTextColor.r, mutedTextColor.g, mutedTextColor.b, 0.6)
 
     // SlidingClock takes an injected Date, not a live clock of its own -
     // this Timer is that source (mirrors the collapsed header's own Clock).
@@ -204,7 +216,7 @@ Item {
                             Text {
                                 width: parent.width
                                 text: controlCenter.weatherLocation
-                                color: controlCenter.mutedTextColor
+                                color: controlCenter.faintTextColor
                                 font.family: controlCenter.textFamily
                                 font.pixelSize: Tokens.textCaption
                                 font.weight: Tokens.weightBody
@@ -215,143 +227,199 @@ Item {
                 }
             }
 
-            SettingsCard {
+            Column {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                height: Tokens.rowHeight + Tokens.space2
-                cardRadius: Tokens.radiusRow
-                fillColor: controlCenter.cardColor
-                strokeColor: controlCenter.softBorderColor
-                strokeWidth: Tokens.borderThin
+                spacing: Tokens.space3
 
-                Column {
-                    anchors.fill: parent
-                    anchors.margins: Tokens.padRow
-                    spacing: Tokens.space0
+                SettingsCard {
+                    width: parent.width
+                    height: Tokens.rowHeight + Tokens.space2
+                    cardRadius: Tokens.radiusRow
+                    fillColor: controlCenter.cardColor
+                    strokeColor: controlCenter.softBorderColor
+                    strokeWidth: Tokens.borderThin
 
-                    Row {
-                        width: parent.width
-                        height: Tokens.textBody
+                    Column {
+                        anchors.fill: parent
+                        anchors.margins: Tokens.padRow
+                        spacing: Tokens.space0
 
-                        Text {
-                            width: parent.width - 70
-                            text: SystemMetrics.userName.length > 0 ? SystemMetrics.userName : "…"
-                            color: controlCenter.textColor
-                            font.family: controlCenter.textFamily
-                            font.pixelSize: Tokens.textBody
-                            font.weight: Tokens.weightEmphasis
-                            elide: Text.ElideRight
+                        Row {
+                            width: parent.width
+                            height: Tokens.textBody
+
+                            Text {
+                                width: parent.width - sessionDesktop.implicitWidth
+                                text: SystemMetrics.userName.length > 0 ? SystemMetrics.userName : "…"
+                                color: controlCenter.textColor
+                                font.family: controlCenter.textFamily
+                                font.pixelSize: Tokens.textBody
+                                font.weight: Tokens.weightEmphasis
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                id: sessionDesktop
+
+                                text: "Hyprland"
+                                color: controlCenter.faintTextColor
+                                font.family: controlCenter.textFamily
+                                font.pixelSize: Tokens.textCaption
+                                font.weight: Tokens.weightBody
+                                horizontalAlignment: Text.AlignRight
+                            }
                         }
 
                         Text {
-                            width: 70
-                            text: "Hyprland"
-                            color: controlCenter.mutedTextColor
+                            width: parent.width
+                            text: SystemMetrics.uptimeText
+                            color: controlCenter.faintTextColor
                             font.family: controlCenter.textFamily
                             font.pixelSize: Tokens.textCaption
                             font.weight: Tokens.weightBody
-                            horizontalAlignment: Text.AlignRight
                             elide: Text.ElideRight
                         }
                     }
+                }
 
-                    Text {
-                        width: parent.width
-                        text: SystemMetrics.uptimeText
-                        color: controlCenter.mutedTextColor
-                        font.family: controlCenter.textFamily
-                        font.pixelSize: Tokens.textCaption
-                        font.weight: Tokens.weightBody
-                        elide: Text.ElideRight
+                // Deliberately not Wi-Fi/Bluetooth: those already have full
+                // toggle rows in the right column, and a second control for
+                // the same state is how a panel starts disagreeing with
+                // itself. These are the overlays that otherwise need a
+                // keybind, plus the two session actions.
+                Row {
+                    id: quickActions
+
+                    width: parent.width
+                    spacing: Tokens.space2
+
+                    readonly property int tileSize: (width - spacing * 3) / 4
+
+                    QuickAction {
+                        iconName: "settings"
+                        tooltipText: "Settings"
+                        onActivated: controlCenter.settingsRequested()
+                    }
+
+                    QuickAction {
+                        iconName: "layout-grid"
+                        tooltipText: "Workspaces"
+                        onActivated: controlCenter.workspacesRequested()
+                    }
+
+                    QuickAction {
+                        iconName: "lock"
+                        tooltipText: "Lock"
+                        onActivated: controlCenter.lockRequested()
+                    }
+
+                    QuickAction {
+                        iconName: "power"
+                        tooltipText: "Power"
+                        danger: true
+                        onActivated: controlCenter.powerRequested()
                     }
                 }
             }
         }
 
+        // Two groups, not one list: everything under the SYSTEM label belongs
+        // together and the media panel does not. A single uniform gap down the
+        // whole column gave the label, the gauges, the graphs and the player
+        // the same relationship to each other, so the eye had nothing to
+        // group on. space4 marks the group boundary, space3 within it.
         Column {
             id: centerColumn
 
             width: bodyRow.width - leftColumn.width - rightColumn.width - bodyRow.spacing * 2
             height: parent.height
-            spacing: Tokens.space2
-
-            SectionLabel {
-                text: "SYSTEM"
-                textColor: controlCenter.mutedTextColor
-                textFamily: controlCenter.textFamily
-            }
-
-            Row {
-                anchors.horizontalCenter: parent.horizontalCenter
-                spacing: Tokens.space5
-
-                CircularGauge {
-                    label: "CPU"
-                    majorValue: SystemMetrics.cpuTemp
-                    majorMax: 100
-                    majorSuffix: "°"
-                    minorValue: SystemMetrics.cpuLoad * 100
-                    minorMax: 100
-                    minorSuffix: "%"
-                    available: SystemMetrics.cpuAvailable
-                    diameter: Tokens.gaugeDiameter
-                    majorColor: controlCenter.tertiaryAccentColor
-                    minorColor: controlCenter.accentColor
-                    trackColor: controlCenter.borderColor
-                    textColor: controlCenter.textColor
-                    mutedTextColor: controlCenter.mutedTextColor
-                    textFamily: controlCenter.textFamily
-                    titleFamily: controlCenter.titleFamily
-                }
-
-                CircularGauge {
-                    label: "MEM"
-                    majorValue: SystemMetrics.memoryUsed * 100
-                    majorMax: 100
-                    majorSuffix: "%"
-                    minorValue: SystemMetrics.swapUsed * 100
-                    minorMax: 100
-                    minorSuffix: "%"
-                    available: SystemMetrics.memoryAvailable
-                    diameter: Tokens.gaugeDiameter
-                    majorColor: controlCenter.accentColor
-                    minorColor: controlCenter.secondaryAccentColor
-                    trackColor: controlCenter.borderColor
-                    textColor: controlCenter.textColor
-                    mutedTextColor: controlCenter.mutedTextColor
-                    textFamily: controlCenter.textFamily
-                    titleFamily: controlCenter.titleFamily
-                }
-            }
+            spacing: Tokens.space4
 
             Column {
-                width: parent.width
-                spacing: Tokens.space2
+                id: systemGroup
 
-                MetricGraph {
-                    width: parent.width
-                    label: "DISK"
-                    detail: SystemMetrics.diskUsageAvailable ? Math.round(SystemMetrics.diskUsed * 100) + "%" : ""
-                    value: SystemMetrics.diskIoAvailable ? SystemMetrics.formatBytes(SystemMetrics.diskReadBps + SystemMetrics.diskWriteBps, "/s") : "–"
-                    values: SystemMetrics.diskHistory
-                    available: SystemMetrics.diskIoAvailable
-                    // An idle NVMe still ticks over with journal and metadata
-                    // writes; without a floor the axis rescales to those and
-                    // draws them as if the disk were busy.
-                    minimumScale: 4 * 1024 * 1024
-                    lineColor: controlCenter.tertiaryAccentColor
+                width: parent.width
+                spacing: Tokens.space3
+
+                SectionLabel {
+                    text: "SYSTEM"
+                    textColor: controlCenter.mutedTextColor
+                    textFamily: controlCenter.textFamily
                 }
 
-                MetricGraph {
+                Row {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: Tokens.space5
+
+                    CircularGauge {
+                        label: "CPU"
+                        majorValue: SystemMetrics.cpuTemp
+                        majorMax: 100
+                        majorSuffix: "°"
+                        minorValue: SystemMetrics.cpuLoad * 100
+                        minorMax: 100
+                        minorSuffix: "%"
+                        available: SystemMetrics.cpuAvailable
+                        diameter: Tokens.gaugeDiameter
+                        majorColor: controlCenter.tertiaryAccentColor
+                        minorColor: controlCenter.accentColor
+                        trackColor: controlCenter.borderColor
+                        textColor: controlCenter.textColor
+                        mutedTextColor: controlCenter.mutedTextColor
+                        textFamily: controlCenter.textFamily
+                        titleFamily: controlCenter.titleFamily
+                    }
+
+                    CircularGauge {
+                        label: "MEM"
+                        majorValue: SystemMetrics.memoryUsed * 100
+                        majorMax: 100
+                        majorSuffix: "%"
+                        minorValue: SystemMetrics.swapUsed * 100
+                        minorMax: 100
+                        minorSuffix: "%"
+                        available: SystemMetrics.memoryAvailable
+                        diameter: Tokens.gaugeDiameter
+                        majorColor: controlCenter.accentColor
+                        minorColor: controlCenter.secondaryAccentColor
+                        trackColor: controlCenter.borderColor
+                        textColor: controlCenter.textColor
+                        mutedTextColor: controlCenter.mutedTextColor
+                        textFamily: controlCenter.textFamily
+                        titleFamily: controlCenter.titleFamily
+                    }
+                }
+
+                Column {
                     width: parent.width
-                    label: "NET"
-                    detail: SystemMetrics.netInterface
-                    value: SystemMetrics.netAvailable ? "↓ " + SystemMetrics.formatBytes(SystemMetrics.netRxBps, "") + "  ↑ " + SystemMetrics.formatBytes(SystemMetrics.netTxBps, "/s") : "–"
-                    values: SystemMetrics.netHistory
-                    available: SystemMetrics.netAvailable
-                    minimumScale: 256 * 1024
-                    lineColor: controlCenter.secondaryAccentColor
+                    spacing: Tokens.space2
+
+                    MetricGraph {
+                        width: parent.width
+                        label: "DISK"
+                        detail: SystemMetrics.diskUsageAvailable ? Math.round(SystemMetrics.diskUsed * 100) + "%" : ""
+                        value: SystemMetrics.diskIoAvailable ? SystemMetrics.formatBytes(SystemMetrics.diskReadBps + SystemMetrics.diskWriteBps, "/s") : "–"
+                        values: SystemMetrics.diskHistory
+                        available: SystemMetrics.diskIoAvailable
+                        // An idle NVMe still ticks over with journal and metadata
+                        // writes; without a floor the axis rescales to those and
+                        // draws them as if the disk were busy.
+                        minimumScale: 4 * 1024 * 1024
+                        lineColor: controlCenter.tertiaryAccentColor
+                    }
+
+                    MetricGraph {
+                        width: parent.width
+                        label: "NET"
+                        detail: SystemMetrics.netInterface
+                        value: SystemMetrics.netAvailable ? "↓ " + SystemMetrics.formatBytes(SystemMetrics.netRxBps, "") + "  ↑ " + SystemMetrics.formatBytes(SystemMetrics.netTxBps, "/s") : "–"
+                        values: SystemMetrics.netHistory
+                        available: SystemMetrics.netAvailable
+                        minimumScale: 256 * 1024
+                        lineColor: controlCenter.secondaryAccentColor
+                    }
                 }
             }
 
@@ -424,7 +492,7 @@ Item {
                         anchors.top: batteryChip.bottom
                         anchors.topMargin: Tokens.space0
                         text: controlCenter.batteryTimeText
-                        color: controlCenter.mutedTextColor
+                        color: controlCenter.faintTextColor
                         font.family: controlCenter.textFamily
                         font.pixelSize: Tokens.textCaption
                         font.weight: Tokens.weightBody
@@ -453,41 +521,58 @@ Item {
                 }
             }
 
-            Row {
-                anchors.horizontalCenter: parent.horizontalCenter
+            // Carded like the toggle rows above it. The bare sliders read as
+            // two objects floating loose under the stack of cards rather than
+            // as the third control in it, which is what made this column look
+            // like it ran out partway down.
+            SettingsCard {
+                anchors.left: parent.left
+                anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                spacing: Tokens.space5
+                height: sliderRow.height + Tokens.padRow * 2
+                cardRadius: Tokens.radiusRow
+                fillColor: controlCenter.cardColor
+                strokeColor: controlCenter.softBorderColor
+                strokeWidth: Tokens.borderThin
 
-                VerticalSlider {
-                    iconName: controlCenter.pwMuted ? "volume-x" : "volume-2"
-                    value: controlCenter.pwVolume
-                    muted: controlCenter.pwMuted
-                    fillColor: controlCenter.accentColor
-                    trackColor: controlCenter.softBorderColor
-                    textColor: controlCenter.textColor
-                    textFamily: controlCenter.textFamily
-                    interactive: controlCenter.pwHasSink
-                    onMoved: function(v) {
-                        if (controlCenter.pwHasSink)
-                            controlCenter.pwSink.audio.volume = v;
+                Row {
+                    id: sliderRow
+
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Tokens.space5
+
+                    VerticalSlider {
+                        iconName: controlCenter.pwMuted ? "volume-x" : "volume-2"
+                        value: controlCenter.pwVolume
+                        muted: controlCenter.pwMuted
+                        fillColor: controlCenter.accentColor
+                        trackColor: controlCenter.softBorderColor
+                        textColor: controlCenter.textColor
+                        textFamily: controlCenter.textFamily
+                        interactive: controlCenter.pwHasSink
+                        onMoved: function(v) {
+                            if (controlCenter.pwHasSink)
+                                controlCenter.pwSink.audio.volume = v;
+                        }
                     }
-                }
 
-                // Same color family as the volume slider above - both are
-                // "how much of this value is set", so they should read as
-                // the same kind of control and differ only by value, not by
-                // hue. tertiaryAccentColor stays reserved for gauge
-                // temperature instead of doing double duty here.
-                VerticalSlider {
-                    iconName: "sun"
-                    value: SystemMetrics.brightness
-                    fillColor: controlCenter.accentColor
-                    trackColor: controlCenter.softBorderColor
-                    textColor: controlCenter.textColor
-                    textFamily: controlCenter.textFamily
-                    interactive: SystemMetrics.brightnessAvailable
-                    onMoved: function(v) {
-                        SystemMetrics.setBrightness(v);
+                    // Same color family as the volume slider above - both are
+                    // "how much of this value is set", so they should read as
+                    // the same kind of control and differ only by value, not
+                    // by hue. tertiaryAccentColor stays reserved for gauge
+                    // temperature instead of doing double duty here.
+                    VerticalSlider {
+                        iconName: "sun"
+                        value: SystemMetrics.brightness
+                        fillColor: controlCenter.accentColor
+                        trackColor: controlCenter.softBorderColor
+                        textColor: controlCenter.textColor
+                        textFamily: controlCenter.textFamily
+                        interactive: SystemMetrics.brightnessAvailable
+                        onMoved: function(v) {
+                            SystemMetrics.setBrightness(v);
+                        }
                     }
                 }
             }
@@ -595,6 +680,64 @@ Item {
         }
     }
 
+    // Square icon tile in the quick-action strip. Sized by its parent Row so
+    // the four of them divide the column exactly, rather than each carrying a
+    // width that has to be kept in sync with the count.
+    component QuickAction: SettingsCard {
+        id: quickAction
+
+        property string iconName: ""
+        property string tooltipText: ""
+        // Reserved for the one action that cannot be undone by clicking again.
+        property bool danger: false
+
+        signal activated()
+
+        width: quickActions.tileSize
+        height: quickActions.tileSize
+        cardRadius: Tokens.radiusTile
+        fillColor: quickActionMouse.pressed ? Qt.darker(controlCenter.cardColor, 1.08) : quickActionMouse.containsMouse ? Qt.lighter(controlCenter.cardColor, 1.12) : controlCenter.cardColor
+        strokeColor: quickActionMouse.containsMouse ? (danger ? controlCenter.warningColor : controlCenter.stateColor) : controlCenter.softBorderColor
+        strokeWidth: Tokens.borderThin
+
+        Behavior on fillColor {
+            ColorAnimation { duration: Tokens.durFast; easing.type: Tokens.easeStandard }
+        }
+
+        Behavior on strokeColor {
+            ColorAnimation { duration: Tokens.durFast; easing.type: Tokens.easeStandard }
+        }
+
+        SvgIcon {
+            anchors.centerIn: parent
+            iconName: quickAction.iconName
+            iconSize: Tokens.iconMedium
+            // Danger only colours on hover: a permanently red power button
+            // would be the loudest thing in a panel full of quiet cards.
+            iconColor: quickAction.danger && quickActionMouse.containsMouse ? controlCenter.warningColor : controlCenter.textColor
+        }
+
+        MinimalTooltip {
+            text: quickAction.tooltipText
+            // Upward: these tiles sit on the panel's bottom edge.
+            direction: "top"
+            visible: quickActionMouse.containsMouse && text.length > 0
+            backgroundColor: controlCenter.backgroundColor
+            borderColor: controlCenter.borderColor
+            textColor: controlCenter.textColor
+            textFamily: controlCenter.textFamily
+        }
+
+        MouseArea {
+            id: quickActionMouse
+
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: quickAction.activated()
+        }
+    }
+
     // A throughput readout over its own rolling graph. Uncarded on purpose,
     // like the gauges above it: the sparkline's baseline already delimits the
     // row, and a card outline around each would out-weigh the CPU/MEM pair
@@ -635,7 +778,7 @@ Item {
                 id: metricGraphDetail
 
                 text: metricGraph.detail
-                color: controlCenter.mutedTextColor
+                color: controlCenter.faintTextColor
                 font.family: controlCenter.textFamily
                 font.pixelSize: Tokens.textCaption
                 font.weight: Tokens.weightBody

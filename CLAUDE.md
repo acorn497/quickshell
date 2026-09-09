@@ -69,6 +69,10 @@
 - 3열 구조이고 폭은 고정 px가 아니라 `leftColumnFraction`/`rightColumnFraction` 비율이다. 세로는 **가장 긴 중앙 컬럼**(SYSTEM 라벨 + 게이지 2개 + DISK/NET 그래프 2줄 + 미디어 패널)에 맞춰 `Tokens.controlCenterHeight`를 정한다.
 - 좌/우 컬럼은 중앙보다 짧다. **그래서 둘 다 `Column`이 아니라 `Item` + (상단 `Column` / 하단 앵커 요소)** 구조다 — 위에서만 쌓으면 남는 높이가 바닥에 큰 구멍으로 몰린다. 좌측은 세션 카드, 우측은 슬라이더 쌍을 `anchors.bottom`으로 고정해 세 컬럼이 같은 밑변을 공유한다. 중앙 컬럼 높이를 바꾸면 이 정렬이 깨지므로 `controlCenterHeight`도 같이 조정할 것.
 - `SystemMetrics.active`는 컨트롤 센터가 열려 있을 때만 true다. **그래프용 히스토리(`diskHistory`/`netHistory`)만은 예외로 항상 수집한다** — 열 때마다 빈 축에서 48초를 기다리게 할 수는 없다. 순간값 readout을 추가할 때는 `active` 게이트를 따르고, 히스토리성 데이터만 상시 타이머에 얹을 것.
+- 텍스트 위계는 **3단**이다: `textColor`(값) > `mutedTextColor`(라벨·상태) > `faintTextColor`(맥락 — uptime, 데스크톱 이름, 지역명, 그래프의 보조 수치, 배터리 잔여시간). 2단만 쓰면 값과 그 값을 수식하는 정보가 같은 무게로 읽혀 모든 카드가 동등하게 중요해 보인다.
+- 오버레이 상호배제는 `shell.qml`의 `closeOverlaysExcept(keep)` 하나로 처리한다. GlobalShortcut과 컨트롤 센터 퀵 액션이 같은 함수를 쓴다 — 복사본을 두면 오버레이가 추가될 때 갈라진다. **`keep === "power"`만 예외**로 확인 다이얼로그만 닫고 런치패드는 남긴다(안 그러면 토글로 닫자마자 다시 열린다).
+- 퀵 액션에 Wi-Fi/Bluetooth를 넣지 말 것 — 우측 컬럼에 이미 토글 행이 있고, 같은 상태에 컨트롤이 둘이면 패널이 자기모순을 일으킨다.
+- 인라인 `component`에서 **바깥 스코프의 id 참조는 동작한다**(실측: `quickActions.tileSize` → 40). Qt6 qmllint가 "Unqualified access"로 경고하지만 정상 패턴이다.
 - 네트워크 처리량은 **기본 경로 인터페이스 하나만** 읽는다(`/proc/net/route`의 destination 00000000, metric 최소). 비루프백 인터페이스를 합산하면 VPN 터널 바이트가 그 아래 물리 링크에서 한 번 더 세어지고 docker 브리지/veth까지 얹힌다.
 
 ### 다이내믹 액센트 (2026-09-09)

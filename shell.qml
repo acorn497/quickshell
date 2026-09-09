@@ -132,22 +132,51 @@ Scope {
     // "lock-suspend" action so both go through the exact same popup-closing
     // + engage() path.
     function triggerLockScreen() {
-        if (settings.open)
+        closeOverlaysExcept("");
+        lockScreen.engage();
+    }
+
+    // Every overlay is mutually exclusive, so opening one means closing the
+    // rest first. Shared by the GlobalShortcuts and the control center's quick
+    // actions - two copies of this bookkeeping would drift the moment another
+    // overlay is added.
+    function closeOverlaysExcept(keep) {
+        if (keep !== "settings" && settings.open)
             settings.closeSettings();
 
-        if (workspaceManager.open)
+        if (keep !== "workspaces" && workspaceManager.open)
             workspaceManager.closeManager();
 
-        if (sidePanel.open)
+        if (keep !== "side-panel" && sidePanel.open)
             sidePanel.closePanel();
 
-        if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open)
+        // "power" tears down only the confirmation dialog and leaves the
+        // launchpad itself standing, so that toggling the launchpad closed
+        // does not immediately reopen it.
+        if (keep === "power") {
+            if (powerLaunchpad.confirmationOpen || powerConfirmation.open)
+                closePowerUi();
+        } else if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open) {
             closePowerUi();
+        }
 
-        if (centerBar.controlCenterOpen)
+        if (keep !== "control-center" && centerBar.controlCenterOpen)
             centerBar.closeControlCenter();
+    }
 
-        lockScreen.engage();
+    function toggleSettings() {
+        closeOverlaysExcept("settings");
+        settings.toggle();
+    }
+
+    function toggleWorkspaceManager() {
+        closeOverlaysExcept("workspaces");
+        workspaceManager.toggle();
+    }
+
+    function togglePowerLaunchpad() {
+        closeOverlaysExcept("power");
+        powerLaunchpad.toggle();
     }
 
     function suspendSystem() {
@@ -984,63 +1013,21 @@ Scope {
         appid: "quickshell"
         name: "settings"
         description: "Toggle settings popup"
-        onPressed: {
-            if (workspaceManager.open)
-                workspaceManager.closeManager();
-
-            if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open)
-                root.closePowerUi();
-
-            if (centerBar.controlCenterOpen)
-                centerBar.closeControlCenter();
-
-            settings.toggle();
-        }
+        onPressed: root.toggleSettings()
     }
 
     GlobalShortcut {
         appid: "quickshell"
         name: "workspace-manager"
         description: "Toggle workspace manager"
-        onPressed: {
-            if (settings.open)
-                settings.closeSettings();
-
-            if (sidePanel.open)
-                sidePanel.closePanel();
-
-            if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open)
-                root.closePowerUi();
-
-            if (centerBar.controlCenterOpen)
-                centerBar.closeControlCenter();
-
-            workspaceManager.toggle();
-        }
+        onPressed: root.toggleWorkspaceManager()
     }
 
     GlobalShortcut {
         appid: "quickshell"
         name: "power-launchpad"
         description: "Toggle power launchpad"
-        onPressed: {
-            if (settings.open)
-                settings.closeSettings();
-
-            if (workspaceManager.open)
-                workspaceManager.closeManager();
-
-            if (sidePanel.open)
-                sidePanel.closePanel();
-
-            if (powerLaunchpad.confirmationOpen || powerConfirmation.open)
-                root.closePowerUi();
-
-            if (centerBar.controlCenterOpen)
-                centerBar.closeControlCenter();
-
-            powerLaunchpad.toggle();
-        }
+        onPressed: root.togglePowerLaunchpad()
     }
 
     GlobalShortcut {
@@ -1066,18 +1053,7 @@ Scope {
         name: "control-center"
         description: "Toggle the control center (CenterBar expansion)"
         onPressed: {
-            if (settings.open)
-                settings.closeSettings();
-
-            if (workspaceManager.open)
-                workspaceManager.closeManager();
-
-            if (sidePanel.open)
-                sidePanel.closePanel();
-
-            if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open)
-                root.closePowerUi();
-
+            root.closeOverlaysExcept("control-center");
             centerBar.toggleControlCenter();
         }
     }
@@ -1239,6 +1215,10 @@ Scope {
             }
             onWifiToggleRequested: ConnectivityService.toggleWifi()
             onBluetoothToggleRequested: BluetoothService.toggleRadio()
+            onSettingsRequested: root.toggleSettings()
+            onWorkspacesRequested: root.toggleWorkspaceManager()
+            onLockRequested: root.triggerLockScreen()
+            onPowerRequested: root.togglePowerLaunchpad()
             onNotificationsRequested: {
                 if (settings.open)
                     settings.closeSettings();
