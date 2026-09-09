@@ -249,9 +249,10 @@ PanelWindow {
         border.color: powerLaunchpad.borderColor
         border.width: Tokens.borderThick
         opacity: powerLaunchpad.contentOpacity
-        // 0.985 rather than 0.96: over an entrance this short each frame is a
-        // visible step, and a smaller travel keeps the per-frame jump subtle.
-        scale: powerLaunchpad.open ? 1 : 0.985
+        // Was 0.985 to keep the per-frame step small, which no longer holds:
+        // durModalEnter is 140-280ms depending on the preset, so 0.96 moves
+        // this panel's 360px width by under a pixel per frame at 60Hz.
+        scale: powerLaunchpad.open ? 1 : Tokens.scaleModalEnter
         clip: true
 
         Column {
@@ -368,9 +369,14 @@ PanelWindow {
         }
 
         Behavior on scale {
-            ScaleAnimator {
-                duration: powerLaunchpad.open ? Tokens.durModalEnter : Tokens.durMedium
-                easing.type: powerLaunchpad.open ? Tokens.easeStandard : Tokens.easeExit
+            NumberAnimation {
+                // Unconditional: `visible: open` unmaps the surface the instant
+                // the flag flips, so the exit branch was never drawn - and
+                // binding easing to the same flag that drives scale is an
+                // unordered race that can hand the entrance the exit curve.
+                duration: Tokens.durModalEnter
+                easing.type: Tokens.easeEmphasis
+                easing.overshoot: Tokens.overshootModal
             }
         }
     }

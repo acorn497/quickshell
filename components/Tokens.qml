@@ -160,4 +160,28 @@ Singleton {
     // surface has to be a constant height (see the implicitHeight comment
     // there), so anything the overshoot reaches past it is simply clipped.
     readonly property real overshootBarPeak: 4 * Math.pow(overshootBar, 3) / (27 * Math.pow(overshootBar + 1, 2))
+
+    // Modal entrance (PowerLaunchpad / Settings / PowerConfirmation /
+    // WorkspaceManager). Matches what the control center's *body* does -
+    // easeStandard, not easeEmphasis: the overshoot there is on the bar's
+    // width/height, the one surface whose geometry actually grows. These have
+    // fixed-size windows, so a scale that peaks past 1 would push the panel
+    // outside its own surface and square off the rounded corners for the few
+    // frames it is over.
+    //
+    // Was 0.985 in each file, which over durModalEnter is a sub-pixel move on
+    // anything smaller than the Settings window and read as a plain fade.
+    readonly property real scaleModalEnter: 0.96
+    // Popups overshoot their resting size slightly and settle back. Much
+    // larger than overshootBar because OutBack's overshoot is a fraction of
+    // the *travel*: on the bar's 272px of growth 0.75 (~2%) is 5.5px, but on
+    // a 0.04 scale change it would be 0.0008. 3.0 peaks 25% of the travel
+    // past the target, i.e. scale ~1.010.
+    readonly property real overshootModal: 3.0
+    readonly property real overshootModalPeak: 4 * Math.pow(overshootModal, 3) / (27 * Math.pow(overshootModal + 1, 2))
+    // Fraction of its own size a popup reaches past its resting bounds at the
+    // peak. A popup whose panel fills its window must inset the panel by half
+    // of this on each side - the Wayland surface clips anything outside it, so
+    // otherwise the border squares off at the corners for those frames.
+    readonly property real modalOvershootRoom: overshootModalPeak * (1 - scaleModalEnter)
 }

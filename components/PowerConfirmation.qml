@@ -27,6 +27,11 @@ PopupWindow {
     property real contentOpacity: open ? 1 : 0
     readonly property int dialogWidth: 300
     readonly property int dialogHeight: 160
+    // Half the room the entrance overshoot needs, in px. The panel is inset by
+    // this so that at the peak it grows out to exactly the window edge instead
+    // of being clipped by the Wayland surface, which would square off the
+    // rounded corners for those frames.
+    readonly property int overshootRoom: Math.ceil(Math.max(dialogWidth, dialogHeight) * Tokens.modalOvershootRoom / 2)
 
     function fontSize(offset) {
         return Math.max(11, textSize + offset);
@@ -137,13 +142,14 @@ PopupWindow {
         id: dialogCard
 
         anchors.fill: parent
+        anchors.margins: confirmation.overshootRoom
         radius: Tokens.radiusCard
         color: confirmation.backgroundColor
         border.color: confirmation.borderColor
         border.width: Tokens.borderThick
         opacity: confirmation.contentOpacity
-        // Same 0.985 -> 1 pop as PowerLaunchpad/WorkspaceManager/Settings.
-        scale: confirmation.open ? 1 : 0.985
+        // Same entrance as PowerLaunchpad/WorkspaceManager/Settings.
+        scale: confirmation.open ? 1 : Tokens.scaleModalEnter
 
         Column {
             anchors.fill: parent
@@ -263,8 +269,13 @@ PopupWindow {
 
         Behavior on scale {
             NumberAnimation {
-                duration: confirmation.open ? Tokens.durModalEnter : Tokens.durMedium
-                easing.type: confirmation.open ? Tokens.easeStandard : Tokens.easeExit
+                // Unconditional: `visible: open` unmaps the surface the instant
+                // the flag flips, so the exit branch was never drawn - and
+                // binding easing to the same flag that drives scale is an
+                // unordered race that can hand the entrance the exit curve.
+                duration: Tokens.durModalEnter
+                easing.type: Tokens.easeEmphasis
+                easing.overshoot: Tokens.overshootModal
             }
         }
     }

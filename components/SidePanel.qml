@@ -12,7 +12,6 @@ PopupWindow {
     signal englishInputFocusChanged(bool focused)
 
     property bool open: false
-    property bool closing: false
     property var anchorWindow
     property color backgroundColor: "#92333F36"
     property color backgroundColorAlt: "#3A596756"
@@ -74,7 +73,15 @@ PopupWindow {
     readonly property int cardRadius: Tokens.radiusCard
     readonly property int tileRadius: Tokens.radiusTile
     readonly property int railButtonSize: Tokens.controlLarge
-    readonly property int slideOffset: panelWidth + 24
+    // Gap between the panel and the screen edge. The window used to be a
+    // full panel-width wider to give the slide somewhere to come from,
+    // which left ~400px of transparent window that swallowed clicks
+    // instead of dismissing through the focus grab.
+    readonly property int panelMargin: 18
+    // How far the entrance overshoot reaches past the panel's resting bounds.
+    // The 18px margin already leaves the window room for it; what needs it is
+    // the mask/blur region below, which is sized from the unscaled panel.
+    readonly property int overshootRoom: Math.ceil(Math.max(panelWidth, panelHeight) * Tokens.modalOvershootRoom / 2)
     readonly property real contentOpacity: open ? 1 : 0
     readonly property color panelBackgroundColor: backgroundColor
     readonly property color panelBackgroundAltColor: backgroundColorAlt
@@ -121,8 +128,6 @@ PopupWindow {
             closePanel();
             return ;
         }
-        closeTimer.stop();
-        closing = false;
         open = true;
         refreshProcess.exec(["/usr/bin/bash", "-lc", "printf 'hyprland'"]);
         refreshCpu();
@@ -134,9 +139,7 @@ PopupWindow {
         if (!open)
             return ;
 
-        closing = true;
         open = false;
-        closeTimer.restart();
     }
 
     function runLaunchAction(item) {
@@ -301,31 +304,28 @@ PopupWindow {
     anchor.window: anchorWindow
     anchor.rect.x: anchorWindow && anchorWindow.screen ? anchorWindow.screen.width - implicitWidth : 0
     anchor.rect.y: 0
-    implicitWidth: panelWidth + slideOffset
+    implicitWidth: panelWidth + panelMargin * 2
     implicitHeight: anchorWindow && anchorWindow.screen ? anchorWindow.screen.height : 1080
     color: "transparent"
-    visible: open || closing
+    visible: open
+    // Both regions are built from panel.width/height, which `scale` does not
+    // change - so at the entrance overshoot the panel grows past its own mask
+    // and the border is sheared off. Inflated by the peak instead. The extra
+    // ring costs nothing at rest: the blur layer rule is alpha-masked
+    // (ignore_alpha 0.01) and there is nothing drawn out there.
     HyprlandWindow.visibleMask: Region {
-        x: Math.round(panel.x)
-        y: Math.round(panel.y)
-        width: Math.round(panel.width)
-        height: Math.round(panel.height)
+        x: Math.round(panel.x) - sidePanel.overshootRoom
+        y: Math.round(panel.y) - sidePanel.overshootRoom
+        width: Math.round(panel.width) + sidePanel.overshootRoom * 2
+        height: Math.round(panel.height) + sidePanel.overshootRoom * 2
         radius: sidePanel.barRadius
     }
     BackgroundEffect.blurRegion: Region {
-        x: Math.round(panel.x)
-        y: Math.round(panel.y)
-        width: Math.round(panel.width)
-        height: Math.round(panel.height)
+        x: Math.round(panel.x) - sidePanel.overshootRoom
+        y: Math.round(panel.y) - sidePanel.overshootRoom
+        width: Math.round(panel.width) + sidePanel.overshootRoom * 2
+        height: Math.round(panel.height) + sidePanel.overshootRoom * 2
         radius: sidePanel.barRadius
-    }
-
-    Timer {
-        id: closeTimer
-
-        interval: 220
-        repeat: false
-        onTriggered: sidePanel.closing = false
     }
 
     Timer {
@@ -407,18 +407,20 @@ PopupWindow {
 
             width: sidePanel.panelWidth
             height: Math.min(sidePanel.panelHeight, parent.height - 48)
-            x: sidePanel.open ? parent.width - width - 18 : parent.width + 12
+            x: sidePanel.panelMargin
             y: Math.round((parent.height - height) / 2)
             radius: sidePanel.barRadius
             color: sidePanel.panelBackgroundColor
             border.color: sidePanel.borderColor
             border.width: 2
             clip: true
+            opacity: sidePanel.contentOpacity
+            scale: sidePanel.open ? 1 : Tokens.scaleModalEnter
+            transformOrigin: Item.Center
 
             Item {
                 anchors.fill: parent
                 anchors.margins: Tokens.padPanel
-                opacity: sidePanel.contentOpacity
 
                 Item {
                     id: launchpad
@@ -508,31 +510,28 @@ PopupWindow {
                     visible: sidePanel.selectedLaunchPage === "connectivity"
                 }
 
-                // Render-thread Animator so the content fade can't lose frames
-                // to a busy GUI thread. The panel's x slide below stays a
-                // NumberAnimation: at 250ms it already has ~15 frames.
-                Behavior on opacity {
-                    OpacityAnimator {
-                        duration: sidePanel.open ? Tokens.durModalEnter : Tokens.durMedium
-                        easing.type: sidePanel.open ? Tokens.easeStandard : Tokens.easeExit
-                    }
-
-                }
-
             }
 
-            Behavior on x {
-                NumberAnimation {
-                    duration: sidePanel.open ? 250 : 180
-                    easing.type: sidePanel.open ? Easing.OutCubic : Easing.InCubic
-                }
-
-            }
-
+            // NumberAnimation, not *Animator: this is a PopupWindow, and on an
+            // xdg-popup surface the Animators snap instead of interpolating
+            // (measured 2026-09-01, see the same note in Settings.qml).
             Behavior on opacity {
                 NumberAnimation {
-                    duration: 140
-                    easing.type: Easing.OutCubic
+                    duration: sidePanel.open ? Tokens.durModalEnter : Tokens.durMedium
+                    easing.type: sidePanel.open ? Tokens.easeStandard : Tokens.easeExit
+                }
+
+            }
+
+            Behavior on scale {
+                NumberAnimation {
+                    // Unconditional: `visible: open` unmaps the surface the instant
+                    // the flag flips, so the exit branch was never drawn - and
+                    // binding easing to the same flag that drives scale is an
+                    // unordered race that can hand the entrance the exit curve.
+                    duration: Tokens.durModalEnter
+                    easing.type: Tokens.easeEmphasis
+                    easing.overshoot: Tokens.overshootModal
                 }
 
             }

@@ -113,6 +113,12 @@ PopupWindow {
 
     readonly property var dynamicAccentBaseOptions: ["#1F2A24", "#202A36", "#302638", "#382A24"]
 
+    // Half the room the entrance overshoot needs, in px. The panel is inset by
+    // this so that at the peak it grows out to exactly the window edge instead
+    // of being clipped by the Wayland surface, which would square off the
+    // rounded corners for those frames.
+    readonly property int overshootRoom: Math.ceil(Math.max(730, 640) * Tokens.modalOvershootRoom / 2)
+
     readonly property int headerHeight: 50
     readonly property int contentTopMargin: 72
     readonly property int railWidth: 48
@@ -729,11 +735,12 @@ PopupWindow {
         id: panel
 
         anchors.fill: parent
+        anchors.margins: settings.overshootRoom
         opacity: settings.contentOpacity
-        // Same 0.985 -> 1 pop as PowerLaunchpad/WorkspaceManager/
-        // PowerConfirmation, so the settings popup doesn't read as flatter
-        // than every other overlay in the shell.
-        scale: settings.open ? 1 : 0.985
+        // Same entrance as PowerLaunchpad/WorkspaceManager/PowerConfirmation,
+        // so the settings popup doesn't read as flatter than every other
+        // overlay in the shell.
+        scale: settings.open ? 1 : Tokens.scaleModalEnter
         radius: settings.barRadius
         color: settings.backgroundColor
         border.color: settings.borderColor
@@ -758,8 +765,13 @@ PopupWindow {
 
         Behavior on scale {
             NumberAnimation {
-                duration: settings.open ? Tokens.durModalEnter : Tokens.durMedium
-                easing.type: settings.open ? Tokens.easeStandard : Tokens.easeExit
+                // Unconditional: `visible: open` unmaps the surface the instant
+                // the flag flips, so the exit branch was never drawn - and
+                // binding easing to the same flag that drives scale is an
+                // unordered race that can hand the entrance the exit curve.
+                duration: Tokens.durModalEnter
+                easing.type: Tokens.easeEmphasis
+                easing.overshoot: Tokens.overshootModal
             }
         }
 

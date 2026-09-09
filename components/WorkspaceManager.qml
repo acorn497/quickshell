@@ -123,6 +123,12 @@ PopupWindow {
     readonly property int workspacePanelHeight: Math.min(desiredWorkspacePanelHeight, Math.max(1, Math.floor((popupHeight - 80) * 0.38)))
     readonly property int appMenuWidth: Math.min(desiredAppMenuWidth, Math.max(1, popupWidth - 32))
     readonly property int appMenuHeight: Math.min(desiredAppMenuHeight, Math.max(1, Math.floor(popupHeight - 24 - workspacePanelHeight * 0.92 - 22 - 24)))
+    // Half the room the entrance overshoot needs, in px. The panel is inset by
+    // this so that at the peak it grows out to exactly the window edge instead
+    // of being clipped by the Wayland surface, which would square off the
+    // rounded corners for those frames.
+    readonly property int overshootRoom: Math.ceil(Math.max(popupWidth, popupHeight) * Tokens.modalOvershootRoom / 2)
+
     readonly property color previewOverlayColor: Qt.rgba(0, 0, 0, previewCanvasOpacity / 100)
     // Aliases kept for the existing call sites; the motion scale itself lives in
     // Tokens, which shell.qml drives from the user's motionLevel setting.
@@ -1486,27 +1492,41 @@ PopupWindow {
         id: panel
 
         anchors.fill: parent
+        anchors.margins: manager.overshootRoom
         opacity: manager.contentOpacity
-        scale: manager.open ? 1 : 0.985
+        // The overlay's own entrance, on durModalEnter. Distinct from
+        // workspacePanel's scale below, which is a three-state property
+        // (entrance / resting / shrunk once the launcher is revealed) running
+        // on durFast and feeding appLauncher's y - that one keeps its own
+        // shallower travel.
+        scale: manager.open ? 1 : Tokens.scaleModalEnter
         transformOrigin: Item.Center
         color: "transparent"
         border.width: 0
         clip: true
 
-        // Render-thread Animators, so a busy GUI thread can't drop frames out
-        // of the entrance. Nothing reads panel.opacity/scale, so the Animators
-        // withholding intermediate values from the QML properties is fine.
+        // NumberAnimation, not *Animator. These were render-thread Animators
+        // for frame safety, but this is a PopupWindow: on an xdg-popup surface
+        // the Animators snap to the settled value instead of interpolating,
+        // because the render-thread node isn't ready when the surface maps
+        // (measured 2026-09-01 on Settings, same surface type). The Animator
+        // pattern is only correct on PowerLaunchpad, which is a PanelWindow.
         Behavior on opacity {
-            OpacityAnimator {
+            NumberAnimation {
                 duration: manager.open ? Tokens.durModalEnter : Tokens.durMedium
                 easing.type: manager.open ? Tokens.easeStandard : Tokens.easeExit
             }
         }
 
         Behavior on scale {
-            ScaleAnimator {
-                duration: manager.open ? Tokens.durModalEnter : Tokens.durMedium
-                easing.type: manager.open ? Tokens.easeStandard : Tokens.easeExit
+            NumberAnimation {
+                // Unconditional: `visible: open` unmaps the surface the instant
+                // the flag flips, so the exit branch was never drawn - and
+                // binding easing to the same flag that drives scale is an
+                // unordered race that can hand the entrance the exit curve.
+                duration: Tokens.durModalEnter
+                easing.type: Tokens.easeEmphasis
+                easing.overshoot: Tokens.overshootModal
             }
         }
 

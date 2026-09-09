@@ -29,7 +29,7 @@ PopupWindow {
     property bool muted: false
     property bool shown: false
     property real cardOpacity: 0
-    property real cardScale: 0.96
+    property real cardScale: Tokens.scaleModalEnter
 
     readonly property real targetBottomMargin: systemNotificationVisible ? bottomMargin + systemNotificationHeight + stackSpacing : bottomMargin
     property real animatedBottomMargin: targetBottomMargin
@@ -56,7 +56,7 @@ PopupWindow {
             return;
         }
         cardOpacity = 0;
-        cardScale = 0.96;
+        cardScale = Tokens.scaleModalEnter;
         introAnimation.start();
     }
 
@@ -107,8 +107,9 @@ PopupWindow {
     color: "transparent"
     visible: shown
 
+    // Stacking shuffle when a second toast replaces this one.
     Behavior on animatedBottomMargin {
-        NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+        NumberAnimation { duration: Tokens.durSlow; easing.type: Tokens.easeStandard }
     }
 
     mask: Region {
@@ -161,7 +162,7 @@ PopupWindow {
                 transformOrigin: Item.Center
 
                 Behavior on rotation {
-                    NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+                    NumberAnimation { duration: Tokens.durSlow; easing.type: Tokens.easeStandard }
                 }
             }
         }
@@ -237,7 +238,7 @@ PopupWindow {
                     color: toast.accentColor
 
                     Behavior on width {
-                        NumberAnimation { duration: 130; easing.type: Easing.OutCubic }
+                        NumberAnimation { duration: Tokens.durMedium; easing.type: Tokens.easeStandard }
                     }
                 }
             }
@@ -252,19 +253,26 @@ PopupWindow {
         onTriggered: fadeOutAnimation.start()
     }
 
+    // Was four hardcoded durations and a literal Easing.OutCubic, so this was
+    // the one popup whose motion ignored the Animation Speed setting entirely.
+    // The scale outlasts the fade on purpose: the card is up before it has
+    // finished settling, which is the same read as the modals' entrance.
     ParallelAnimation {
         id: introAnimation
 
-        NumberAnimation { target: toast; property: "cardOpacity"; to: 1; duration: 130; easing.type: Easing.OutCubic }
-        NumberAnimation { target: toast; property: "cardScale"; to: 1; duration: 170; easing.type: Easing.OutCubic }
+        NumberAnimation { target: toast; property: "cardOpacity"; to: 1; duration: Tokens.durMedium; easing.type: Tokens.easeStandard }
+        NumberAnimation { target: toast; property: "cardScale"; to: 1; duration: Tokens.durSlow; easing.type: Tokens.easeStandard }
         onFinished: hideTimer.restart()
     }
 
     ParallelAnimation {
         id: fadeOutAnimation
 
-        NumberAnimation { target: toast; property: "cardOpacity"; to: 0; duration: 170; easing.type: Easing.OutCubic }
-        NumberAnimation { target: toast; property: "cardScale"; to: 0.98; duration: 170; easing.type: Easing.OutCubic }
+        NumberAnimation { target: toast; property: "cardOpacity"; to: 0; duration: Tokens.durSlow; easing.type: Tokens.easeStandard }
+        // Unlike every other popup this one renders its own exit (`visible:
+        // shown`, cleared in onFinished), so the shrink is real and stays
+        // shallower than the entrance rather than mirroring it.
+        NumberAnimation { target: toast; property: "cardScale"; to: 0.98; duration: Tokens.durSlow; easing.type: Tokens.easeStandard }
         onFinished: {
             toast.shown = false;
             toast.subtitleText = "";
