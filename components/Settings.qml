@@ -469,10 +469,10 @@ PopupWindow {
 
         applyingBlurStrength = Math.max(0, Math.min(100, value));
         blurEnableTimer.stop();
-        // force_renderer_reload for the same reason as NightLightService's
-        // apply(): an hl.config change damages nothing, so the old blur stays
-        // on screen in whatever regions nothing else redraws.
-        blurDisableProcess.exec(["hyprctl", "eval", "hl.config({ decoration = { blur = { enabled = false } } }) hl.dsp.force_renderer_reload()"]);
+        // Through CompositorConfig, not a Process of its own: an hl.config
+        // change damages nothing, so without its damage window the old blur
+        // stays on screen wherever nothing else happens to redraw.
+        CompositorConfig.apply("hl.config({ decoration = { blur = { enabled = false } } })");
 
         if (applyingBlurStrength > 0)
             blurEnableTimer.restart();
@@ -656,18 +656,8 @@ PopupWindow {
         repeat: false
         onTriggered: {
             const size = Math.max(1, Math.round(2 + settings.applyingBlurStrength / 8));
-            const expression = "hl.config({ decoration = { blur = { size = " + size + ", enabled = true } } }) hl.dsp.force_renderer_reload()";
-
-            blurEnableProcess.exec(["hyprctl", "eval", expression]);
+            CompositorConfig.apply("hl.config({ decoration = { blur = { size = " + size + ", enabled = true } } })");
         }
-    }
-
-    Process {
-        id: blurDisableProcess
-    }
-
-    Process {
-        id: blurEnableProcess
     }
 
     Process {

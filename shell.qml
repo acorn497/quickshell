@@ -689,10 +689,9 @@ Scope {
     // gradient in look-and-feel.lua was the one surface the sampled palette
     // never reached. `hyprctl keyword` does not work against the native Lua
     // parser (it reports "keyword can't work with non-legacy parsers"), so the
-    // value goes in through hl.config, which is what a runtime edit of
-    // hyprland.lua would call anyway, plus the force_renderer_reload every
-    // pixel-affecting hl.config call in this shell needs (see the long note in
-    // NightLightService.apply).
+    // value goes in through CompositorConfig, which is where every
+    // pixel-affecting hl.config call in this shell goes (see the long note
+    // there).
     function applyWindowBorderAccent() {
         if (!dynamicAccentEnabled)
             return;
@@ -700,7 +699,7 @@ Scope {
         const active = colorHex(dynamicAccentColor).slice(1);
         const activeAlt = colorHex(dynamicAccentAltColor).slice(1);
         const inactive = colorHex(dynamicAccentNeutralColor).slice(1);
-        windowBorderProcess.exec(["hyprctl", "eval", "hl.config({ general = { col = { active_border = { colors = {\"rgba(" + active + "ee)\", \"rgba(" + activeAlt + "ee)\"}, angle = 45 }, inactive_border = \"rgba(" + inactive + "66)\" } } }) hl.dsp.force_renderer_reload()"]);
+        CompositorConfig.apply("hl.config({ general = { col = { active_border = { colors = {\"rgba(" + active + "ee)\", \"rgba(" + activeAlt + "ee)\"}, angle = 45 }, inactive_border = \"rgba(" + inactive + "66)\" } } })");
     }
 
     function setDynamicAccentMode(mode) {
