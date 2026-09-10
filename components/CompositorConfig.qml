@@ -72,25 +72,32 @@ Singleton {
     // fires a disable and an enable 70ms apart, and dropping either one leaves
     // the compositor disagreeing with the panel.
     property var pending: []
+    property var currentRequest: null
 
-    function apply(expression, holdMs) {
-        holdUntil = Math.max(holdUntil, Date.now() + (holdMs === undefined ? settleMs : holdMs));
-        pending.push(expression);
+    function apply(expression, holdMs, onApplied) {
+        pending.push({ expression: expression, holdMs: holdMs === undefined ? settleMs : holdMs, onApplied: onApplied });
         pump();
     }
 
     function pump() {
-        if (applyProcess.running || pending.length === 0)
+        if (applyProcess.running || restoreProcess.running || pending.length === 0)
             return ;
 
-        const expression = pending.shift();
-        applyProcess.exec(["hyprctl", "eval", "hl.config({ debug = { damage_tracking = 0, vfr = false } }) " + expression + " hl.dsp.force_renderer_reload()"]);
+        currentRequest = pending.shift();
+        applyProcess.exec(["hyprctl", "eval", "hl.config({ debug = { damage_tracking = 0, vfr = false } }) " + currentRequest.expression + " hl.dsp.force_renderer_reload()"]);
     }
 
     Process {
         id: applyProcess
 
-        onExited: root.pump()
+        onExited: (exitCode, exitStatus) => {
+            const request = root.currentRequest;
+            root.currentRequest = null;
+            root.holdUntil = Math.max(root.holdUntil, Date.now() + request.holdMs);
+            if (request.onApplied)
+                request.onApplied(exitCode === 0 && exitStatus === 0);
+            root.pump();
+        }
     }
 
     // Runs only while a hold is outstanding, so an idle shell polls nothing.
@@ -109,6 +116,7 @@ Singleton {
 
     Process {
         id: restoreProcess
+        onExited: root.pump()
     }
 
 }

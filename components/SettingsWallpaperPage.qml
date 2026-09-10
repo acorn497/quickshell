@@ -8,6 +8,31 @@ Column {
 
     spacing: Tokens.space3
 
+    Rectangle {
+        width: parent.width
+        height: Tokens.rowHeight
+        radius: Tokens.radiusCard
+        color: openPickerMouse.containsMouse ? wallpaperPage.settings.backgroundColorAlt : wallpaperPage.settings.cardColor
+        border.width: Tokens.borderThin
+        border.color: wallpaperPage.settings.softBorderColor
+
+        Text {
+            anchors.centerIn: parent
+            text: "Open wallpaper deck  ↗"
+            color: wallpaperPage.settings.textColor
+            font.family: wallpaperPage.settings.textFamily
+            font.pixelSize: Tokens.textBodyLarge
+        }
+
+        MouseArea {
+            id: openPickerMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: wallpaperPage.settings.wallpaperPickerRequested()
+        }
+    }
+
     SectionLabel {
         text: WallpaperService.viewMode === "favorites" ? "FAVORITES" : "BROWSE"
         textColor: wallpaperPage.settings.textColor

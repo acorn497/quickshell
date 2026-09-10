@@ -67,6 +67,8 @@ Scope {
     property string sidePanelWallpaperDir: "/usr/share/wallpapers"
     property string sidePanelWallpaperViewMode: "favorites"
     property var favoriteWallpapers: []
+    property var recentWallpapers: []
+    property var wallpaperCollections: []
     property bool preferencesReady: false
     property bool loadingPreferences: false
     property bool volumeOsdReady: false
@@ -147,6 +149,9 @@ Scope {
     // actions - two copies of this bookkeeping would drift the moment another
     // overlay is added.
     function closeOverlaysExcept(keep) {
+        if (keep !== "wallpaper")
+            wallpaperPicker.open = false;
+
         if (keep !== "settings" && settings.open)
             settings.closeSettings();
 
@@ -173,6 +178,11 @@ Scope {
     function toggleSettings() {
         closeOverlaysExcept("settings");
         settings.toggle();
+    }
+
+    function toggleWallpaperPicker() {
+        closeOverlaysExcept("wallpaper");
+        wallpaperPicker.open = !wallpaperPicker.open;
     }
 
     function toggleWorkspaceManager() {
@@ -429,6 +439,21 @@ Scope {
                     return typeof path === "string" && path.length > 0;
                 });
 
+            if (Array.isArray(data.recentWallpapers))
+                recentWallpapers = data.recentWallpapers.filter(function(path) {
+                    return typeof path === "string" && path.length > 0;
+                }).slice(0, 12);
+
+            if (Array.isArray(data.wallpaperCollections))
+                wallpaperCollections = data.wallpaperCollections.filter(function(collection) {
+                    return collection && typeof collection.name === "string" && collection.name.trim().length > 0 && Array.isArray(collection.paths);
+                }).map(function(collection) {
+                    return {
+                        "name": collection.name.trim(),
+                        "paths": collection.paths.filter(function(path) { return typeof path === "string" && path.length > 0; })
+                    };
+                });
+
             if (typeof data.blurStrength === "number")
                 blurStrength = clamp(Math.round(data.blurStrength), 0, 100);
 
@@ -602,7 +627,9 @@ Scope {
             "sidePanelWallpaperViewMode": sidePanelWallpaperViewMode,
             "weatherVideoModes": weatherVideoModes,
             "weatherVideoPaths": weatherVideoPaths,
-            "favoriteWallpapers": favoriteWallpapers
+            "favoriteWallpapers": favoriteWallpapers,
+            "recentWallpapers": recentWallpapers,
+            "wallpaperCollections": wallpaperCollections
         }, null, 2) + "\n");
     }
 
@@ -1063,6 +1090,13 @@ Scope {
 
     GlobalShortcut {
         appid: "quickshell"
+        name: "wallpaper"
+        description: "Toggle floating wallpaper deck"
+        onPressed: root.toggleWallpaperPicker()
+    }
+
+    GlobalShortcut {
+        appid: "quickshell"
         name: "power-launchpad"
         description: "Toggle power launchpad"
         onPressed: root.togglePowerLaunchpad()
@@ -1073,6 +1107,7 @@ Scope {
         name: "side-panel"
         description: "Toggle side panel"
         onPressed: {
+            root.closeOverlaysExcept("side-panel");
             if (workspaceManager.open)
                 workspaceManager.closeManager();
 
@@ -1286,6 +1321,8 @@ Scope {
 
     Settings {
         id: settings
+
+        onWallpaperPickerRequested: root.toggleWallpaperPicker()
 
         anchorWindow: center
         backgroundColor: theme.backgroundLevelAColor
@@ -1552,6 +1589,18 @@ Scope {
         value: root.favoriteWallpapers
     }
 
+    Binding {
+        target: WallpaperService
+        property: "recent"
+        value: root.recentWallpapers
+    }
+
+    Binding {
+        target: WallpaperService
+        property: "collections"
+        value: root.wallpaperCollections
+    }
+
     Process {
         id: windowBorderProcess
     }
@@ -1565,6 +1614,14 @@ Scope {
 
         function onFavoritesEdited(paths) {
             root.setFavoriteWallpapers(paths);
+        }
+
+        function onRecentEdited(paths) {
+            root.recentWallpapers = paths;
+        }
+
+        function onCollectionsEdited(value) {
+            root.wallpaperCollections = value;
         }
 
         // `dir` and `viewMode` are driven by the browser itself, so they are
@@ -1747,6 +1804,23 @@ Scope {
                 root.suspendSystem();
             }
         }
+    }
+
+    WallpaperPicker {
+        id: wallpaperPicker
+
+        screen: center.screen
+
+        backgroundColor: theme.backgroundLevelAColor
+        cardColor: theme.backgroundLevelBColor
+        borderColor: theme.borderColor
+        textColor: theme.textColor
+        mutedTextColor: theme.mutedTextColor
+        accentColor: theme.accentColor
+        textFamily: theme.fontFamily
+        titleFamily: theme.titleFamily
+        currentPath: root.lastWallpaperPath
+        onEnglishInputFocusChanged: function(focused) { root.setQuickshellInputFocused(focused); }
     }
 
     LockScreen {

@@ -108,6 +108,20 @@ Singleton {
     readonly property int borderThin: 1
     readonly property int borderThick: 2
 
+    // Floating wallpaper deck; the full-screen surface stays fixed in size.
+    readonly property int wallpaperCardWidth: 440
+    readonly property real wallpaperCardAspect: 16 / 10
+    readonly property real wallpaperCardStep: 0.48
+    readonly property real wallpaperCardShrink: 0.12
+    readonly property int wallpaperCardAngle: 8
+    readonly property int wallpaperCardDrop: 24
+    readonly property int wallpaperDeckBottom: 112
+    readonly property int wallpaperThumbWidth: 180
+    readonly property int wallpaperFolderHeight: 156
+    readonly property int wallpaperWheelThreshold: 60
+    readonly property int wallpaperSelectedLift: 18
+    readonly property int wallpaperInfoWidth: 520
+
     // ---- Control center (expanded CenterBar) body ---------------------------
     // CPU/MEM CircularGauge footprint and the volume/brightness vertical
     // slider track, named here so the layout's density can be retuned in one
@@ -145,6 +159,8 @@ Singleton {
     readonly property int durMedium: motionLevel === "fast" ? 75 : motionLevel === "calm" ? 150 : 115
     readonly property int durSlow: motionLevel === "fast" ? 120 : motionLevel === "calm" ? 220 : 170
     readonly property int durFade: motionLevel === "fast" ? 60 : motionLevel === "calm" ? 120 : 95
+    readonly property int durNightLight: 600
+    readonly property int nightLightFrameInterval: 32
 
     // Overlay entrance (PowerLaunchpad / WorkspaceManager / Settings / SidePanel
     // content). Deliberately longer than durMedium: at 60Hz a 115ms entrance is

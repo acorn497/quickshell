@@ -4,10 +4,10 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 
-// The wallpaper library: directory browsing, favourites, the accent palette
-// preview each thumbnail shows, and applying a pick through awww.
+// The wallpaper library: directory browsing, favourites, recent picks,
+// collections, the accent palette preview, and applying a pick through awww.
 //
-// `dir`, `viewMode` and `favorites` are persisted by shell.qml. It restores
+// `dir`, `viewMode`, `favorites`, `recent` and `collections` are persisted by shell.qml. It restores
 // them once when settings load and then only listens - binding them here
 // would fight loadDir(), which writes `dir` itself. Everything the service
 // wants changed it asks for by signal instead of writing back.
@@ -24,6 +24,8 @@ Singleton {
     // `favorites` property below, and declaring it is a load-time error.
     signal applied(string path)
     signal favoritesEdited(var paths)
+    signal recentEdited(var paths)
+    signal collectionsEdited(var value)
 
     readonly property string rootDir: "/usr/share/wallpapers"
     property string dir: rootDir
@@ -31,6 +33,10 @@ Singleton {
     property string status: "Wallpaper"
     property string viewMode: "favorites"
     property var favorites: []
+    property var recent: []
+    property var collections: []
+    property string collectionName: ""
+    property var dimensions: ({})
 
     // Owned by Settings/shell.qml, pushed in with Binding.
     property string accentMode: "tonal"
@@ -91,8 +97,35 @@ Singleton {
         });
     }
 
+    function recentEntries() {
+        return (recent || []).map(function(path) {
+            return entryForPath(path);
+        });
+    }
+
+    function collectionNames() {
+        return (collections || []).map(function(collection) {
+            return collection.name;
+        });
+    }
+
+    function collectionEntries() {
+        const collection = (collections || []).find(function(item) {
+            return item.name === collectionName;
+        });
+        return collection ? (collection.paths || []).map(function(path) {
+            return entryForPath(path);
+        }) : [];
+    }
+
     function listModel() {
-        return viewMode === "favorites" ? favoriteEntries() : entries;
+        if (viewMode === "favorites")
+            return favoriteEntries();
+        if (viewMode === "recent")
+            return recentEntries();
+        if (viewMode === "collections")
+            return collectionEntries();
+        return entries;
     }
 
     function isFavorite(path) {
@@ -116,6 +149,73 @@ Singleton {
             next.unshift(path);
 
         favoritesEdited(next);
+    }
+
+    function addRecent(path) {
+        const next = (recent || []).filter(function(item) { return item !== path; });
+        next.unshift(path);
+        recentEdited(next.slice(0, 12));
+    }
+
+    function previousPath() {
+        return recent && recent.length > 1 ? recent[1] : "";
+    }
+
+    function createCollection(name) {
+        const cleanName = (name || "").trim();
+        if (cleanName.length === 0 || collectionNames().indexOf(cleanName) >= 0)
+            return false;
+        const next = (collections || []).slice();
+        next.push({ "name": cleanName, "paths": [] });
+        collectionsEdited(next);
+        collectionName = cleanName;
+        return true;
+    }
+
+    function toggleCollectionPath(name, path) {
+        if (!name || !path)
+            return;
+        const next = (collections || []).map(function(collection) {
+            if (collection.name !== name)
+                return { "name": collection.name, "paths": (collection.paths || []).slice() };
+            const paths = (collection.paths || []).slice();
+            const index = paths.indexOf(path);
+            if (index >= 0)
+                paths.splice(index, 1);
+            else
+                paths.unshift(path);
+            return { "name": collection.name, "paths": paths };
+        });
+        collectionsEdited(next);
+    }
+
+    function inCollection(name, path) {
+        const collection = (collections || []).find(function(item) { return item.name === name; });
+        return !!collection && (collection.paths || []).indexOf(path) >= 0;
+    }
+
+    function dimensionFor(path) {
+        return dimensions && dimensions[path] ? dimensions[path] : {};
+    }
+
+    function aspectFor(path) {
+        const size = dimensionFor(path);
+        if (!size.width || !size.height)
+            return "unknown";
+        const ratio = size.width / size.height;
+        if (ratio >= 1.15)
+            return "landscape";
+        if (ratio <= 0.87)
+            return "portrait";
+        return "square";
+    }
+
+    function setDimension(path, width, height) {
+        if (!path || width <= 0 || height <= 0)
+            return;
+        const next = Object.assign({}, dimensions);
+        next[path] = { "width": width, "height": height };
+        dimensions = next;
     }
 
     function nameFor(path) {
@@ -232,6 +332,7 @@ Singleton {
             return ;
 
         status = nameFor(path);
+        addRecent(path);
         applied(path);
         const type = transitionType.length > 0 ? transitionType : "fade";
         const duration = Math.max(0, Math.min(5, Number(transitionDuration) || 0.7));

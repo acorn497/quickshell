@@ -9,6 +9,7 @@ PopupWindow {
     id: settings
 
     signal themeSelected(string themeName)
+    signal wallpaperPickerRequested()
     signal dynamicAccentSelected(bool enabled)
     signal dynamicAccentResampleRequested()
     signal dynamicAccentModeSelected(string mode)
