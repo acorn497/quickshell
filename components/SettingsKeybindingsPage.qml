@@ -265,7 +265,7 @@ Item {
         id: content
         width: parent.width
         spacing: Tokens.space3
-        visible: settings.selectedSettingsTab === 4
+        visible: settings.selectedSettingsTab === 3
 
         SectionLabel {
             text: "Keyboard"

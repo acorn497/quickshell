@@ -1,35 +1,163 @@
 import QtQuick
 import Qt5Compat.GraphicalEffects
+import Quickshell
 import Quickshell.Services.Pipewire
+import "controlcenter"
 
 // Body of the expanded control center: the area below CenterBar's header
 // row (that row fades out while open and this reclaims its 44px, see
-// CenterBar.qml). Three columns, sized as fractions of the approved mockup
-// (190:270:164 out of 624 content px) rather than fixed pixels so it
-// reflows when maxExpandedWidth shrinks on a smaller monitor.
+// CenterBar.qml). A vertical icon rail (Overview/Notifications/Wi-Fi/
+// Bluetooth/Volume) sits on the left edge; "Overview" is the original
+// three-column dashboard (sized as fractions of the approved mockup,
+// 190:270:164 out of 624 content px, so it reflows when maxExpandedWidth -
+// or now, the rail - shrinks the width available to it) and the other four
+// are the former side panel's pages, ported into components/controlcenter/
+// - the side panel itself no longer exists.
 //
 // System metrics (CPU/memory/brightness) and Pipewire volume are Quickshell
-// singletons/services read directly here - only sidePanel-sourced data
-// (weather, Wi-Fi/Bluetooth status, per-instance state) comes in as
-// properties threaded through CenterBar, since sidePanel is a specific
-// instance rather than a globally reachable singleton.
+// singletons/services read directly here - only per-instance data (weather,
+// Wi-Fi/Bluetooth status) comes in as properties threaded through CenterBar.
+// The ported pages read `host.*` for theme colors and a few shared
+// functions (see the panelXxx aliases and clamp01/nodeTitle/etc. below) -
+// that property is named `host` in those files because they used to be
+// handed the side panel's own PopupWindow instead of this Item.
 Item {
     id: controlCenter
 
     property color backgroundColor: "#80202A20"
+    property color backgroundColorAlt: "#3A596756"
     property color borderColor: "#33FFFFFF"
     property color softBorderColor: "#22FFFFFF"
     property color textColor: "#E7ECD8"
     property color mutedTextColor: "#A7B49F"
     property color accentColor: "#8FEA63"
+    property color accentTintColor: "#8FEA63"
     property color secondaryAccentColor: "#78E6B0"
     property color tertiaryAccentColor: "#D7A6FF"
     property color cardColor: "#2F596351"
+    property color mutedCardColor: "#283F4A3F"
     property color activeFillColor: "#52D8E7B0"
     property color offFillColor: "#28FFFFFF"
     property color warningColor: "#F26D6D"
     property string textFamily: "SF Pro Text"
     property string titleFamily: "Google Sans"
+
+    // Compatibility surface for the ported controlcenter/*.qml pages, which
+    // still expect the property names the old side panel exposed under
+    // these exact names. Aliasing rather than renaming their call sites
+    // keeps those files an near-verbatim port instead of a rewrite.
+    readonly property color panelBackgroundColor: backgroundColor
+    readonly property color panelBackgroundAltColor: backgroundColorAlt
+    readonly property color panelCardColor: cardColor
+    readonly property color panelMutedCardColor: mutedCardColor
+    readonly property color panelActiveFillColor: activeFillColor
+    readonly property color panelActiveBorderColor: borderColor
+    readonly property color panelOffFillColor: offFillColor
+
+    // Which tab is showing. Owned by CenterBar (like controlCenterOpen) and
+    // threaded down here, since it also drives the panel's own expanded
+    // height (see expandedHeight in CenterBar.qml) - this Item only reads
+    // it and requests changes via tabRequested, it never assigns it
+    // directly (that would sever the binding CenterBar sets up).
+    property string activeTab: "overview"
+    // Which half of the "connectivity" tab is showing, "wifi" or
+    // "bluetooth". Same ownership rule as activeTab.
+    property string connectivityMode: "wifi"
+
+    signal tabRequested(string tab, string mode)
+    // Raised while the Wi-Fi password field has focus, so shell.qml can
+    // force English input for the duration (mirrors Settings/WallpaperPicker/
+    // LockScreen's identically-named signal).
+    signal englishInputFocusChanged(bool focused)
+
+    function clamp01(value) {
+        return Math.max(0, Math.min(1, value));
+    }
+
+    function nodeTitle(node) {
+        if (!node)
+            return "Unavailable";
+
+        if (node.description && node.description.length > 0)
+            return node.description;
+
+        if (node.nickname && node.nickname.length > 0)
+            return node.nickname;
+
+        if (node.name && node.name.length > 0)
+            return node.name;
+
+        return "Audio";
+    }
+
+    function setNodeVolume(node, value) {
+        if (!node || !node.audio)
+            return;
+
+        node.audio.volume = clamp01(value);
+    }
+
+    function toggleNodeMute(node) {
+        if (!node || !node.audio)
+            return;
+
+        node.audio.muted = !node.audio.muted;
+    }
+
+    // Called by the ported pages instead of closing a popup - there is
+    // nothing to close, so "back" just means switching back to Overview.
+    function closeLaunchPage() {
+        controlCenter.tabRequested("overview", "");
+    }
+
+    function closeConnectivityManager() {
+        ConnectivityService.actionStatus = "";
+        ConnectivityService.closeWifiPasswordPrompt();
+        controlCenter.tabRequested("overview", "");
+    }
+
+    // Forces an immediate refresh the instant the connectivity tab becomes
+    // visible or its mode flips, same as the old side panel's
+    // openConnectivityManager() did on every rail click - the continuous
+    // scanning Bindings below only keep an already-open page fresh, they
+    // don't backfill the first read.
+    function refreshConnectivityMode() {
+        ConnectivityService.actionStatus = "";
+        ConnectivityService.closeWifiPasswordPrompt();
+        if (connectivityMode === "wifi")
+            ConnectivityService.refreshWifiNetworks(true);
+        else if (connectivityMode === "bluetooth") {
+            BluetoothService.startDiscovery();
+            BluetoothService.refreshDevices();
+        }
+    }
+
+    onActiveTabChanged: {
+        if (activeTab === "connectivity")
+            refreshConnectivityMode();
+    }
+    onConnectivityModeChanged: {
+        if (activeTab === "connectivity")
+            refreshConnectivityMode();
+    }
+
+    // Both scan gates. Bindings rather than imperative sets in the handlers
+    // above: `active` (the panel being open at all) also has to gate this,
+    // and a Binding covers every combination of active/activeTab/
+    // connectivityMode without a handler on each of the three.
+    Binding {
+        target: ConnectivityService
+        property: "scanning"
+        value: controlCenter.active && controlCenter.activeTab === "connectivity" && controlCenter.connectivityMode === "wifi"
+        restoreMode: Binding.RestoreNone
+    }
+
+    Binding {
+        target: BluetoothService
+        property: "scanning"
+        value: controlCenter.active && controlCenter.activeTab === "connectivity" && controlCenter.connectivityMode === "bluetooth"
+        restoreMode: Binding.RestoreNone
+    }
 
     property real batteryPercentage: 100
     property bool batteryCharging: false
@@ -53,8 +181,8 @@ Item {
 
     signal wifiToggleRequested()
     signal bluetoothToggleRequested()
-    signal lockRequested()
     signal powerRequested()
+    signal clipboardRequested()
 
     readonly property real leftColumnFraction: 190 / 624
     readonly property real rightColumnFraction: 164 / 624
@@ -73,6 +201,30 @@ Item {
     readonly property bool pwHasSink: pwSink && pwSink.audio
     readonly property real pwVolume: pwHasSink ? Math.max(0, Math.min(1, pwSink.audio.volume)) : 0
     readonly property bool pwMuted: pwHasSink && pwSink.audio.muted
+
+    // The volume keys play this sample from volume-step, so the slider should
+    // sound like the thing it stands in for. Stepped at the same 5% the key
+    // script moves in rather than fired per mouse event: a drag emits at the
+    // pointer's event rate, which would machine-gun the sample. The elapsed
+    // guard is what lets a fresh grab at the level it was left on still tick.
+    readonly property int volumeFeedbackSteps: 20
+    readonly property int volumeFeedbackGapMs: 400
+    property int lastVolumeFeedbackStep: -1
+    property real lastVolumeFeedbackAt: 0
+
+    function playVolumeFeedback(value) {
+        const step = Math.round(Math.max(0, Math.min(1, value)) * volumeFeedbackSteps);
+        const now = Date.now();
+        if (step === lastVolumeFeedbackStep && now - lastVolumeFeedbackAt < volumeFeedbackGapMs)
+            return;
+
+        lastVolumeFeedbackStep = step;
+        lastVolumeFeedbackAt = now;
+        Quickshell.execDetached(["/usr/bin/canberra-gtk-play",
+            "--file=/usr/share/sounds/ocean/stereo/audio-volume-change.oga",
+            "--description=Volume changed",
+            "--cache-control=permanent"]);
+    }
 
     function mixColor(a, b, t) {
         return Qt.rgba(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, 1);
@@ -116,11 +268,103 @@ Item {
         onTriggered: controlCenter.nowTime = new Date()
     }
 
+    // Vertical rail (same idea as the old side panel's launchpad rail) +
+    // the content area to its right. A rail spends width, not height, so
+    // it does not compete with bodyRow's own tuned vertical math at all -
+    // tabViewport gets the panel's full original height either way (see the
+    // note on Tokens.controlCenterHeight), and bodyRow's three columns
+    // reflow to the slightly narrower width the same way they already do on
+    // a smaller monitor (leftColumnFraction etc. are fractions of
+    // bodyRow.width, not fixed pixels).
+    Row {
+        id: contentRow
+
+        anchors.fill: parent
+        anchors.margins: Tokens.padPanel
+        spacing: Tokens.controlCenterRailGap
+
+        // Item, not a Column, so the tab list can anchor to the top while
+        // Power sits pinned to the bottom - same shape as the old side
+        // panel's own rail (tabs up top, launchpad button pinned to the
+        // bottom, see components/sidepanel history). Power lives here
+        // rather than in the QuickAction row now: it isn't a mode/session
+        // toggle like the four tiles down there, it opens an entirely
+        // different overlay (PowerLaunchpad), so it reads more like "leaving
+        // this panel" than "a setting inside it".
+        Item {
+            id: tabRail
+
+            width: Tokens.controlCenterRailWidth
+            height: parent.height
+
+            Column {
+                id: tabList
+
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                spacing: Tokens.space1
+
+                TabButton {
+                    iconName: "layout-grid"
+                    tooltipText: "Overview"
+                    selected: controlCenter.activeTab === "overview"
+                    onClicked: controlCenter.tabRequested("overview", "")
+                }
+
+                TabButton {
+                    iconName: "bell"
+                    tooltipText: "Notifications"
+                    selected: controlCenter.activeTab === "notifications"
+                    onClicked: controlCenter.tabRequested("notifications", "")
+                }
+
+                TabButton {
+                    iconName: "wifi"
+                    tooltipText: "Wi-Fi"
+                    selected: controlCenter.activeTab === "connectivity" && controlCenter.connectivityMode === "wifi"
+                    onClicked: controlCenter.tabRequested("connectivity", "wifi")
+                }
+
+                TabButton {
+                    iconName: "bluetooth"
+                    tooltipText: "Bluetooth"
+                    selected: controlCenter.activeTab === "connectivity" && controlCenter.connectivityMode === "bluetooth"
+                    onClicked: controlCenter.tabRequested("connectivity", "bluetooth")
+                }
+
+                TabButton {
+                    iconName: "volume-2"
+                    tooltipText: "Volume"
+                    selected: controlCenter.activeTab === "volume"
+                    onClicked: controlCenter.tabRequested("volume", "")
+                }
+            }
+
+            TabButton {
+                // No left/right anchors: IconButton (TabButton's base) sizes
+                // itself from buttonSize, which is Tokens.controlCenterRailWidth
+                // here - exactly tabRail's own width, same as how the tabList
+                // buttons above sit flush without needing anchors either.
+                anchors.bottom: parent.bottom
+                iconName: "power"
+                tooltipText: "Power"
+                selected: false
+                onClicked: controlCenter.powerRequested()
+            }
+        }
+
+        Item {
+            id: tabViewport
+
+            width: parent.width - tabRail.width - contentRow.spacing
+            height: parent.height
+
     Row {
         id: bodyRow
 
         anchors.fill: parent
-        anchors.margins: Tokens.padPanel
+        visible: controlCenter.activeTab === "overview"
         spacing: Tokens.space3
 
         // Not a plain Column: this column's content is shorter than the other
@@ -152,13 +396,14 @@ Item {
                 // Left-aligned like the cards below it, but indented. Flush
                 // against the column edge the 42px display font sits right on
                 // the panel's own gutter and reads as falling out of it; the
-                // cards below have padRow of their own before their text
-                // starts, so an unindented clock does not line up with
+                // cards below have padCard of their own before their text
+                // starts, so this uses the same inset - an unindented (or
+                // differently-indented) clock does not line up with
                 // anything either. The date takes the same indent so the two
                 // share a left edge.
                 Column {
                     anchors.left: parent.left
-                    anchors.leftMargin: Tokens.space4
+                    anchors.leftMargin: Tokens.padCard
                     spacing: -Tokens.space1
 
                     SlidingClock {
@@ -189,12 +434,15 @@ Item {
                     mutedTextColor: controlCenter.mutedTextColor
                     faintTextColor: controlCenter.faintTextColor
                     accentColor: controlCenter.accentColor
+                    accentTintColor: controlCenter.accentTintColor
                     hoverColor: controlCenter.offFillColor
                     textFamily: controlCenter.textFamily
                 }
             }
 
             Column {
+                id: leftColumnBottom
+
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
@@ -211,7 +459,7 @@ Item {
                 // that height.
                 SettingsCard {
                     width: parent.width
-                    height: weatherContent.height + Tokens.padRow * 2
+                    height: weatherContent.height + Tokens.padCard * 2
                     cardRadius: Tokens.radiusRow
                     fillColor: controlCenter.cardColor
                     strokeColor: controlCenter.softBorderColor
@@ -226,7 +474,7 @@ Item {
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.top: parent.top
-                        anchors.margins: Tokens.padRow
+                        anchors.margins: Tokens.padCard
                         spacing: Tokens.space2
 
                         SvgIcon {
@@ -283,7 +531,7 @@ Item {
                     // text, and a Column anchored to fill it stacks from the
                     // top - so the whole card read as top-jammed with a hole
                     // under it.
-                    height: sessionContent.height + Tokens.padRow * 2
+                    height: sessionContent.height + Tokens.padCard * 2
                     cardRadius: Tokens.radiusRow
                     fillColor: controlCenter.cardColor
                     strokeColor: controlCenter.softBorderColor
@@ -295,7 +543,7 @@ Item {
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.top: parent.top
-                        anchors.margins: Tokens.padRow
+                        anchors.margins: Tokens.padCard
                         spacing: Tokens.space0
 
                         Row {
@@ -341,8 +589,11 @@ Item {
                 // Deliberately not Wi-Fi/Bluetooth: those already have full
                 // toggle rows in the right column, and a second control for
                 // the same state is how a panel starts disagreeing with
-                // itself. Two modes with no other UI anywhere in the shell,
-                // then the two session actions.
+                // itself. Four modes/actions with no other quick UI anywhere
+                // in the shell. Lock and Power used to live here too; Lock
+                // was dropped (lock-screen is still reachable by its own
+                // GlobalShortcut) and Power moved to the rail's own bottom
+                // slot, next to the tabs rather than mixed in with these.
                 Row {
                     id: quickActions
 
@@ -374,16 +625,20 @@ Item {
                     }
 
                     QuickAction {
-                        iconName: "lock"
-                        tooltipText: "Lock"
-                        onActivated: controlCenter.lockRequested()
+                        iconName: PowerProfileService.icon
+                        tooltipText: PowerProfileService.available ? "Power Profile · " + PowerProfileService.label : "Power Profile"
+                        // "balanced" is the neutral default - only a mode
+                        // the user actually chose lights the tile up, same
+                        // as DND/Night Light only lighting up when turned on.
+                        active: PowerProfileService.available && PowerProfileService.profile !== "balanced"
+                        activeColor: controlCenter.stateColor
+                        onActivated: PowerProfileService.cycle()
                     }
 
                     QuickAction {
-                        iconName: "power"
-                        tooltipText: "Power"
-                        danger: true
-                        onActivated: controlCenter.powerRequested()
+                        iconName: "layers"
+                        tooltipText: "Clipboard"
+                        onActivated: controlCenter.clipboardRequested()
                     }
                 }
             }
@@ -408,24 +663,29 @@ Item {
                 anchors.top: parent.top
                 spacing: Tokens.space3
 
-                SectionLabel {
-                    text: "SYSTEM"
-                    textColor: controlCenter.mutedTextColor
-                    textFamily: controlCenter.textFamily
-                }
-
+                // No "SYSTEM" label above the gauges - CPU/MEM/DISK/NET are
+                // each already labelled individually, so a group heading
+                // above them said nothing a first glance wouldn't already
+                // tell you (removed at the user's request, 2026-09-18).
                 Row {
+                    id: gaugesRow
+
                     anchors.horizontalCenter: parent.horizontalCenter
-                    spacing: Tokens.space5
+                    // Tightened from space5 so the bigger gauges (see the
+                    // note on Tokens.gaugeDiameter) still fit centerColumn's
+                    // width.
+                    spacing: Tokens.space3
 
                     CircularGauge {
                         label: "CPU"
                         majorValue: SystemMetrics.cpuTemp
                         majorMax: 100
                         majorSuffix: "°"
+                        majorArcLabel: "TEMP"
                         minorValue: SystemMetrics.cpuLoad * 100
                         minorMax: 100
                         minorSuffix: "%"
+                        minorArcLabel: "USAGE"
                         available: SystemMetrics.cpuAvailable
                         diameter: Tokens.gaugeDiameter
                         majorColor: controlCenter.tertiaryAccentColor
@@ -442,9 +702,11 @@ Item {
                         majorValue: SystemMetrics.memoryUsed * 100
                         majorMax: 100
                         majorSuffix: "%"
+                        majorArcLabel: "RAM"
                         minorValue: SystemMetrics.swapUsed * 100
                         minorMax: 100
                         minorSuffix: "%"
+                        minorArcLabel: "SWAP"
                         available: SystemMetrics.memoryAvailable
                         diameter: Tokens.gaugeDiameter
                         majorColor: controlCenter.accentColor
@@ -488,25 +750,30 @@ Item {
                 }
             }
 
-            // Stretched to the baseline for the same reason as the right
-            // column's slider card: this column's content is fixed except for
-            // the player, so the leftover lands here instead of hanging under
-            // it as a gap. The player is also the one thing here that takes
-            // extra height for free - it just uncrops more of the vinyl.
+            // Share the slider card's baseline; the player keeps its track
+            // details at the top and transport controls at the bottom.
             MediaLpPanel {
+                id: mediaLpPanel
+
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 anchors.top: systemGroup.bottom
-                anchors.topMargin: Tokens.space4
+                // Unified with every other card-to-card gap in this panel
+                // (space3/12) rather than the wider space4 this used to
+                // mark as a group boundary with.
+                anchors.topMargin: Tokens.space3
                 player: controlCenter.mprisPlayer
+                active: controlCenter.active
                 textColor: controlCenter.textColor
                 mutedTextColor: controlCenter.mutedTextColor
                 accentColor: controlCenter.accentColor
+                accentTintColor: controlCenter.accentTintColor
                 softBorderColor: controlCenter.softBorderColor
                 cardColor: controlCenter.cardColor
                 textFamily: controlCenter.textFamily
                 playerTargetMode: PlayerTargetService.mode
+                lyricsEnabled: true
                 onPlayerTargetToggled: PlayerTargetService.cycle()
             }
         }
@@ -539,10 +806,13 @@ Item {
                         anchors.left: parent.left
                         y: (Tokens.controlLarge - height) / 2
                         active: controlCenter.vpnActive
+                        showInactive: true
                         stateColor: controlCenter.stateColor
                         mutedTextColor: controlCenter.mutedTextColor
                         textColor: controlCenter.textColor
                         textFamily: controlCenter.textFamily
+                        tooltipBackgroundColor: controlCenter.backgroundColor
+                        tooltipBorderColor: controlCenter.borderColor
                     }
 
                     BatteryGauge {
@@ -552,6 +822,7 @@ Item {
                         y: (Tokens.controlLarge - height) / 2
                         percentage: controlCenter.batteryPercentage
                         charging: controlCenter.batteryCharging
+                        timeText: controlCenter.batteryTimeText
                         textColor: controlCenter.textColor
                         mutedTextColor: controlCenter.mutedTextColor
                         warningColor: controlCenter.warningColor
@@ -565,12 +836,11 @@ Item {
                         anchors.right: parent.right
                         anchors.top: batteryChip.bottom
                         anchors.topMargin: Tokens.space0
-                        text: controlCenter.batteryTimeText
-                        color: controlCenter.faintTextColor
+                        text: controlCenter.batteryCharging ? "Charging" : controlCenter.batteryTimeText.length > 0 ? controlCenter.batteryTimeText : "On battery"
+                        color: batteryChip.lowBattery ? controlCenter.warningColor : controlCenter.faintTextColor
                         font.family: controlCenter.textFamily
                         font.pixelSize: Tokens.textCaption
                         font.weight: Tokens.weightBody
-                        visible: text.length > 0
                     }
                 }
 
@@ -615,7 +885,11 @@ Item {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 anchors.top: rightColumnTop.bottom
-                anchors.topMargin: Tokens.space4
+                // Same space3 gap as every other card boundary in this
+                // panel now - the extra breathing room around the sliders
+                // lives in their own padCard inset below instead (was
+                // padRow), not in a wider gap above the card.
+                anchors.topMargin: Tokens.space3
                 cardRadius: Tokens.radiusRow
                 fillColor: controlCenter.cardColor
                 strokeColor: controlCenter.softBorderColor
@@ -629,8 +903,8 @@ Item {
                     spacing: Tokens.space5
 
                     VerticalSlider {
-                        availableHeight: sliderCard.height - Tokens.padRow * 2
-                        iconName: controlCenter.pwMuted ? "volume-x" : "volume-2"
+                        availableHeight: sliderCard.height - Tokens.padCard * 2
+                        iconName: AudioIcons.forLevel(controlCenter.pwVolume, controlCenter.pwMuted)
                         value: controlCenter.pwVolume
                         muted: controlCenter.pwMuted
                         fillColor: controlCenter.accentColor
@@ -639,8 +913,11 @@ Item {
                         textFamily: controlCenter.textFamily
                         interactive: controlCenter.pwHasSink
                         onMoved: function(v) {
-                            if (controlCenter.pwHasSink)
-                                controlCenter.pwSink.audio.volume = v;
+                            if (!controlCenter.pwHasSink)
+                                return;
+
+                            controlCenter.pwSink.audio.volume = v;
+                            controlCenter.playVolumeFeedback(v);
                         }
                     }
 
@@ -650,7 +927,7 @@ Item {
                     // by hue. tertiaryAccentColor stays reserved for gauge
                     // temperature instead of doing double duty here.
                     VerticalSlider {
-                        availableHeight: sliderCard.height - Tokens.padRow * 2
+                        availableHeight: sliderCard.height - Tokens.padCard * 2
                         iconName: "sun"
                         value: SystemMetrics.brightness
                         fillColor: controlCenter.accentColor
@@ -665,6 +942,56 @@ Item {
                 }
             }
         }
+    }
+
+            ControlCenterNotificationsPage {
+                anchors.fill: parent
+                visible: controlCenter.activeTab === "notifications"
+                host: controlCenter
+                notifications: NotificationService.tracked
+            }
+
+            ControlCenterConnectivityPage {
+                anchors.fill: parent
+                visible: controlCenter.activeTab === "connectivity"
+                host: controlCenter
+            }
+
+            ControlCenterVolumePage {
+                anchors.fill: parent
+                visible: controlCenter.activeTab === "volume"
+                host: controlCenter
+            }
+        }
+    }
+
+    // Icon-only square button, tooltip carries the label - same convention
+    // as the old side panel's rail (RailIconButton), which this vertical
+    // rail is a direct descendant of. A rail spends width, not height, so
+    // it leaves the panel's original height untouched (see the note on
+    // Tokens.controlCenterHeight) - the reason it is vertical at all rather
+    // than a horizontal bar above bodyRow, which would have needed either
+    // growing the panel or compressing bodyRow's own tuned column math.
+    component TabButton: IconButton {
+        buttonSize: Tokens.controlCenterRailWidth
+        cornerRadius: Tokens.radiusChip
+        iconSize: Tokens.iconMedium
+        backgroundColor: "transparent"
+        hoverColor: controlCenter.cardColor
+        pressedColor: controlCenter.backgroundColorAlt
+        selectedColor: controlCenter.activeFillColor
+        selectedBorderColor: controlCenter.panelActiveBorderColor
+        selectedBorderWidth: Tokens.borderThin
+        iconColor: controlCenter.mutedTextColor
+        selectedIconColor: controlCenter.textColor
+        // "right": the rail is the panel's left edge, so a tooltip opening
+        // left would render off the panel (or off the monitor with a wide
+        // enough label).
+        tooltipDirection: "right"
+        tooltipBackgroundColor: controlCenter.backgroundColor
+        tooltipBorderColor: controlCenter.borderColor
+        tooltipTextColor: controlCenter.textColor
+        tooltipTextFamily: controlCenter.textFamily
     }
 
     // Read-only-looking but clickable row: icon badge + title/status. The
@@ -689,7 +1016,11 @@ Item {
 
         signal toggled()
 
-        height: Tokens.rowHeight
+        // Slightly shorter than Tokens.rowHeight (58) on purpose: the two
+        // toggle rows were reading as heavier than the slider card beside
+        // them, and the height freed up here becomes breathing room around
+        // the sliders below instead (see sliderCard's own margin/padding).
+        height: 50
         cardRadius: Tokens.radiusRow
         fillColor: toggleMouse.pressed ? Qt.darker(theme.cardColor, 1.08) : toggleMouse.containsMouse ? Qt.lighter(theme.cardColor, 1.12) : theme.cardColor
         strokeColor: toggleMouse.containsMouse ? theme.stateColor : theme.softBorderColor
@@ -705,7 +1036,7 @@ Item {
 
         Item {
             anchors.fill: parent
-            anchors.margins: Tokens.padRow
+            anchors.margins: Tokens.padCard
 
             Rectangle {
                 id: toggleBadge
@@ -795,6 +1126,11 @@ Item {
         signal activated()
 
         readonly property color restFillColor: active ? Qt.rgba(activeColor.r, activeColor.g, activeColor.b, 0.22) : controlCenter.cardColor
+        // Lifted ~12% over plain textColor: these four are the only controls
+        // on the panel with nothing but an icon to say what they do (no
+        // label), so the glyph itself needs to read as "this is a control"
+        // rather than blend in at the same weight as descriptive text.
+        readonly property color restIconColor: Qt.lighter(controlCenter.textColor, 1.12)
 
         width: quickActions.tileSize
         height: quickActions.tileSize
@@ -817,7 +1153,7 @@ Item {
             iconSize: Tokens.iconMedium
             // Danger only colours on hover: a permanently red power button
             // would be the loudest thing in a panel full of quiet cards.
-            iconColor: quickAction.danger && quickActionMouse.containsMouse ? controlCenter.warningColor : quickAction.active ? quickAction.activeColor : controlCenter.textColor
+            iconColor: quickAction.danger && quickActionMouse.containsMouse ? controlCenter.warningColor : quickAction.active ? quickAction.activeColor : quickAction.restIconColor
         }
 
         MinimalTooltip {

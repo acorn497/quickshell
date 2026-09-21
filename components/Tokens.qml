@@ -97,16 +97,40 @@ Singleton {
     // sliders), so above their floors they absorb whatever is left over rather
     // than constraining this.
     readonly property int controlCenterWidth: 676
+    // The panel's one fixed height, same for every tab (Overview/
+    // Notifications/Connectivity/Volume) - it does not resize on tab switch.
+    // Unchanged from before tabs existed: content (394) + padPanel*2 (28).
+    // The tab rail (controlCenterRailWidth/Gap below) is vertical and spends
+    // width, not height, so bodyRow's tuned column math above never had to
+    // be touched - see the note at the top of ControlCenter.qml's contentRow.
     readonly property int controlCenterHeight: 422
-    readonly property int backButtonHeight: 36
-    readonly property int backButtonWidth: 112
+    // Vertical rail on the panel's left edge (icon-only buttons, same
+    // convention as the old side panel's launchpad rail) that switches
+    // between Overview and the three ported pages. Width + the gap before
+    // bodyRow/the pages is subtracted from bodyRow.width the same way the
+    // side panel's own rail width used to be - the three columns reflow to
+    // it via their existing fractions rather than needing new math.
+    readonly property int controlCenterRailWidth: controlSmall
+    // space3, matching bodyRow's own inter-column gap - every structural
+    // gap in the panel is the same 12px now.
+    readonly property int controlCenterRailGap: space3
     readonly property int pageHeaderHeight: 82
-    // Distance from the top of a side-panel page to the top of its content
-    // card: back button + gap + header + gap.
-    readonly property int pageContentTop: backButtonHeight + space3 + pageHeaderHeight + space3
 
     readonly property int borderThin: 1
     readonly property int borderThick: 2
+
+    readonly property int notificationCompactWidth: 360
+    readonly property int notificationExpandedWidth: 400
+    readonly property int notificationMaximumWidth: 600
+    readonly property int notificationCompactHeight: 48
+    readonly property int notificationExpandedHeight: 168
+    readonly property int notificationPreviewSize: 32
+    readonly property int notificationExpandedPreviewSize: 56
+    // Max width a non-square preview may widen to (height stays capped at the
+    // sizes above) so a landscape image gets real width instead of a
+    // letterboxed square, without the compact/expanded card growing unbounded.
+    readonly property int notificationPreviewMaxWidth: 96
+    readonly property int notificationExpandedPreviewMaxWidth: 168
 
     // Floating wallpaper deck; the full-screen surface stays fixed in size.
     readonly property int wallpaperCardWidth: 440
@@ -126,7 +150,18 @@ Singleton {
     // CPU/MEM CircularGauge footprint and the volume/brightness vertical
     // slider track, named here so the layout's density can be retuned in one
     // place instead of scattered literals across ControlCenter.qml.
-    readonly property int gaugeDiameter: 104
+    // Was 104. Grown as far as centerColumn's own width allows for the
+    // curved TEMP/USAGE/RAM/SWAP arc labels to have a thicker ring to sit
+    // in - measured live (2026-09-18): centerColumn.width is ~253.6px, and
+    // the gauge pair's Row spacing was tightened from space5 to space3 to
+    // buy a little more of that back (see the Row below). 118 leaves ~6px
+    // of slack at that width; going further would need to eat into
+    // leftColumnFraction/rightColumnFraction, not just this number - width,
+    // not the media panel's height, is what actually caps this. The height
+    // this adds is reclaimed for free from the media panel, which stretches
+    // to fill whatever centerColumn doesn't use (measured: 182px before,
+    // comfortably above its own ~128px floor either way).
+    readonly property int gaugeDiameter: 118
     // Wide enough to hold iconMedium inside the track's lower end and to be a
     // comfortable drag target - the icon used to sit under the track as a
     // caption, which let the track itself be a 26px ribbon.
@@ -139,6 +174,10 @@ Singleton {
     // Disk/network rolling graph. Short enough that the DISK and NET rows
     // together stay subordinate to the CPU/MEM gauges above them.
     readonly property int sparklineHeight: 22
+    readonly property int mediaSleeveSize: 80
+    readonly property int mediaRecordSize: 76
+    readonly property int mediaRecordRotationDuration: 10000
+    readonly property int mediaPanelHeight: 148
     // One week row of MiniCalendar, and the diameter of the marker behind
     // today. Not square with the cell: the grid is seven columns wide across
     // the left column (~26px each), and seven square rows of that would make
@@ -162,8 +201,8 @@ Singleton {
     readonly property int durNightLight: 600
     readonly property int nightLightFrameInterval: 32
 
-    // Overlay entrance (PowerLaunchpad / WorkspaceManager / Settings / SidePanel
-    // content). Deliberately longer than durMedium: at 60Hz a 115ms entrance is
+    // Overlay entrance (PowerLaunchpad / WorkspaceManager / Settings / Control
+    // Center content). Deliberately longer than durMedium: at 60Hz a 115ms entrance is
     // only ~7 rendered frames, so a single dropped frame — measured at roughly
     // 2/sec while other GPU clients are busy — swallows ~14% of the animation
     // and reads as a visible stutter. ~210ms gives it 12-13 frames of headroom.

@@ -65,6 +65,29 @@ PanelWindow {
         picker.select(Math.floor(Math.random() * images.length));
     }
 
+    function selectTopMode(index) {
+        if (index === 0) {
+            WallpaperService.viewMode = "explore";
+            WallpaperService.loadDir(WallpaperService.dir);
+        } else if (index === 1) {
+            WallpaperService.viewMode = "favorites";
+        } else if (index === 2) {
+            WallpaperService.viewMode = "recent";
+        }
+        keyboard.forceActiveFocus();
+    }
+
+    function animateShortcutHint(key) {
+        if (key === "left")
+            leftShortcut.press(-1, 0);
+        else if (key === "right")
+            rightShortcut.press(1, 0);
+        else if (key === "enter")
+            enterShortcut.press(0, 0);
+        else if (key === "escape")
+            escapeShortcut.press(0, 0);
+    }
+
     function browse(path) {
         if (!path || path.charAt(0) !== "/")
             return;
@@ -106,6 +129,7 @@ PanelWindow {
         focus: picker.open
         Keys.onPressed: event => {
             if (event.key === Qt.Key_Escape) {
+                picker.animateShortcutHint("escape");
                 if (picker.foldersOpen) {
                     picker.foldersOpen = false;
                     keyboard.forceActiveFocus();
@@ -113,9 +137,17 @@ PanelWindow {
                     picker.open = false;
                 }
             } else if (event.key === Qt.Key_Left) {
+                picker.animateShortcutHint("left");
                 picker.select(picker.selectedIndex - 1);
             } else if (event.key === Qt.Key_Right) {
+                picker.animateShortcutHint("right");
                 picker.select(picker.selectedIndex + 1);
+            } else if (event.key === Qt.Key_1) {
+                picker.selectTopMode(0);
+            } else if (event.key === Qt.Key_2) {
+                picker.selectTopMode(1);
+            } else if (event.key === Qt.Key_3) {
+                picker.selectTopMode(2);
             } else if (picker.gridMode && event.key === Qt.Key_Up) {
                 picker.select(picker.selectedIndex - Math.max(1, Math.round(grid.width / grid.cellWidth)));
             } else if (picker.gridMode && event.key === Qt.Key_Down) {
@@ -125,6 +157,7 @@ PanelWindow {
             } else if (event.key === Qt.Key_End) {
                 picker.select(picker.images.length - 1);
             } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                picker.animateShortcutHint("enter");
                 picker.applySelection();
             } else {
                 return;
@@ -183,17 +216,6 @@ PanelWindow {
                     styleColor: picker.backgroundColor
                 }
 
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: "SUPER + W  ·  FLOATING DECK"
-                    color: picker.mutedTextColor
-                    font.family: picker.textFamily
-                    font.pixelSize: Tokens.textCaption
-                    font.letterSpacing: 1
-                    style: Text.Outline
-                    styleColor: picker.backgroundColor
-                }
-
                 Rectangle {
                     width: toolbar.width + Tokens.padCard * 2
                     height: Tokens.controlLarge + Tokens.space2 * 2
@@ -208,22 +230,19 @@ PanelWindow {
                         anchors.centerIn: parent
                         spacing: Tokens.space1
                         DeckButton {
-                            label: "Browse"
+                            label: "1 Browse"
                             selected: WallpaperService.viewMode === "explore"
-                            onClicked: {
-                                WallpaperService.viewMode = "explore";
-                                WallpaperService.loadDir(WallpaperService.dir);
-                            }
+                            onClicked: picker.selectTopMode(0)
                         }
                         DeckButton {
-                            label: "Favorites"
+                            label: "2 Favorites"
                             selected: WallpaperService.viewMode === "favorites"
-                            onClicked: WallpaperService.viewMode = "favorites"
+                            onClicked: picker.selectTopMode(1)
                         }
                         DeckButton {
-                            label: "Recent"
+                            label: "3 Recent"
                             selected: WallpaperService.viewMode === "recent"
-                            onClicked: WallpaperService.viewMode = "recent"
+                            onClicked: picker.selectTopMode(2)
                         }
                         DeckButton {
                             label: "Collections"
@@ -602,16 +621,106 @@ PanelWindow {
                 }
             }
 
-            Text {
+            Row {
+                id: shortcutHint
+
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 anchors.margins: Tokens.space4
-                text: "← → browse   ·   Enter apply   ·   Esc close"
-                color: picker.mutedTextColor
-                font.family: picker.textFamily
-                font.pixelSize: Tokens.textCaption
-                style: Text.Outline
-                styleColor: picker.backgroundColor
+                spacing: Tokens.space2
+
+                Row {
+                    spacing: Tokens.space1
+
+                    ShortcutHintKey {
+                        id: leftShortcut
+
+                        text: "←"
+                        hintColor: picker.mutedTextColor
+                        hintFontFamily: picker.textFamily
+                        hintOutlineColor: picker.backgroundColor
+                    }
+
+                    ShortcutHintKey {
+                        id: rightShortcut
+
+                        text: "→"
+                        hintColor: picker.mutedTextColor
+                        hintFontFamily: picker.textFamily
+                        hintOutlineColor: picker.backgroundColor
+                    }
+
+                    Text {
+                        text: "browse"
+                        color: picker.mutedTextColor
+                        font.family: picker.textFamily
+                        font.pixelSize: Tokens.textCaption
+                        style: Text.Outline
+                        styleColor: picker.backgroundColor
+                    }
+                }
+
+                Text {
+                    text: "·"
+                    color: picker.mutedTextColor
+                    font.family: picker.textFamily
+                    font.pixelSize: Tokens.textCaption
+                    style: Text.Outline
+                    styleColor: picker.backgroundColor
+                }
+
+                Row {
+                    spacing: Tokens.space1
+
+                    ShortcutHintKey {
+                        id: enterShortcut
+
+                        text: "Enter"
+                        hintColor: picker.mutedTextColor
+                        hintFontFamily: picker.textFamily
+                        hintOutlineColor: picker.backgroundColor
+                    }
+
+                    Text {
+                        text: "apply"
+                        color: picker.mutedTextColor
+                        font.family: picker.textFamily
+                        font.pixelSize: Tokens.textCaption
+                        style: Text.Outline
+                        styleColor: picker.backgroundColor
+                    }
+                }
+
+                Text {
+                    text: "·"
+                    color: picker.mutedTextColor
+                    font.family: picker.textFamily
+                    font.pixelSize: Tokens.textCaption
+                    style: Text.Outline
+                    styleColor: picker.backgroundColor
+                }
+
+                Row {
+                    spacing: Tokens.space1
+
+                    ShortcutHintKey {
+                        id: escapeShortcut
+
+                        text: "Esc"
+                        hintColor: picker.mutedTextColor
+                        hintFontFamily: picker.textFamily
+                        hintOutlineColor: picker.backgroundColor
+                    }
+
+                    Text {
+                        text: "close"
+                        color: picker.mutedTextColor
+                        font.family: picker.textFamily
+                        font.pixelSize: Tokens.textCaption
+                        style: Text.Outline
+                        styleColor: picker.backgroundColor
+                    }
+                }
             }
         }
     }

@@ -4,16 +4,16 @@ import ".."
 Rectangle {
     id: notificationChild
 
-    property var panel
+    property var host
     property var notification
     readonly property string bodyText: notification ? NotificationService.cleanText(notification.body) : ""
     readonly property var visibleActions: NotificationService.visibleActions(notification)
     readonly property bool hasActions: visibleActions.length > 0
 
-    height: notificationChildContent.implicitHeight + Tokens.padRow * 2
+    height: notificationChildContent.implicitHeight + Tokens.padCard * 2
     radius: Tokens.radiusRow
-    color: panel.panelMutedCardColor
-    border.color: panel.softBorderColor
+    color: host.panelMutedCardColor
+    border.color: host.softBorderColor
     border.width: Tokens.borderThin
     clip: true
 
@@ -21,7 +21,7 @@ Rectangle {
         id: notificationChildContent
 
         anchors.fill: parent
-        anchors.margins: Tokens.padRow
+        anchors.margins: Tokens.padCard
         spacing: Tokens.space1
 
         Row {
@@ -30,10 +30,10 @@ Rectangle {
             spacing: Tokens.space2
 
             Text {
-                width: parent.width - (childDismiss.visible ? childDismiss.buttonSize + parent.spacing : 0)
+                width: parent.width - childDismiss.buttonSize - parent.spacing
                 text: notificationChild.notification ? notificationChild.notification.summary : "Notification"
-                color: panel.textColor
-                font.family: panel.textFamily
+                color: host.textColor
+                font.family: host.textFamily
                 font.pixelSize: Tokens.textBody
                 font.weight: Tokens.weightEmphasis
                 elide: Text.ElideRight
@@ -49,16 +49,18 @@ Rectangle {
                 iconName: "x"
                 iconSize: Tokens.iconSmall
                 backgroundColor: "transparent"
-                hoverColor: panel.panelCardColor
-                pressedColor: panel.panelBackgroundAltColor
+                hoverColor: host.panelCardColor
+                pressedColor: host.panelBackgroundAltColor
                 borderColor: "transparent"
                 tooltipText: "Dismiss"
                 tooltipDirection: "left"
-                tooltipBackgroundColor: panel.panelBackgroundColor
-                tooltipBorderColor: panel.borderColor
-                tooltipTextColor: panel.textColor
-                tooltipTextFamily: panel.textFamily
-                visible: childMouse.containsMouse
+                tooltipBackgroundColor: host.panelBackgroundColor
+                tooltipBorderColor: host.borderColor
+                tooltipTextColor: host.textColor
+                tooltipTextFamily: host.textFamily
+                opacity: childMouse.containsMouse || childDismiss.hovered ? 1 : 0
+                enabled: true
+                visible: true
                 onClicked: {
                     if (notificationChild.notification)
                         notificationChild.notification.dismiss();
@@ -68,16 +70,16 @@ Rectangle {
 
         Text {
             width: parent.width
-            height: notificationChild.bodyText.length > 0 ? Math.min(72, implicitHeight) : 0
+            height: notificationChild.bodyText.length > 0 ? Math.min(36, implicitHeight) : 0
             visible: notificationChild.bodyText.length > 0
             text: notificationChild.bodyText
             textFormat: Text.PlainText
-            color: panel.mutedTextColor
-            font.family: panel.textFamily
+            color: host.mutedTextColor
+            font.family: host.textFamily
             font.pixelSize: Tokens.textCaption
             font.weight: Tokens.weightBody
             wrapMode: Text.WordWrap
-            maximumLineCount: 4
+            maximumLineCount: 2
             elide: Text.ElideRight
             clip: true
         }
@@ -96,10 +98,18 @@ Rectangle {
                 Rectangle {
                     width: Math.min(childActionText.implicitWidth + Tokens.space4, childActionFlow.width)
                     height: 20
-                    radius: Tokens.radiusChip
-                    color: childActionMouse.pressed ? panel.panelBackgroundAltColor : childActionMouse.containsMouse ? panel.panelMutedCardColor : panel.panelCardColor
-                    border.color: childActionMouse.containsMouse ? panel.panelActiveBorderColor : panel.softBorderColor
+                    radius: height / 2
+                    color: childActionMouse.pressed ? host.panelBackgroundAltColor : childActionMouse.containsMouse ? host.panelMutedCardColor : host.panelCardColor
+                    border.color: childActionMouse.containsMouse ? host.panelActiveBorderColor : host.softBorderColor
                     border.width: Tokens.borderThin
+
+                    Behavior on color {
+                        ColorAnimation { duration: Tokens.durFast; easing.type: Tokens.easeStandard }
+                    }
+
+                    Behavior on border.color {
+                        ColorAnimation { duration: Tokens.durFast; easing.type: Tokens.easeStandard }
+                    }
 
                     Text {
                         id: childActionText
@@ -107,8 +117,8 @@ Rectangle {
                         anchors.centerIn: parent
                         width: Math.max(0, parent.width - Tokens.space2)
                         text: NotificationService.actionText(modelData)
-                        color: panel.textColor
-                        font.family: panel.textFamily
+                        color: host.textColor
+                        font.family: host.textFamily
                         font.pixelSize: Tokens.textCaption
                         font.weight: Tokens.weightEmphasis
                         elide: Text.ElideRight

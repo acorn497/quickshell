@@ -4,7 +4,7 @@ import ".."
 Item {
     id: pageHeader
 
-    property var panel
+    property var host
     property string iconName: ""
     property string title: ""
     property string subtitle: ""
@@ -24,8 +24,8 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             visible: pageHeader.showIcon
             radius: Tokens.radiusTile
-            color: panel.panelActiveFillColor
-            border.color: panel.softBorderColor
+            color: host.panelActiveFillColor
+            border.color: host.softBorderColor
             border.width: Tokens.borderThin
 
             SvgIcon {
@@ -44,8 +44,8 @@ Item {
             Text {
                 width: parent.width
                 text: pageHeader.title
-                color: panel.textColor
-                font.family: panel.titleFamily
+                color: host.textColor
+                font.family: host.titleFamily
                 font.pixelSize: Tokens.textHeading
                 font.weight: Tokens.weightTitle
                 elide: Text.ElideRight
@@ -54,8 +54,8 @@ Item {
             Text {
                 width: parent.width
                 text: pageHeader.subtitle
-                color: panel.mutedTextColor
-                font.family: panel.textFamily
+                color: host.mutedTextColor
+                font.family: host.textFamily
                 font.pixelSize: Tokens.textSmall
                 font.weight: Tokens.weightBody
                 elide: Text.ElideRight

@@ -23,7 +23,6 @@ Item {
     readonly property var player: PlayerTargetService.player
     readonly property bool available: player !== null && player !== undefined && player.trackTitle.length > 0
     readonly property bool playing: available && player.isPlaying
-
     visible: available
     width: available ? 175 : 0
     height: 32
@@ -199,4 +198,5 @@ Item {
             }
         }
     }
+
 }

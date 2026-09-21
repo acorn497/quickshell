@@ -19,6 +19,7 @@ Rectangle {
     property int selectedBorderWidth: hoverBorderWidth
     property color iconColor: "#E7ECD8"
     property color selectedIconColor: iconColor
+    readonly property bool hovered: mouseArea.containsMouse
     property string tooltipText: ""
     property string tooltipDirection: "bottom"
     property color tooltipBackgroundColor: "#F0333F36"

@@ -12,6 +12,7 @@ Item {
 
     property real percentage: 100
     property bool charging: false
+    property string timeText: ""
     property color textColor: "#E7ECD8"
     property color mutedTextColor: "#A7B49F"
     property color warningColor: "#F26D6D"
@@ -54,6 +55,9 @@ Item {
     // on-fill content (meant for a solid saturated fill) would lose
     // contrast there - fall back to the light on-empty color in that case.
     readonly property color activeOnFillTextColor: needsAttention ? onFillTextColor : onEmptyTextColor
+    readonly property string statusText: charging ? "Charging" : lowBattery ? "Low battery" : "On battery"
+    readonly property string tooltipText: "Battery " + displayedPercentage + "% · " + statusText
+                                         + (timeText.length > 0 ? " · " + timeText : "")
 
     width: bodyWidth
     height: bodyHeight
@@ -166,5 +170,21 @@ Item {
                 }
             }
         }
+    }
+
+    HoverHandler {
+        id: batteryHover
+
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+    }
+
+    MinimalTooltip {
+        parent: batteryGauge
+        visible: batteryHover.hovered
+        text: batteryGauge.tooltipText
+        backgroundColor: "#F0333F36"
+        borderColor: batteryGauge.borderColor
+        textColor: batteryGauge.textColor
+        textFamily: batteryGauge.textFamily
     }
 }

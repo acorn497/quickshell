@@ -24,7 +24,7 @@ import Qt5Compat.GraphicalEffects
 Scope {
     id: lockScreen
 
-    // Same convention as Settings/SidePanel: shell.qml forwards this to
+    // Same convention as Settings/CenterBar: shell.qml forwards this to
     // root.setQuickshellInputFocused() so the password field always types in
     // English regardless of the active input method.
     signal englishInputFocusChanged(bool focused)
@@ -41,13 +41,14 @@ Scope {
         id: avatarRoot
 
         property color accentColor
+        property color accentTintColor
         property string username: ""
         property string fontFamily
 
         width: Tokens.tileMedium
         height: Tokens.tileMedium
         radius: width / 2
-        color: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, 0.18)
+        color: Qt.rgba(accentTintColor.r, accentTintColor.g, accentTintColor.b, 0.18)
         border.color: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, 0.4)
         border.width: Tokens.borderThin
 
@@ -68,10 +69,17 @@ Scope {
     property color textColor: "#F4FAEE"
     property color mutedTextColor: "#C8D9C1"
     property color accentColor: "#8FEA63"
+    property color accentTintColor: "#8FEA63"
     property color warningColor: "#F26D6D"
     property string textFamily: "SF Pro Text"
     property string titleFamily: "Google Sans"
     property string lastWallpaperPath: ""
+
+    // ---- battery (sourced from shell.qml's UPower-backed root.systemBattery*, same convention as CenterBar) ----
+    property real batteryPercentage: -1
+    property bool batteryPresent: false
+    property bool batteryCharging: false
+    property string batteryTimeText: ""
 
     // ---- state machine: idle -> locked-welcome -> locked-password (<-> locked-password-faded) -> authenticating -> unlocking -> idle ----
     property string lockState: "idle"
@@ -122,9 +130,18 @@ Scope {
         // XDG_RUNTIME_DIR (mode 0700, per-user) instead of world-readable
         // /tmp — this is a screenshot of the live desktop, potentially
         // sensitive.
+        //
+        // `-t ppm`: sessionLock.locked doesn't flip until this process exits
+        // (see engageLock() below), so grim's own runtime sits directly in
+        // front of the actual session lock. Measured on this machine
+        // (1920x1080): default PNG ~130ms, almost all of it libpng's zlib
+        // deflate; `-t ppm` (uncompressed) ~20-35ms. The 6MB-vs-580KB size
+        // difference is irrelevant here — runtimeDir is tmpfs, and the file
+        // is deleted right after unlock. Qt decodes ppm via a built-in
+        // QImageIOHandler, no imageformats plugin required.
         const runtimeDir = Quickshell.env("XDG_RUNTIME_DIR") || "/tmp";
-        snapshotProcess.targetPath = runtimeDir + "/quickshell-lockscreen-" + Date.now() + ".png";
-        snapshotProcess.exec(["/usr/bin/grim", snapshotProcess.targetPath]);
+        snapshotProcess.targetPath = runtimeDir + "/quickshell-lockscreen-" + Date.now() + ".ppm";
+        snapshotProcess.exec(["/usr/bin/grim", "-t", "ppm", snapshotProcess.targetPath]);
         // `locked = true` is deliberately NOT set here — see engageLock().
         // Setting it immediately composited the (black) surface before grim
         // had produced a snapshot, and desktopSnapshot's async decode meant
@@ -541,7 +558,7 @@ Scope {
                 // engageLock()) after desktopSnapshotPath is already set, so
                 // this decode happens during surface creation, before
                 // anything is composited. A blocking decode of one
-                // screen-sized PNG is a few tens of ms — cheap insurance
+                // screen-sized ppm is cheap insurance
                 // that the very first composited frame already shows the
                 // desktop image at y=0 (indistinguishable from the real
                 // desktop) instead of a blank/loading frame. wallpaperSource
@@ -608,6 +625,68 @@ Scope {
                 }
             }
 
+            // ---- battery status, bottom left. Same BatteryPill used in the
+            // collapsed bar header, not the dashboard's BatteryGauge chip -
+            // BatteryPill self-anchors anchors.verticalCenter to its parent,
+            // so that has to be cleared before anchors.bottom is set here or
+            // the two anchor lines fight (same trap as SvgIcon). ----
+            BatteryPill {
+                id: lockBattery
+
+                anchors.left: parent.left
+                anchors.bottom: parent.bottom
+                anchors.margins: Tokens.space6
+                anchors.verticalCenter: undefined
+                opacity: lockScreen.curtainRevealed ? 1 : 0
+                percentage: lockScreen.batteryPercentage
+                present: lockScreen.batteryPresent
+                charging: lockScreen.batteryCharging
+                textColor: lockScreen.textColor
+                mutedTextColor: lockScreen.mutedTextColor
+                warningColor: lockScreen.warningColor
+                textFamily: lockScreen.textFamily
+
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: Tokens.durSlow
+                        easing.type: Tokens.easeStandard
+                    }
+                }
+            }
+
+            // ---- now playing, bottom center. Gated on an actual track
+            // (rather than always showing MediaLpPanel's own "Your next
+            // record" empty state, which reads fine parked in the control
+            // center but is clutter on a glance-first lock screen) ----
+            MediaLpPanel {
+                id: lockMediaPanel
+
+                readonly property bool hasTrack: !!PlayerTargetService.player && !!PlayerTargetService.player.trackTitle
+
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: Tokens.space6
+                width: 380
+                visible: hasTrack
+                opacity: lockScreen.curtainRevealed ? 1 : 0
+                player: PlayerTargetService.player
+                active: lockScreen.curtainRevealed
+                textColor: lockScreen.textColor
+                mutedTextColor: lockScreen.mutedTextColor
+                accentColor: lockScreen.accentColor
+                accentTintColor: lockScreen.accentTintColor
+                softBorderColor: lockScreen.softBorderColor
+                cardColor: lockScreen.backgroundColor
+                textFamily: lockScreen.textFamily
+
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: Tokens.durSlow
+                        easing.type: Tokens.easeStandard
+                    }
+                }
+            }
+
             // ---- unlock card, right side ----
             Rectangle {
                 id: card
@@ -630,6 +709,34 @@ Scope {
                 // Disabled while faded so clicks land on the background catcher
                 // (just wakes the card) instead of hitting invisible buttons.
                 enabled: opacity > 0.05
+
+                // Shake feedback on a failed attempt. A `transform` offset,
+                // not `card.x` directly - card's x is a continuous binding
+                // from anchors.right/rightMargin above, and animating x would
+                // silently sever that binding the instant the animation's
+                // first frame writes to it (same class of trap as the
+                // curtain's anchors-vs-y note above). transform applies
+                // after layout and never touches x, so it can't conflict.
+                transform: Translate {
+                    id: cardShakeOffset
+                }
+
+                SequentialAnimation {
+                    id: cardShakeAnim
+                    NumberAnimation { target: cardShakeOffset; property: "x"; to: -10; duration: 60; easing.type: Tokens.easeStandard }
+                    NumberAnimation { target: cardShakeOffset; property: "x"; to: 10; duration: 60; easing.type: Tokens.easeStandard }
+                    NumberAnimation { target: cardShakeOffset; property: "x"; to: -6; duration: 60; easing.type: Tokens.easeStandard }
+                    NumberAnimation { target: cardShakeOffset; property: "x"; to: 6; duration: 60; easing.type: Tokens.easeStandard }
+                    NumberAnimation { target: cardShakeOffset; property: "x"; to: 0; duration: 60; easing.type: Tokens.easeStandard }
+                }
+
+                Connections {
+                    target: lockScreen
+                    function onErrorMessageChanged() {
+                        if (lockScreen.errorMessage.length > 0)
+                            cardShakeAnim.restart();
+                    }
+                }
 
                 Behavior on opacity {
                     NumberAnimation {
@@ -669,6 +776,7 @@ Scope {
                     Avatar {
                         anchors.horizontalCenter: parent.horizontalCenter
                         accentColor: lockScreen.accentColor
+                        accentTintColor: lockScreen.accentTintColor
                         username: lockScreen.username
                         fontFamily: lockScreen.titleFamily
                     }
@@ -698,7 +806,7 @@ Scope {
                         width: parent.width
                         height: Tokens.controlLarge
                         radius: Tokens.radiusRow
-                        color: Qt.rgba(lockScreen.accentColor.r, lockScreen.accentColor.g, lockScreen.accentColor.b, unlockMouse.containsMouse ? 0.28 : 0.18)
+                        color: Qt.rgba(lockScreen.accentTintColor.r, lockScreen.accentTintColor.g, lockScreen.accentTintColor.b, unlockMouse.containsMouse ? 0.28 : 0.18)
                         border.color: lockScreen.accentColor
                         border.width: Tokens.borderThin
 
@@ -751,6 +859,7 @@ Scope {
                     Avatar {
                         anchors.horizontalCenter: parent.horizontalCenter
                         accentColor: lockScreen.accentColor
+                        accentTintColor: lockScreen.accentTintColor
                         username: lockScreen.username
                         fontFamily: lockScreen.titleFamily
                     }
@@ -888,7 +997,7 @@ Scope {
                             width: (parent.width - parent.spacing) / 2
                             height: parent.height
                             radius: Tokens.radiusRow
-                            color: Qt.rgba(lockScreen.accentColor.r, lockScreen.accentColor.g, lockScreen.accentColor.b, unlockSubmitMouse.containsMouse ? 0.28 : 0.18)
+                            color: Qt.rgba(lockScreen.accentTintColor.r, lockScreen.accentTintColor.g, lockScreen.accentTintColor.b, unlockSubmitMouse.containsMouse ? 0.28 : 0.18)
                             border.color: lockScreen.accentColor
                             border.width: Tokens.borderThin
 
@@ -898,13 +1007,36 @@ Scope {
                                 }
                             }
 
-                            Text {
+                            Row {
                                 anchors.centerIn: parent
-                                text: lockScreen.lockState === "authenticating" ? "Unlocking…" : "Unlock →"
-                                color: lockScreen.accentColor
-                                font.family: lockScreen.textFamily
-                                font.pixelSize: Tokens.textBody
-                                font.weight: Tokens.weightEmphasis
+                                spacing: Tokens.space1
+
+                                // Only real motion in the whole authenticating
+                                // state otherwise - the PAM round trip is a
+                                // couple hundred ms of an otherwise frozen
+                                // screen without this.
+                                SvgIcon {
+                                    iconName: "refresh-cw"
+                                    iconSize: Tokens.iconSmall
+                                    iconColor: lockScreen.accentColor
+                                    visible: lockScreen.lockState === "authenticating"
+
+                                    RotationAnimation on rotation {
+                                        running: lockScreen.lockState === "authenticating"
+                                        loops: Animation.Infinite
+                                        from: 0
+                                        to: 360
+                                        duration: 900
+                                    }
+                                }
+
+                                Text {
+                                    text: lockScreen.lockState === "authenticating" ? "Unlocking" : "Unlock →"
+                                    color: lockScreen.accentColor
+                                    font.family: lockScreen.textFamily
+                                    font.pixelSize: Tokens.textBody
+                                    font.weight: Tokens.weightEmphasis
+                                }
                             }
 
                             MouseArea {

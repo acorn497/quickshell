@@ -21,6 +21,7 @@ PopupWindow {
     property color textColor: "#F4FAEE"
     property color mutedTextColor: "#C8D9C1"
     property color accentColor: "#8FEA63"
+    property color accentTintColor: "#8FEA63"
     property color accentAltColor: "#78E6B0"
     property color cardColor: "#2F596351"
     property color mutedCardColor: "#283F4A3F"
@@ -1876,7 +1877,7 @@ PopupWindow {
                                     rect: workspaceCard.primaryDropPlan ? workspaceCard.primaryDropPlan.rect : null
                                     canvasWidth: workspaceCanvas.width
                                     canvasHeight: workspaceCanvas.height
-                                    fillColor: Qt.rgba(manager.accentColor.r, manager.accentColor.g, manager.accentColor.b, 0.32)
+                                    fillColor: Qt.rgba(manager.accentTintColor.r, manager.accentTintColor.g, manager.accentTintColor.b, 0.32)
                                     strokeColor: manager.accentColor
                                 }
 

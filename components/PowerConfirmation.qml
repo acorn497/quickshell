@@ -1,8 +1,9 @@
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
+import Quickshell.Wayland
 
-PopupWindow {
+PanelWindow {
     id: confirmation
 
     signal confirmed(var item)
@@ -27,10 +28,7 @@ PopupWindow {
     property real contentOpacity: open ? 1 : 0
     readonly property int dialogWidth: 300
     readonly property int dialogHeight: 160
-    // Half the room the entrance overshoot needs, in px. The panel is inset by
-    // this so that at the peak it grows out to exactly the window edge instead
-    // of being clipped by the Wayland surface, which would square off the
-    // rounded corners for those frames.
+    // Reserve room around the nominal dialog box for its entrance overshoot.
     readonly property int overshootRoom: Math.ceil(Math.max(dialogWidth, dialogHeight) * Tokens.modalOvershootRoom / 2)
 
     function fontSize(offset) {
@@ -72,38 +70,23 @@ PopupWindow {
             cancelled();
     }
 
-    anchor.window: anchorWindow
-    anchor.rect.x: anchorWindow && anchorWindow.screen ? Math.round((anchorWindow.screen.width - implicitWidth) / 2) : 0
-    anchor.rect.y: anchorWindow && anchorWindow.screen ? Math.round((anchorWindow.screen.height - implicitHeight) / 2) : 0
-    implicitWidth: dialogWidth
-    implicitHeight: dialogHeight
+    anchors {
+        top: true
+        bottom: true
+        left: true
+        right: true
+    }
+
+    exclusionMode: ExclusionMode.Ignore
+    aboveWindows: true
+    focusable: confirmation.open
+    WlrLayershell.layer: WlrLayer.Overlay
+    WlrLayershell.keyboardFocus: confirmation.open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
     color: "transparent"
-    // Unmaps immediately on close instead of staying mapped through a QML
-    // opacity fade — Hyprland's own fadePopupsOut (window-rules.lua /
-    // look-and-feel.lua) now owns the exit animation, since only a real
-    // unmap makes the compositor fade the popup's blur along with it.
-    // `closing` stays — closeTimer below still delays clearing `powerItem`
-    // by 160ms, that's unrelated to visibility.
     visible: open
     onOpenChanged: {
         if (open)
             keyHandler.forceActiveFocus();
-    }
-
-    mask: Region {
-        x: 0
-        y: 0
-        width: confirmation.implicitWidth
-        height: confirmation.implicitHeight
-        radius: dialogCard.radius
-    }
-
-    HyprlandWindow.visibleMask: Region {
-        x: 0
-        y: 0
-        width: confirmation.implicitWidth
-        height: confirmation.implicitHeight
-        radius: dialogCard.radius
     }
 
     HyprlandFocusGrab {
@@ -120,6 +103,16 @@ PopupWindow {
         onTriggered: {
             confirmation.closing = false;
             confirmation.powerItem = null;
+        }
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: "#36000000"
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: confirmation.closeConfirmation()
         }
     }
 
@@ -141,8 +134,9 @@ PopupWindow {
     Rectangle {
         id: dialogCard
 
-        anchors.fill: parent
-        anchors.margins: confirmation.overshootRoom
+        width: confirmation.dialogWidth - confirmation.overshootRoom * 2
+        height: confirmation.dialogHeight - confirmation.overshootRoom * 2
+        anchors.centerIn: parent
         radius: Tokens.radiusCard
         color: confirmation.backgroundColor
         border.color: confirmation.borderColor
@@ -150,6 +144,10 @@ PopupWindow {
         opacity: confirmation.contentOpacity
         // Same entrance as PowerLaunchpad/WorkspaceManager/Settings.
         scale: confirmation.open ? 1 : Tokens.scaleModalEnter
+
+        MouseArea {
+            anchors.fill: parent
+        }
 
         Column {
             anchors.fill: parent
@@ -249,17 +247,8 @@ PopupWindow {
             }
         }
 
-        // Only actually plays on entrance now — the window unmaps the instant
-        // `open` goes false (see `visible` above), before a close-direction
-        // frame of this Behavior could ever render. Left in place since it's
-        // shared with the open-direction animation via the open ? : ternary.
-        // Entrance duration matches durModalEnter like every other overlay
-        // (was durMedium for both directions, which made this dialog's pop
-        // noticeably quicker/flatter than PowerLaunchpad/WorkspaceManager/
-        // Settings). Stays a plain NumberAnimation, not *Animator: this is
-        // also a PopupWindow and Settings' *Animator was measured snapping
-        // straight to the settled value on this window type instead of
-        // interpolating (see Settings.qml).
+        // The card is animated inside the full-screen layer so its entrance
+        // and the backdrop are composited together.
         Behavior on opacity {
             NumberAnimation {
                 duration: confirmation.open ? Tokens.durModalEnter : Tokens.durMedium
@@ -269,10 +258,6 @@ PopupWindow {
 
         Behavior on scale {
             NumberAnimation {
-                // Unconditional: `visible: open` unmaps the surface the instant
-                // the flag flips, so the exit branch was never drawn - and
-                // binding easing to the same flag that drives scale is an
-                // unordered race that can hand the entrance the exit curve.
                 duration: Tokens.durModalEnter
                 easing.type: Tokens.easeEmphasis
                 easing.overshoot: Tokens.overshootModal

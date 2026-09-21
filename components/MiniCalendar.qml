@@ -36,6 +36,7 @@ Item {
     property color mutedTextColor: "#A7B49F"
     property color faintTextColor: "#A7B49F"
     property color accentColor: "#8FEA63"
+    property color accentTintColor: "#8FEA63"
     property color hoverColor: "#22FFFFFF"
     property string textFamily: "SF Pro Text"
 
@@ -184,7 +185,7 @@ Item {
                     height: Tokens.calendarRowHeight
                     radius: width / 2
                     visible: parent.isToday
-                    color: Qt.rgba(calendar.accentColor.r, calendar.accentColor.g, calendar.accentColor.b, 0.22)
+                    color: Qt.rgba(calendar.accentTintColor.r, calendar.accentTintColor.g, calendar.accentTintColor.b, 0.22)
                 }
 
                 Text {

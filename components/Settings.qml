@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import QtMultimedia
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
@@ -133,10 +132,6 @@ PopupWindow {
         {
             "icon": "layout-grid",
             "label": "Workspace"
-        },
-        {
-            "icon": "panel-left",
-            "label": "Sidebar"
         },
         {
             "icon": "monitor",
@@ -686,14 +681,6 @@ PopupWindow {
     }
 
     Component {
-        id: sidebarPageComponent
-
-        SettingsSidebarPage {
-            settings: settingsRootContext
-        }
-    }
-
-    Component {
         id: systemPageComponent
 
         SettingsSystemPage {
@@ -936,7 +923,7 @@ PopupWindow {
                     width: settingsContentScroll.availableWidth
                     height: (item ? item.implicitHeight : 1) + 18
                     active: true
-                    sourceComponent: settings.selectedSettingsTab === 0 ? appearancePageComponent : settings.selectedSettingsTab === 1 ? workspacePageComponent : settings.selectedSettingsTab === 2 ? sidebarPageComponent : settings.selectedSettingsTab === 3 ? systemPageComponent : settings.selectedSettingsTab === 4 ? keybindingsPageComponent : settings.selectedSettingsTab === 5 ? compositorPageComponent : wallpaperPageComponent
+                    sourceComponent: settings.selectedSettingsTab === 0 ? appearancePageComponent : settings.selectedSettingsTab === 1 ? workspacePageComponent : settings.selectedSettingsTab === 2 ? systemPageComponent : settings.selectedSettingsTab === 3 ? keybindingsPageComponent : settings.selectedSettingsTab === 4 ? compositorPageComponent : wallpaperPageComponent
 
                     Binding {
                         target: settingsPageLoader.item

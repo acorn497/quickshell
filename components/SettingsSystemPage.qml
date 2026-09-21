@@ -13,7 +13,7 @@ Item {
 
         width: parent.width
         spacing: Tokens.space3
-        visible: settings.selectedSettingsTab === 3
+        visible: settings.selectedSettingsTab === 2
 
         SectionLabel {
             text: "Cursor"
@@ -243,7 +243,7 @@ Item {
 
         y: systemContent.implicitHeight + Tokens.space5
         width: parent.width
-        visible: settings.selectedSettingsTab === 3
+        visible: settings.selectedSettingsTab === 2
         settings: parent.settings
     }
 }

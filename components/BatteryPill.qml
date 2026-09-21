@@ -59,6 +59,7 @@ Rectangle {
                         Behavior on width {
                             NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
                         }
+
                     }
                 }
 

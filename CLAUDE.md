@@ -9,7 +9,8 @@
 - `components/` — 개별 UI. 주요 파일:
   - `Tokens.qml` — 디자인 토큰 (간격 `space*`, 지속시간 `dur*`, 이징 `ease*`, 반경 `radius*`, 폰트 크기/두께). **매직 넘버 대신 항상 토큰 사용.**
   - `LockScreen.qml` — 세션 잠금 (ext-session-lock + PAM). ⚠️ 아래 "위험 구역" 참조.
-  - `SidePanel.qml`, `WorkspaceManager.qml`, `PowerLaunchpad.qml`, `Settings.qml`, `PowerConfirmation.qml` — 팝업/패널류.
+  - `CenterBar.qml` / `ControlCenter.qml` — 상단 바 + 그 확장형 컨트롤 센터. 대시보드(Overview)와 알림/Wi-Fi/블루투스/볼륨 4개 탭을 한 팝업 안에서 전환한다 (2026-09-17, 아래 "컨트롤 센터 탭 통합" 참조). 탭 콘텐츠는 `components/controlcenter/`.
+  - `WorkspaceManager.qml`, `PowerLaunchpad.qml`, `Settings.qml`, `PowerConfirmation.qml` — 팝업/패널류.
   - `LiveWindowPreview.qml` — 창 미리보기 타일 (드래그 지원). 수정 전 사용처 grep.
 - Hyprland 설정: `~/.config/hypr/hyprland.lua` + `~/.config/hypr/configuration/*.lua`. **네이티브 Lua 파서** 사용 (전역 `hl`). 블러 레이어룰은 `window-rules.lua`, 애니메이션은 `look-and-feel.lua`.
 
@@ -88,10 +89,16 @@
 - 인라인 `component`에서 **바깥 스코프의 id 참조는 동작한다**(실측: `quickActions.tileSize` → 40). Qt6 qmllint가 "Unqualified access"로 경고하지만 정상 패턴이다.
 - 네트워크 처리량은 **기본 경로 인터페이스 하나만** 읽는다(`/proc/net/route`의 destination 00000000, metric 최소). 비루프백 인터페이스를 합산하면 VPN 터널 바이트가 그 아래 물리 링크에서 한 번 더 세어지고 docker 브리지/veth까지 얹힌다.
 
-### 사이드패널 레일 (2026-09-09)
-- 레일 항목은 Notifications / Wi-Fi / Bluetooth / Volume. **Wi-Fi와 Bluetooth는 같은 페이지(`connectivity`)의 두 모드**라 `launchItems`의 `mode` 필드로 구분하고, 선택 표시는 `action`과 `mode`를 **둘 다** 비교해야 한다(하나만 보면 두 아이콘이 같이 켜진다).
-- `connectivityMode`는 **절대 빈 문자열이 되지 않는다.** 예전엔 페이지를 떠날 때 비웠는데(스캔 폴 정지 목적), 페이지의 모든 "wifi냐 bluetooth냐" 삼항이 bluetooth로 떨어지기 때문에 진입 시 다시 채워야 했고 그 대입이 **복원된 값의 바인딩을 덮어썼다.**
-- 두 스캔 폴(`ConnectivityService.scanning`, `BluetoothService.scanning`)은 `Binding`으로 `open && page === "connectivity"` + 모드에 묶는다. 핸들러로 명령형 대입하면 "닫힌 패널에 폴이 걸린 채 부팅" 같은 조합을 놓친다 — 블루투스 쪽은 3초마다 busctl tree + 디바이스당 프로퍼티 4개다.
+### 컨트롤 센터 탭 통합 (2026-09-17) — 사이드패널 폐지
+- **`SidePanel.qml`과 `components/sidepanel/`는 삭제되었다.** 알림·Wi-Fi·블루투스·볼륨은 이제 사이드패널이 아니라 상단 `ControlCenter`의 **탭**이다: Overview(기존 3열 대시보드) / Notifications / Wi-Fi / Bluetooth / Volume, `CenterBar.qml`의 `activeTab`(+ `connectivityMode`)이 소스오브트루스다. 탭 콘텐츠는 `components/controlcenter/ControlCenter*.qml`로 이식되었다(뒤로가기 버튼 제거 — 탭 내비게이션 자체가 유일한 이동 수단).
+- **탭 내비게이션은 패널 왼쪽 가장자리의 세로 아이콘 레일이다** (`ControlCenter.qml`의 `contentRow` → `tabRail` Column), 가로 탭 바가 아니다. 처음엔 가로 바로 만들었다가 되돌렸다 — 가로 바는 높이를 잡아먹어서 `Tokens.controlCenterHeight`를 키우거나(패널이 탭 전환마다 커지는 게 사용자 요구사항 위반) `bodyRow`의 딱 맞게 튜닝된 세로 여백을 깎아야 했는데(6월형 달에서 11px 부족, 실측함), 세로 레일은 **폭**을 쓰므로 둘 다 필요 없다 — `leftColumnFraction` 등이 이미 `bodyRow.width`의 비율이라 레일 폭만큼 좁아진 너비에 알아서 재배치된다.
+- **패널 높이는 탭 기능을 넣기 전과 완전히 동일한 `Tokens.controlCenterHeight = 422`다.** `bodyRow`의 컬럼 높이 수치(371/380/362 등, 위 Tokens.qml 주석)는 전혀 건드리지 않았다 — 세로 레일 방식이라 애초에 손댈 필요가 없었다.
+- 이식된 페이지들은 `panel`이 아니라 **`host`** 프로퍼티로 색상/함수를 받는다(예전 사이드패널 PopupWindow 대신 `ControlCenter` Item이 온다는 뜻). `ControlCenter.qml`이 `panelCardColor` 등 예전 이름 그대로의 별칭 프로퍼티와 `clamp01`/`nodeTitle`/`setNodeVolume`/`toggleNodeMute`/`closeLaunchPage`/`closeConnectivityManager`를 제공해서 이식된 파일들은 거의 손대지 않았다.
+- **`activeTab`/`connectivityMode`는 `CenterBar`가 소유하고, `ControlCenter`는 읽기 + `tabRequested(tab, mode)` 시그널로 변경을 요청만 한다.** `ControlCenter.qml` 안에서 `controlCenter.activeTab = ...`처럼 직접 대입하면 `CenterBar`가 걸어둔 바인딩이 끊긴다 — 반드시 시그널을 emit할 것.
+- Wi-Fi/Bluetooth는 여전히 같은 "connectivity" 탭의 두 모드이고, 탭 바에는 별도 아이콘 두 개로 노출된다. 선택 표시는 `activeTab === "connectivity" && connectivityMode === "wifi"/"bluetooth"`를 **둘 다** 비교해야 한다(하나만 보면 두 탭이 같이 켜진다).
+- 두 스캔 폴(`ConnectivityService.scanning`, `BluetoothService.scanning`)은 `Binding`으로 `controlCenter.active && activeTab === "connectivity"` + 모드에 묶는다 — 블루투스 쪽은 3초마다 busctl tree + 디바이스당 프로퍼티 4개다.
+- **컨트롤 센터를 닫으면 `activeTab`이 무조건 "overview"로 리셋된다** (`CenterBar.setControlCenterOpen(false)`에서). 마지막으로 보던 탭을 복원하지 않는다 — "한눈에 보기"가 목적인 패널이라 매번 대시보드로 여는 게 낫다는 판단. 탭 선택은 더 이상 `settings.json`에 저장되지 않는다(`sidePanelSelectedLaunchPage`/`sidePanelConnectivityMode` 제거됨. `sidePanelWallpaperDir`/`sidePanelWallpaperViewMode`는 이름만 같을 뿐 Settings 벽지 탭 소유라 그대로 남아있다).
+- 알림 벨(collapsed 헤더)과 `SUPER+A`(`quickshell:notifications` 디스패치, 예전 `quickshell:side-panel`)는 둘 다 `centerBar.openControlCenterTab("notifications", "")`로 수렴한다 — 이미 다른 탭으로 열려 있으면 닫았다 여는 대신 탭만 전환한다.
 
 ### 컨트롤 센터 캘린더 (2026-09-09)
 - `date`(살아있는 시계)와 `monthOffset`(사용자가 넘긴 위치)은 분리한다. "오늘" 표시는 **`showingToday`(offset 0)일 때만** 그린다 — 안 그러면 내년 3월 9일에도 마커가 붙는다.

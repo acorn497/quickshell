@@ -7,17 +7,29 @@ Rectangle {
     signal controlCenterRequested()
     signal wifiToggleRequested()
     signal bluetoothToggleRequested()
-    signal lockRequested()
     signal powerRequested()
+    signal clipboardRequested()
+    // Passed straight through from ControlCenter's Wi-Fi password field, the
+    // same way Settings/WallpaperPicker/LockScreen's identically-named
+    // signal reaches shell.qml.
+    signal englishInputFocusChanged(bool focused)
 
     // Expanded state and geometry. Callers close other popups and flip
     // this before/after calling toggleControlCenter() (see shell.qml).
     property bool controlCenterOpen: false
+    // Which control-center tab is showing, and which half of "connectivity"
+    // if that's the one. Owned here (like controlCenterOpen) rather than in
+    // ControlCenter itself, since it also has to drive expandedHeight below.
+    property string activeTab: "overview"
+    property string connectivityMode: "wifi"
     // Screen-derived caps so the expanded panel never exceeds the monitor;
     // shell.qml binds these from center.screen.
     property int maxExpandedWidth: Tokens.controlCenterWidth
     property int maxExpandedHeight: Tokens.controlCenterHeight
     readonly property int expandedWidth: Math.min(Tokens.controlCenterWidth, maxExpandedWidth)
+    // Same height regardless of activeTab - see the note on
+    // Tokens.controlCenterHeight for why Overview doesn't need its own,
+    // smaller figure here.
     readonly property int expandedHeight: Math.min(Tokens.controlCenterHeight, maxExpandedHeight)
 
     property color backgroundColor: "#80202A20"
@@ -25,6 +37,7 @@ Rectangle {
     property color textColor: "#E7ECD8"
     property color mutedTextColor: "#A7B49F"
     property color accentColor: "#8FEA63"
+    property color accentTintColor: "#8FEA63"
     property string textFamily: "SF Pro Text"
     property string titleFamily: "Google Sans"
     property int textSize: Tokens.textBodyLarge
@@ -94,14 +107,64 @@ Rectangle {
 
         expanding = open;
         controlCenterOpen = open;
+        // Every open lands on Overview - this is a glance-first dashboard,
+        // and whatever tab a previous session ended on is one click away
+        // again via the tab bar. Deferred until the body has actually
+        // finished fading out (bodyExitDuration) rather than set the instant
+        // controlCenterOpen flips - the tab content's own visible bindings
+        // key off activeTab regardless of fade progress, so setting it
+        // synchronously swapped whatever tab was showing for Overview while
+        // the body was still visibly fading out.
+        if (!open)
+            overviewResetTimer.restart();
+        else
+            overviewResetTimer.stop();
+    }
+
+    // See setControlCenterOpen's comment on the deferred reset.
+    Timer {
+        id: overviewResetTimer
+        interval: centerBar.bodyExitDuration
+        onTriggered: centerBar.activeTab = "overview"
     }
 
     function toggleControlCenter() {
-        setControlCenterOpen(!controlCenterOpen);
+        toggleControlCenterTab("overview", "");
     }
 
     function closeControlCenter() {
         setControlCenterOpen(false);
+    }
+
+    // Called by ControlCenter's own tab bar.
+    function setActiveTab(tab, mode) {
+        if (tab === "connectivity")
+            connectivityMode = mode && mode.length > 0 ? mode : (connectivityMode || "wifi");
+
+        activeTab = tab;
+    }
+
+    // Called by external triggers (the collapsed header's bell icon, the
+    // notifications GlobalShortcut) that need to both land on a specific tab
+    // and make sure the panel is actually open to show it.
+    function openControlCenterTab(tab, mode) {
+        setActiveTab(tab, mode);
+        if (!controlCenterOpen)
+            setControlCenterOpen(true);
+    }
+
+    // Called by GlobalShortcuts that own one specific tab (notifications,
+    // network, bluetooth, volume): pressing the same shortcut again while
+    // that tab is already showing closes the panel. Pressing it while a
+    // different tab is showing just switches tabs - it does not close and
+    // reopen, matching openControlCenterTab's existing switch behavior.
+    function toggleControlCenterTab(tab, mode) {
+        const resolvedMode = tab === "connectivity" ? (mode && mode.length > 0 ? mode : (connectivityMode || "wifi")) : mode;
+        const onThisTab = controlCenterOpen && activeTab === tab && (tab !== "connectivity" || connectivityMode === resolvedMode);
+        if (onThisTab)
+            setControlCenterOpen(false);
+        else
+            openControlCenterTab(tab, mode);
     }
 
     // Gates SystemMetrics' polling Timer - it stays dormant while the
@@ -195,7 +258,7 @@ Rectangle {
             iconName: NotificationService.doNotDisturb ? "bell-off" : "bell-ring"
             tooltipText: NotificationService.doNotDisturb ? "Notifications · Do Not Disturb" : "Notifications"
             hoverColor: centerBar.segmentColor
-            pressedColor: Qt.rgba(centerBar.accentColor.r, centerBar.accentColor.g, centerBar.accentColor.b, 0.22)
+            pressedColor: Qt.rgba(centerBar.accentTintColor.r, centerBar.accentTintColor.g, centerBar.accentTintColor.b, 0.22)
             borderColor: centerBar.borderColor
             iconColor: centerBar.textColor
             tooltipBackgroundColor: centerBar.backgroundColor
@@ -374,6 +437,7 @@ Rectangle {
             textColor: centerBar.textColor
             mutedTextColor: centerBar.mutedTextColor
             accentColor: centerBar.accentColor
+            accentTintColor: centerBar.accentTintColor
             secondaryAccentColor: centerBar.secondaryAccentColor
             tertiaryAccentColor: centerBar.tertiaryAccentColor
             cardColor: centerBar.cardColor
@@ -398,6 +462,10 @@ Rectangle {
             bluetoothStatusText: centerBar.bluetoothStatusText
             bluetoothDevices: centerBar.bluetoothDevices
             mprisPlayer: centerBar.mprisPlayer
+            activeTab: centerBar.activeTab
+            connectivityMode: centerBar.connectivityMode
+            onTabRequested: function(tab, mode) { centerBar.setActiveTab(tab, mode); }
+            onEnglishInputFocusChanged: function(focused) { centerBar.englishInputFocusChanged(focused); }
             // Enters slightly undersized so it settles into the panel with
             // it rather than appearing already parked. Nothing binds to
             // either property, so both are safe to animate.
@@ -411,8 +479,8 @@ Rectangle {
             transformOrigin: Item.Center
             onWifiToggleRequested: centerBar.wifiToggleRequested()
             onBluetoothToggleRequested: centerBar.bluetoothToggleRequested()
-            onLockRequested: centerBar.lockRequested()
             onPowerRequested: centerBar.powerRequested()
+            onClipboardRequested: centerBar.clipboardRequested()
 
             // Held back until the panel has grown far enough to have room
             // for it, then given the rest of the expansion to land. On close

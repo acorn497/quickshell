@@ -190,15 +190,40 @@ palette="$(
       # Push a colour to at least `ratio` against the background it is drawn on.
       # Brightening is tried first; if even tone 100 cannot reach the ratio (a
       # pale wallpaper), it goes the other way and darkens instead.
-      function ensureContrast(h, bgY, ratio,    y, need) {
+      # Brightening and darkening are two different equations for the same
+      # ratio, so both are tried and the better one wins - picking by which
+      # raw target overflowed 1 (the old approach) meant a background that
+      # merely fell a hair short of reaching `ratio` by brightening (e.g.
+      # 4.31 vs a 4.5 target) got shoved all the way to the darken branch,
+      # crushing the accent to near-black to nominally hit the number. A
+      # floor (minTargetY) also caps how far darkening is allowed to go, so a
+      # background that is simply too bright for `ratio` to be reachable at
+      # all comes out as a usable dim color instead of literal black - a
+      # slightly-under-target accent reads fine, a black one reads as no
+      # accent at all.
+      function ensureContrast(h, bgY, ratio,    y, brightNeed, darkNeed, brightRatio, darkRatio, minTargetY) {
         y = yOfHex(h)
         if (ratioOf(y, bgY) >= ratio) return h
-        need = (bgY + 0.05) * ratio - 0.05
-        if (need > 1) {
-          need = (bgY + 0.05) / ratio - 0.05
-          if (need < 0) need = 0
-        }
-        return atTone(h, toneFromY(need))
+
+        minTargetY = yAtTone(14)
+
+        brightNeed = (bgY + 0.05) * ratio - 0.05
+        if (brightNeed > 1) brightNeed = 1
+        if (brightNeed < 0) brightNeed = 0
+        brightRatio = ratioOf(brightNeed, bgY)
+
+        darkNeed = (bgY + 0.05) / ratio - 0.05
+        if (darkNeed < minTargetY) darkNeed = minTargetY
+        if (darkNeed > 1) darkNeed = 1
+        darkRatio = ratioOf(darkNeed, bgY)
+
+        if (brightRatio >= ratio && darkRatio >= ratio)
+          return (abs(brightNeed - y) <= abs(darkNeed - y)) ? atTone(h, toneFromY(brightNeed)) : atTone(h, toneFromY(darkNeed))
+        if (brightRatio >= ratio)
+          return atTone(h, toneFromY(brightNeed))
+        if (darkRatio >= ratio)
+          return atTone(h, toneFromY(darkNeed))
+        return (brightRatio >= darkRatio) ? atTone(h, toneFromY(brightNeed)) : atTone(h, toneFromY(darkNeed))
       }
       function adjust(h, minLum, maxLum, minSat,    r, gg, b, max, min, lum, sat, target, factor, avg) {
         unpack(substr(h, 2, 6), "j")
@@ -309,6 +334,16 @@ palette="$(
         # icons, not just fills.
         target = accentContrast + 0
         if (target < 1) target = 4.5
+        # Captured before ensureContrast can push primary hard toward black/
+        # white chasing 4.5:1 - that boost is only needed because primary also
+        # has to work as legible text/icon/border. tint exists for the
+        # opposite job (a soft translucent fill/wash), so it is built from the
+        # pre-boost colour and given no contrast floor of its own: a fill
+        # does not need to read as text, and forcing one to the same ratio is
+        # exactly what was making low-alpha cards/toggles/buttons look like
+        # solid saturated paint instead of a tint.
+        tintBase = primary
+        tint = mix(tintBase, neutral, 0.55)
         primary = ensureContrast(primary, bgY, target)
 
         if (mode == "monochrome") {
@@ -340,6 +375,7 @@ palette="$(
 
         print "accent\t" primary
         print "accentAlt\t" accentAlt
+        print "tint\t" tint
         print "primary\t" primary
         print "secondary\t" secondary
         print "tertiary\t" tertiary

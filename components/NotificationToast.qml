@@ -28,44 +28,172 @@ PopupWindow {
     property int bottomMargin: 108
 
     property bool shown: false
-    property bool fading: false
-    property bool expanded: false
+    property bool expanded: true
     property bool swapping: false
-    property real cardOpacity: 0
+    property real cardOpacity: 1
     property real contentOpacity: 0
-    property real introOffset: 24
-    property real animatedWidth: 48
+    property string introPhase: "hidden"
+    property real introOffset: introTravel
+    property real unfoldProgress: 0
+    readonly property bool introducing: introPhase === "rising" || introPhase === "unfolding"
+    readonly property int capsuleSize: Tokens.notificationCompactHeight
+    readonly property int introTravel: Tokens.space5
+    readonly property var category: NotificationService.category(currentNotification)
+    readonly property color categoryColor: currentIsCritical ? warningColor
+        : category.key === "transfer" || category.key === "media" ? accentColor : infoIconColor
+    property real animatedWidth: expanded ? expandedWidth : compactWidth
     property real progress: 1
-    property int unseenCount: 0
+    readonly property int unseenCount: expanded ? pendingNotifications.length : 0
+    property bool suppressed: false
 
-    readonly property int compactWidth: 420
-    readonly property int expandedWidth: 472
+    readonly property string summaryText: currentNotification ? currentNotification.summary || "Notification" : "Notification"
+    readonly property string appIcon: currentNotification ? currentNotification.appIcon || hintIconName : hintIconName
+    // notification.image is always routed through Quickshell's "image://icon/"
+    // provider (verified live: even an explicit image-path hint to a missing
+    // file comes back as "image://icon/<path>"), and that provider resolves an
+    // unresolvable icon to its theme's placeholder glyph instead of erroring -
+    // so Image.status reports Ready with a literal "broken image" checkerboard
+    // for any notification whose picture (or bare app icon, which the provider
+    // mirrors into .image when nothing else is attached) doesn't resolve.
+    // image-path/image_data hints carry a plain filesystem path, so read those
+    // directly and load them as a real file:// URL - that goes through Qt's
+    // normal local-file Image loading, which does report Error correctly (the
+    // icon provider is only unavoidable for the rarer raw-pixel-data hints).
+    // The spec lets image-path be either a file URI/path or a bare icon-theme
+    // name, and libnotify 0.8 routes notify-send's -i through it (verified on
+    // the bus: app_icon comes through empty and "battery-low-symbolic" arrives
+    // as image-path), so every icon-only notification the shell sends itself -
+    // battery warnings, bluetooth connect/disconnect - lands here. Loading a
+    // theme name as a file gives a permanently-loading PhotoPreview card, so
+    // the two cases are split: a path becomes the photo, a name becomes the
+    // app icon (NotificationAppIcon already resolves names against the theme).
+    readonly property var notificationHints: currentNotification && currentNotification.hints ? currentNotification.hints : ({})
+    readonly property string explicitImageHint: {
+        const raw = notificationHints["image-path"] || notificationHints["image_path"];
+        return typeof raw === "string" ? raw.trim() : "";
+    }
+    readonly property bool hintIsFile: explicitImageHint.startsWith("/") || /^[a-z][a-z0-9+.-]*:/i.test(explicitImageHint)
+    readonly property string explicitImagePath: hintIsFile ? explicitImageHint : ""
+    readonly property string hintIconName: hintIsFile ? "" : explicitImageHint
+    readonly property bool hasPixelImageData: !!(notificationHints["image-data"] || notificationHints["image_data"] || notificationHints["icon_data"])
+    readonly property string photoSource: !currentNotification ? ""
+        : explicitImagePath ? resolveImagePath(explicitImagePath)
+        : hasPixelImageData ? (currentNotification.image || "") : ""
+    readonly property bool hasPhoto: photoSource.length > 0
+    readonly property int maximumWidth: Math.max(Tokens.notificationCompactWidth, Math.min(Tokens.notificationMaximumWidth,
+        anchorWindow && anchorWindow.screen ? anchorWindow.screen.width - Tokens.space5 * 2 : Tokens.notificationMaximumWidth))
+    readonly property int contentLeft: Tokens.space3 + Tokens.space5 + Tokens.space1 + Tokens.borderThin + Tokens.space2
+    // compactPhoto's width is itself image-aspect-dependent (see PhotoPreview),
+    // so this tracks the id directly instead of a fixed token - a landscape
+    // image widens the reserved gutter, a portrait one narrows it back down.
+    readonly property int photoSpace: hasPhoto ? compactPhoto.width + Tokens.space2 : 0
+    readonly property int controlsSpace: Tokens.space2 + Tokens.space5 * 2 + Tokens.space0 + Tokens.space3
+    readonly property int compactWidth: Math.min(maximumWidth, Math.max(Tokens.notificationCompactWidth,
+        contentLeft + photoSpace + Math.ceil(Math.max(summaryMetrics.advanceWidth, bodyMetrics.advanceWidth)) + controlsSpace))
+    readonly property int expandedWidth: Math.min(maximumWidth, Math.max(Tokens.notificationExpandedWidth, compactWidth))
     readonly property bool currentIsCritical: currentNotification && Number(currentNotification.urgency) === 2
     readonly property string compactBodyText: currentNotification ? cleanText(currentNotification.body) : ""
-    readonly property int compactHeight: compactBodyText.length > 0 ? (currentIsCritical ? 64 : 60) : 48
-    readonly property int expandedHeight: 196
-    readonly property bool toastVisible: shown || fading
+    readonly property string compactBodyPreview: compactBodyText.replace(/\s+/g, " ")
+    readonly property int compactHeight: Tokens.notificationCompactHeight
+    readonly property int expandedHeight: Tokens.notificationExpandedHeight
+    readonly property bool toastVisible: shown
+    readonly property int overshootRoom: Math.ceil(maximumWidth * Tokens.modalOvershootRoom / 2)
     readonly property int visualCardHeight: expanded ? expandedHeight : compactHeight
     readonly property int displayDuration: notificationDisplayDuration(currentNotification)
-    readonly property bool hovered: cardMouse.containsMouse
+    readonly property bool hovered: cardHover.hovered
     readonly property var notificationValues: notifications || []
     readonly property int currentModelIndex: indexOfNotification(currentNotification)
     readonly property bool canGoOlder: currentModelIndex > 0
     readonly property bool canGoNewer: currentModelIndex >= 0 && currentModelIndex < notificationValues.length - 1
     readonly property string positionText: currentModelIndex >= 0 ? (currentModelIndex + 1) + " / " + notificationValues.length : "1 / 1"
 
-    function cleanText(text) {
-        if (!text)
-            return "";
+    TextMetrics {
+        id: summaryMetrics
+        text: toast.summaryText
+        font.family: toast.textFamily
+        font.pixelSize: Tokens.textSmall
+        font.weight: Tokens.weightEmphasis
+    }
 
-        return text.replace(/<[^>]*>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").trim();
+    TextMetrics {
+        id: bodyMetrics
+        text: toast.compactBodyPreview
+        font.family: toast.textFamily
+        font.pixelSize: Tokens.textCaption
+        font.weight: Tokens.weightBody
+    }
+
+    // Sized from the image's own aspect ratio rather than forced into a square,
+    // so a landscape screenshot gets its full width instead of a letterboxed
+    // sliver. Height is capped at maxHeight (the vertical room the toast has to
+    // spare) and width backs off from maxWidth to keep that same ratio - never
+    // the other way around, so the card never grows taller than the popup has
+    // room for while still using as much width as the image warrants.
+    component PhotoPreview: Rectangle {
+        id: preview
+
+        property string imageSource: ""
+        property int maxWidth: Tokens.notificationPreviewSize
+        property int maxHeight: Tokens.notificationPreviewSize
+        readonly property bool imageReady: picture.status === Image.Ready
+        readonly property real aspectRatio: imageReady && picture.implicitWidth > 0 && picture.implicitHeight > 0
+            ? picture.implicitWidth / picture.implicitHeight : 1
+        readonly property real fittedHeight: Math.min(maxHeight, maxWidth / aspectRatio)
+        readonly property real fittedWidth: Math.min(maxWidth, fittedHeight * aspectRatio)
+
+        width: imageReady ? Math.max(1, Math.round(fittedWidth)) : maxHeight
+        height: imageReady ? Math.max(1, Math.round(fittedHeight)) : maxHeight
+        // Only the loading/fallback state needs a visible card behind the icon -
+        // once the real image is showing, the box is sized to its exact fitted
+        // aspect ratio, so a translucent backdrop would only ever peek out as a
+        // stray tint at the rounded corners.
+        color: imageReady ? "transparent" : toast.mutedCardColor
+        radius: Tokens.radiusChip
+        clip: true
+
+        Image {
+            id: picture
+
+            anchors.fill: parent
+            source: preview.imageSource
+            sourceSize.width: preview.maxWidth * 2
+            fillMode: Image.PreserveAspectFit
+            asynchronous: true
+            visible: preview.imageReady
+        }
+
+        SvgIcon {
+            anchors.centerIn: parent
+            iconName: "image"
+            iconSize: Tokens.iconSmall
+            iconColor: toast.mutedTextColor
+            visible: !preview.imageReady
+        }
+    }
+
+    function cleanText(text) {
+        return NotificationService.cleanText(text);
+    }
+
+    // notification.image is a bare filesystem path for on-disk images (unlike
+    // appIcon, which already goes through resolveIcon in NotificationAppIcon).
+    // Assigning that straight to Image.source lets Qt misresolve it against the
+    // QML file's base URL instead of erroring cleanly, which paints the
+    // scenegraph's missing-texture checkerboard instead of falling back.
+    function resolveImagePath(value) {
+        const path = value.trim();
+        if (!path)
+            return "";
+        if (/^[a-z][a-z0-9+.-]*:/i.test(path))
+            return path;
+        return "file://" + path.split("/").map(encodeURIComponent).join("/");
     }
 
     function notificationDisplayDuration(notification) {
         if (!notification)
             return 5000;
 
-        if (notification.urgency === 2)
+        if (Number(notification.urgency) === 2)
             return 10000;
 
         const length = cleanText(notification.body).length;
@@ -77,174 +205,203 @@ PopupWindow {
             return -1;
 
         for (let i = 0; i < notificationValues.length; i++) {
-            if (notificationValues[i] === notification || notificationValues[i].id === notification.id)
+            if (notificationValues[i] && (notificationValues[i] === notification || notificationValues[i].id === notification.id))
                 return i;
         }
         return -1;
     }
 
-    function iconSource(notification) {
-        if (!notification)
-            return "";
-
-        if (notification.appIcon && notification.appIcon.length > 0) {
-            const appIcon = Quickshell.iconPath(notification.appIcon, true);
-            if (appIcon && appIcon.length > 0)
-                return appIcon;
-        }
-
-        if (notification.desktopEntry && notification.desktopEntry.length > 0) {
-            const desktopIcon = Quickshell.iconPath(notification.desktopEntry.replace(/\.desktop$/, ""), true);
-            if (desktopIcon && desktopIcon.length > 0)
-                return desktopIcon;
-        }
-
-        return "";
-    }
-
     function visibleActions(notification) {
-        const actions = notification && notification.actions ? notification.actions : [];
-        const result = [];
-        for (let i = 0; i < actions.length; i++) {
-            if (actions[i] && actions[i].text && actions[i].text.trim().length > 0)
-                result.push(actions[i]);
-        }
-        return result;
+        return NotificationService.visibleActions(notification);
     }
 
-    function enqueue(notification) {
-        if (!notification)
-            return;
-
-        if (!shown && !fading) {
-            beginIntro(notification);
-            return;
-        }
-
-        const nextPending = pendingNotifications.slice();
-        nextPending.push(notification);
-        pendingNotifications = nextPending;
-
-        if (expanded) {
-            unseenCount += 1;
-            return;
-        }
-
-        if (fading) {
-            fadeOutAnimation.stop();
-            const queued = pendingNotifications.slice();
-            currentNotification = queued.pop();
-            pendingNotifications = queued;
-            fading = false;
-            shown = true;
-            contentOpacity = 0;
-            progress = 0;
-            refillAnimation.restart();
-            fadeRecoveryAnimation.restart();
-        }
-    }
-
-    function beginIntro(notification) {
+    function stopAnimations() {
         introAnimation.stop();
         swapOutAnimation.stop();
         swapInAnimation.stop();
-        refillAnimation.stop();
-        widthTransition.stop();
-        fadeRecoveryAnimation.stop();
+        expandTransition.stop();
         progressCountdown.stop();
-        fadeOutAnimation.stop();
-        shown = false;
-        fading = false;
-        expanded = false;
         swapping = false;
-        currentNotification = notification;
+    }
+
+    // Unmap immediately; the compositor fades the last buffer and its blur.
+    // Hiding a popup keeps its notification available in the notification center.
+    function hideAll() {
+        shown = false;
+        stopAnimations();
         pendingNotifications = [];
-        unseenCount = 0;
-        animatedWidth = 48;
-        introOffset = 24;
-        cardOpacity = 0;
-        contentOpacity = 0;
+        currentNotification = null;
+        expanded = false;
+        introPhase = "hidden";
         progress = 1;
+    }
+
+    function enqueue(notification) {
+        if (!notification || !notification.tracked || suppressed)
+            return;
+
+        if (!shown) {
+            beginIntro(notification);
+            return;
+        }
+        if (currentNotification && currentNotification.id === notification.id)
+            return;
+
+        for (let i = 0; i < pendingNotifications.length; i++) {
+            if (pendingNotifications[i] && pendingNotifications[i].id === notification.id)
+                return;
+        }
+        pendingNotifications = pendingNotifications.concat([notification]);
+    }
+
+    function beginIntro(notification) {
+        hideAll();
+        currentNotification = notification;
+        introPhase = "rising";
+        introOffset = introTravel;
+        unfoldProgress = 0;
+        cardOpacity = 1;
+        contentOpacity = 0;
         shown = true;
         introAnimation.start();
     }
 
     function startCountdown() {
         progressCountdown.stop();
+        if (!shown || !currentNotification || swapping || introducing)
+            return;
+
         progress = 1;
         progressCountdown.duration = displayDuration;
         progressCountdown.start();
-        if (hovered || expanded)
-            progressCountdown.pause();
+        updateCountdownPause();
+    }
+
+    function updateCountdownPause() {
+        if (progressCountdown.running)
+            progressCountdown.paused = hovered || expanded;
+    }
+
+    function refreshCurrent() {
+        if (shown && !introAnimation.running && !swapping)
+            startCountdown();
+    }
+
+    function prunePending() {
+        pendingNotifications = pendingNotifications.filter(function(notification) {
+            return notification && indexOfNotification(notification) >= 0;
+        });
     }
 
     function showNextPending() {
+        if (!shown || swapping || introducing)
+            return;
+
+        prunePending();
         if (pendingNotifications.length === 0) {
-            fadeAway();
+            hideAll();
             return;
         }
-
         progressCountdown.stop();
         swapping = true;
         swapOutAnimation.start();
     }
 
     function completeSwap() {
-        const nextPending = pendingNotifications.slice();
-        currentNotification = nextPending.shift();
-        pendingNotifications = nextPending;
-        progress = 0;
-        refillAnimation.start();
+        if (!shown)
+            return;
+
+        prunePending();
+        if (pendingNotifications.length === 0) {
+            hideAll();
+            return;
+        }
+        const next = pendingNotifications.slice();
+        currentNotification = next.shift();
+        pendingNotifications = next;
+        progress = 1;
         swapInAnimation.start();
     }
 
-    function fadeAway() {
-        if (expanded)
-            return;
-
-        progressCountdown.stop();
-        fading = true;
-        fadeOutAnimation.start();
-    }
+    // expandedContent/compactContent's opacity both follow contentOpacity, but
+    // neither is animated on its own when `expanded` flips - they just snap to
+    // their new visible/hidden state at full opacity while the card is still
+    // mid-resize, so the newly-shown side (icon included) gets revealed by the
+    // card's `clip: true` boundary catching up to it rather than genuinely
+    // fading in. That reveal-through-clip is what read as the icon "being
+    // dragged in" separately from the rest of the card. Cross-fading
+    // contentOpacity around the flip (mirroring the pending-notification swap
+    // animation below) replaces that with an actual fade.
+    property bool pendingExpanded: false
 
     function setExpanded(value) {
-        if (!shown || expanded === value)
+        if (!shown || swapping || introducing || expanded === value)
             return;
-
-        expanded = value;
-        widthTransition.stop();
-        widthTransition.to = expanded ? expandedWidth : compactWidth;
-        widthTransition.start();
-        if (expanded) {
-            if (progressCountdown.running)
-                progressCountdown.pause();
-            unseenCount = pendingNotifications.length;
-            return;
-        }
 
         progressCountdown.stop();
-        unseenCount = 0;
-        if (pendingNotifications.length > 0) {
-            const newest = pendingNotifications[pendingNotifications.length - 1];
-            pendingNotifications = [];
-            contentOpacity = 0;
-            currentNotification = newest;
-            swapInAnimation.start();
-        }
-        progress = 0;
-        refillAnimation.start();
-        startCountdownDelay.restart();
+        pendingExpanded = value;
+        swapping = true;
+        expandTransition.start();
+    }
+
+    function applyPendingExpanded() {
+        expanded = pendingExpanded;
+    }
+
+    function finishExpandTransition() {
+        swapping = false;
+        startCountdown();
     }
 
     function showModelIndex(index) {
         if (index < 0 || index >= notificationValues.length || notificationValues[index] === currentNotification)
             return;
 
+        showReplacement(notificationValues[index]);
+    }
+
+    function showReplacement(notification) {
+        pendingNotifications = pendingNotifications.filter(function(value) {
+            return value && value.id !== notification.id;
+        });
+        if (introducing) {
+            currentNotification = notification;
+            return;
+        }
+        stopAnimations();
+        currentNotification = notification;
+        cardOpacity = 1;
+        introOffset = 0;
+        unfoldProgress = 1;
+        introPhase = "ready";
         contentOpacity = 0;
-        currentNotification = notificationValues[index];
-        swapInAnimation.restart();
-        if (index === notificationValues.length - 1)
-            unseenCount = 0;
+        progress = 1;
+        swapping = true;
+        swapInAnimation.start();
+    }
+
+    // closed fires before removal from the server model and before destruction.
+    // Drop every reference here so neither the next frame nor the queue sees a
+    // destroyed QObject, including when closure interrupts an animation.
+    function removeNotification(id) {
+        pendingNotifications = pendingNotifications.filter(function(notification) {
+            return notification && notification.id !== id;
+        });
+        if (!currentNotification || currentNotification.id !== id)
+            return;
+
+        let replacement = pendingNotifications.length > 0 ? pendingNotifications[0] : null;
+        if (expanded) {
+            const remaining = notificationValues.filter(function(notification) {
+                return notification && notification.id !== id;
+            });
+            if (remaining.length > 0)
+                replacement = remaining[Math.max(0, Math.min(currentModelIndex - 1, remaining.length - 1))];
+        }
+        if (replacement)
+            showReplacement(replacement);
+        else
+            hideAll();
     }
 
     function goOlder() {
@@ -258,177 +415,166 @@ PopupWindow {
     }
 
     function dismissCurrent() {
-        if (!currentNotification)
-            return;
+        if (currentNotification)
+            currentNotification.dismiss();
+    }
 
-        const values = notificationValues;
-        const index = currentModelIndex;
-        let replacement = null;
-        if (index > 0)
-            replacement = values[index - 1];
-        else if (index >= 0 && index + 1 < values.length)
-            replacement = values[index + 1];
+    onSuppressedChanged: {
+        if (suppressed)
+            hideAll();
+    }
+    onHoveredChanged: updateCountdownPause()
+    onCurrentNotificationChanged: {
+        bodyFlickable.contentY = 0;
+        actionViewport.contentX = 0;
+    }
 
-        const dismissed = currentNotification;
-        if (replacement) {
-            contentOpacity = 0;
-            currentNotification = replacement;
-            swapInAnimation.restart();
-        } else if (pendingNotifications.length > 0 && !expanded) {
-            showNextPending();
-        } else {
-            expanded = false;
-            widthTransition.stop();
-            widthTransition.to = compactWidth;
-            widthTransition.start();
-            fadeAway();
-        }
-        dismissed.dismiss();
+    Connections {
+        target: toast.currentNotification
+
+        function onSummaryChanged() { Qt.callLater(toast.refreshCurrent); }
+        function onBodyChanged() { Qt.callLater(toast.refreshCurrent); }
+        function onUrgencyChanged() { Qt.callLater(toast.refreshCurrent); }
+    }
+
+    Behavior on animatedWidth {
+        enabled: toast.shown && !toast.introducing
+        NumberAnimation { duration: Tokens.durSlow; easing.type: Tokens.easeStandard }
     }
 
     anchor.window: anchorWindow
-    anchor.rect.x: anchorWindow && anchorWindow.screen ? Math.round((anchorWindow.screen.width - expandedWidth) / 2) : 0
-    anchor.rect.y: anchorWindow && anchorWindow.screen ? Math.round(anchorWindow.screen.height - expandedHeight - bottomMargin) : 0
-    implicitWidth: expandedWidth
-    implicitHeight: expandedHeight + 24
+    anchor.rect.x: anchorWindow && anchorWindow.screen ? Math.round((anchorWindow.screen.width - implicitWidth) / 2) : 0
+    anchor.rect.y: anchorWindow && anchorWindow.screen ? Math.round(anchorWindow.screen.height - expandedHeight - overshootRoom - bottomMargin) : 0
+    implicitWidth: maximumWidth + overshootRoom * 2
+    implicitHeight: expandedHeight + introTravel + overshootRoom * 2
     grabFocus: false
     color: "transparent"
-    visible: shown || fading
+    visible: shown
     mask: Region {
-        x: Math.round(card.x)
-        y: Math.round(card.y)
-        width: Math.round(card.width)
-        height: Math.round(card.height)
+        x: Math.round(card.x) - toast.overshootRoom
+        y: Math.round(card.y) - toast.overshootRoom
+        width: Math.round(card.width) + toast.overshootRoom * 2
+        height: Math.round(card.height) + toast.overshootRoom * 2
         radius: card.radius
     }
-    onHoveredChanged: {
-        if (!progressCountdown.running)
-            return;
-
-        if (hovered || expanded)
-            progressCountdown.pause();
-        else
-            progressCountdown.resume();
-    }
     HyprlandWindow.visibleMask: Region {
-        x: Math.round(card.x)
-        y: Math.round(card.y)
-        width: Math.round(card.width)
-        height: Math.round(card.height)
+        x: Math.round(card.x) - toast.overshootRoom
+        y: Math.round(card.y) - toast.overshootRoom
+        width: Math.round(card.width) + toast.overshootRoom * 2
+        height: Math.round(card.height) + toast.overshootRoom * 2
         radius: card.radius
     }
     Rectangle {
         id: card
 
-        width: toast.animatedWidth
+        width: toast.capsuleSize + (toast.animatedWidth - toast.capsuleSize) * toast.unfoldProgress
         height: toast.expanded ? toast.expandedHeight : toast.compactHeight
-        x: Math.round((parent.width - width) / 2)
-        y: Math.round(toast.expandedHeight - height + toast.introOffset)
-        radius: Tokens.radiusCard
+        x: (parent.width - width) / 2
+        y: toast.expandedHeight - height + toast.overshootRoom + toast.introOffset
+        radius: Tokens.radiusRow
         color: toast.backgroundColor
-        border.color: toast.currentIsCritical ? toast.warningColor : toast.borderColor
-        border.width: toast.currentIsCritical ? Tokens.borderThin : Tokens.borderThick
+        border.color: toast.currentIsCritical ? toast.warningColor : toast.softBorderColor
+        border.width: Tokens.borderThin
         opacity: toast.cardOpacity
         clip: true
 
-        MouseArea {
-            id: cardMouse
+        HoverHandler {
+            id: cardHover
+            enabled: toast.shown
+        }
 
-            anchors.fill: parent
-            hoverEnabled: true
-            acceptedButtons: Qt.NoButton
+        Item {
+            id: categoryBadge
+
+            width: Tokens.space5
+            height: Tokens.space5
+            // Measured against capsuleSize, never the live parent.width: the card
+            // is already growing on the same unfoldProgress, so centring against
+            // its current width makes this offset quadratic in u while the card's
+            // left edge moves linearly. The badge then hangs back toward the
+            // middle for the whole unfold and only snaps onto its margin at the
+            // end, reading as the icon sliding independently of the background.
+            x: (toast.capsuleSize - width) / 2 * (1 - toast.unfoldProgress) + Tokens.space3 * toast.unfoldProgress
+            anchors.verticalCenter: parent.verticalCenter
+            visible: !toast.expanded
+            opacity: toast.introducing ? 1 : toast.contentOpacity
+
+            NotificationAppIcon {
+                id: compactAppIcon
+
+                anchors.centerIn: parent
+                appIcon: toast.appIcon
+                fallbackIcon: toast.category.icon
+                fallbackColor: toast.categoryColor
+                iconSize: Tokens.iconSmall
+            }
         }
 
         Item {
             id: compactContent
 
-            anchors.fill: parent
+            // Keep text at its final layout width while the surface unfolds.
+            width: toast.compactWidth
+            height: toast.compactHeight
+            anchors.verticalCenter: parent.verticalCenter
             visible: !toast.expanded
-
-            Rectangle {
-                id: compactIconCard
-
-                width: Tokens.tileSmall
-                height: Tokens.tileSmall
-                anchors.left: parent.left
-                anchors.leftMargin: Tokens.space2
-                anchors.verticalCenter: parent.verticalCenter
-                radius: Tokens.radiusTile
-                color: toast.currentIsCritical ? Qt.rgba(toast.warningColor.r, toast.warningColor.g, toast.warningColor.b, 0.14) : "transparent"
-                border.color: toast.currentIsCritical ? Qt.rgba(toast.warningColor.r, toast.warningColor.g, toast.warningColor.b, 0.5) : "transparent"
-                border.width: toast.currentIsCritical ? Tokens.borderThin : 0
-
-                Image {
-                    id: compactAppIcon
-
-                    anchors.centerIn: parent
-                    width: Tokens.iconLarge
-                    height: Tokens.iconLarge
-                    source: toast.iconSource(toast.currentNotification)
-                    sourceSize.width: Tokens.iconLarge * 2
-                    sourceSize.height: Tokens.iconLarge * 2
-                    fillMode: Image.PreserveAspectFit
-                    smooth: true
-                    visible: !toast.currentIsCritical && source.toString().length > 0
-                }
-
-                SvgIcon {
-                    anchors.centerIn: parent
-                    visible: toast.currentIsCritical || !compactAppIcon.visible
-                    iconName: toast.currentIsCritical ? "circle-alert" : "info"
-                    iconSize: Tokens.iconMedium
-                    iconColor: toast.currentIsCritical ? toast.warningColor : toast.infoIconColor
-                }
-            }
-
-            Rectangle {
-                width: 3
-                anchors.left: parent.left
-                anchors.top: parent.top
-                anchors.bottom: parent.bottom
-                color: toast.warningColor
-                visible: toast.currentIsCritical
-            }
+            opacity: toast.contentOpacity
+            enabled: !toast.swapping && !toast.introducing
 
             Rectangle {
                 id: compactDivider
 
                 width: Tokens.borderThin
-                height: 22
-                anchors.left: compactIconCard.right
-                anchors.leftMargin: Tokens.space1
+                height: Tokens.space5
+                anchors.left: parent.left
+                anchors.leftMargin: Tokens.space3 + Tokens.space5 + Tokens.space1
                 anchors.verticalCenter: parent.verticalCenter
                 color: toast.softBorderColor
             }
 
+            PhotoPreview {
+                id: compactPhoto
+
+                anchors.left: parent.left
+                anchors.leftMargin: toast.contentLeft
+                anchors.verticalCenter: parent.verticalCenter
+                maxWidth: Tokens.notificationPreviewMaxWidth
+                maxHeight: Tokens.notificationPreviewSize
+                imageSource: toast.photoSource
+                visible: toast.hasPhoto
+            }
+
             Column {
-                anchors.left: compactDivider.right
-                anchors.leftMargin: Tokens.space2
+                anchors.left: parent.left
+                anchors.leftMargin: toast.contentLeft + toast.photoSpace
                 anchors.right: expandButton.left
                 anchors.rightMargin: Tokens.space2
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: Tokens.space0
-                opacity: toast.contentOpacity
 
                 Text {
                     width: parent.width
-                    text: toast.currentNotification ? toast.currentNotification.summary : "Notification"
+                    text: toast.summaryText
+                    height: Tokens.textSmall + Tokens.space0
+                    textFormat: Text.PlainText
                     color: toast.textColor
-                    font.family: toast.titleFamily
-                    font.pixelSize: Tokens.textBody
+                    font.family: toast.textFamily
+                    font.pixelSize: Tokens.textSmall
                     font.weight: Tokens.weightEmphasis
                     elide: Text.ElideRight
                 }
 
                 Text {
                     width: parent.width
-                    text: toast.compactBodyText
+                    text: toast.compactBodyPreview
+                    height: Tokens.textCaption + Tokens.space0
+                    textFormat: Text.PlainText
                     color: toast.mutedTextColor
                     font.family: toast.textFamily
                     font.pixelSize: Tokens.textCaption
                     font.weight: Tokens.weightBody
-                    maximumLineCount: 2
-                    wrapMode: Text.WordWrap
+                    maximumLineCount: 1
+                    wrapMode: Text.NoWrap
                     elide: Text.ElideRight
                 }
             }
@@ -436,36 +582,61 @@ PopupWindow {
             IconButton {
                 id: expandButton
 
-                anchors.right: parent.right
-                anchors.rightMargin: Tokens.space2
+                anchors.right: compactHideButton.left
+                anchors.rightMargin: Tokens.space0
                 anchors.verticalCenter: parent.verticalCenter
-                buttonSize: Tokens.controlSmall
+                buttonSize: Tokens.space5
                 cornerRadius: Tokens.radiusChip
-                iconName: "expand"
+                iconName: "chevron-up"
                 iconSize: Tokens.iconSmall
+                iconColor: toast.mutedTextColor
                 backgroundColor: "transparent"
                 hoverColor: toast.backgroundColorAlt
                 pressedColor: toast.backgroundColorAlt
                 borderColor: toast.softBorderColor
-                hoverBorderWidth: Tokens.borderThin
+                hoverBorderWidth: 0
                 tooltipText: "Expand"
                 tooltipDirection: "top"
                 tooltipBackgroundColor: toast.backgroundColor
                 tooltipBorderColor: toast.borderColor
                 tooltipTextColor: toast.textColor
                 tooltipTextFamily: toast.textFamily
-                opacity: toast.contentOpacity
                 onClicked: toast.setExpanded(true)
+            }
+
+            IconButton {
+                id: compactHideButton
+
+                anchors.right: parent.right
+                anchors.rightMargin: Tokens.space3
+                anchors.verticalCenter: parent.verticalCenter
+                buttonSize: Tokens.space5
+                cornerRadius: Tokens.radiusChip
+                iconName: "x"
+                iconSize: Tokens.iconSmall
+                iconColor: toast.mutedTextColor
+                backgroundColor: "transparent"
+                hoverColor: toast.backgroundColorAlt
+                pressedColor: toast.backgroundColorAlt
+                borderColor: toast.softBorderColor
+                hoverBorderWidth: 0
+                tooltipText: "Hide popups · Keep in notification center"
+                tooltipDirection: "top"
+                tooltipBackgroundColor: toast.backgroundColor
+                tooltipBorderColor: toast.borderColor
+                tooltipTextColor: toast.textColor
+                tooltipTextFamily: toast.textFamily
+                onClicked: toast.hideAll()
             }
 
             Rectangle {
                 anchors.left: parent.left
-                anchors.leftMargin: Tokens.space2
+                anchors.leftMargin: Tokens.space3
                 anchors.bottom: parent.bottom
-                width: Math.max(0, (parent.width - Tokens.space2 * 2) * toast.progress)
+                width: Math.max(0, (parent.width - Tokens.space3 * 2) * toast.progress)
                 height: Tokens.borderThin
                 color: toast.currentIsCritical ? toast.warningColor : toast.accentColor
-                opacity: toast.expanded ? 0 : 0.62
+                opacity: toast.currentIsCritical ? 0.5 : 0.24
             }
         }
 
@@ -473,9 +644,10 @@ PopupWindow {
             id: expandedContent
 
             anchors.fill: parent
-            anchors.margins: Tokens.padPanel
+            anchors.margins: Tokens.padCard
             visible: toast.expanded
             opacity: toast.contentOpacity
+            enabled: !toast.swapping
 
             Item {
                 id: expandedHeader
@@ -483,55 +655,43 @@ PopupWindow {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
-                height: Tokens.controlMedium
+                height: Tokens.space5
 
-                Rectangle {
+                NotificationAppIcon {
                     id: expandedHeaderIcon
 
-                    width: Tokens.tileSmall
-                    height: Tokens.tileSmall
                     anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
-                    radius: Tokens.radiusTile
-                    color: toast.currentIsCritical ? Qt.rgba(toast.warningColor.r, toast.warningColor.g, toast.warningColor.b, 0.14) : "transparent"
-                    border.color: toast.currentIsCritical ? Qt.rgba(toast.warningColor.r, toast.warningColor.g, toast.warningColor.b, 0.5) : "transparent"
-                    border.width: toast.currentIsCritical ? Tokens.borderThin : 0
+                    appIcon: toast.appIcon
+                    fallbackIcon: toast.category.icon
+                    fallbackColor: toast.categoryColor
+                    iconSize: Tokens.iconSmall
+                }
 
-                    Image {
-                        id: expandedAppIcon
+                Rectangle {
+                    id: expandedDivider
 
-                        anchors.centerIn: parent
-                        width: Tokens.iconLarge
-                        height: Tokens.iconLarge
-                        source: toast.iconSource(toast.currentNotification)
-                        sourceSize.width: Tokens.iconLarge * 2
-                        sourceSize.height: Tokens.iconLarge * 2
-                        fillMode: Image.PreserveAspectFit
-                        smooth: true
-                        visible: !toast.currentIsCritical && source.toString().length > 0
-                    }
-
-                    SvgIcon {
-                        anchors.centerIn: parent
-                        visible: toast.currentIsCritical || !expandedAppIcon.visible
-                        iconName: toast.currentIsCritical ? "circle-alert" : "info"
-                        iconSize: Tokens.iconMedium
-                        iconColor: toast.currentIsCritical ? toast.warningColor : toast.infoIconColor
-                    }
+                    anchors.left: expandedHeaderIcon.right
+                    anchors.leftMargin: Tokens.space2
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Tokens.borderThin
+                    height: Tokens.space4
+                    color: toast.softBorderColor
                 }
 
                 Text {
-                    anchors.left: expandedHeaderIcon.right
+                    anchors.left: expandedDivider.right
                     anchors.leftMargin: Tokens.space2
                     anchors.right: headerDismissButton.left
                     anchors.rightMargin: Tokens.space2
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
-                    text: (toast.currentIsCritical ? "Critical · " : "") + (toast.currentNotification && toast.currentNotification.appName ? toast.currentNotification.appName : "Application")
+                    textFormat: Text.PlainText
+                    text: NotificationService.appName(toast.currentNotification) + " · " + toast.category.label
                     color: toast.currentIsCritical ? toast.warningColor : toast.mutedTextColor
                     font.family: toast.textFamily
                     font.pixelSize: Tokens.textCaption
-                    font.weight: Tokens.weightEmphasis
+                    font.weight: Tokens.weightBody
                     verticalAlignment: Text.AlignVCenter
                     elide: Text.ElideRight
                 }
@@ -542,14 +702,15 @@ PopupWindow {
                     anchors.right: collapseButton.left
                     anchors.rightMargin: Tokens.space1
                     anchors.verticalCenter: parent.verticalCenter
-                    buttonSize: Tokens.controlSmall
+                    buttonSize: Tokens.space5
                     iconName: "trash-2"
                     iconSize: Tokens.iconSmall
+                    iconColor: toast.mutedTextColor
                     backgroundColor: "transparent"
                     hoverColor: toast.backgroundColorAlt
                     pressedColor: toast.backgroundColorAlt
                     borderColor: toast.softBorderColor
-                    hoverBorderWidth: Tokens.borderThin
+                    hoverBorderWidth: 0
                     cornerRadius: Tokens.radiusChip
                     tooltipText: "Dismiss"
                     tooltipDirection: "bottom"
@@ -563,16 +724,18 @@ PopupWindow {
                 IconButton {
                     id: collapseButton
 
-                    anchors.right: parent.right
+                    anchors.right: expandedHideButton.left
+                    anchors.rightMargin: Tokens.space1
                     anchors.verticalCenter: parent.verticalCenter
-                    buttonSize: Tokens.controlSmall
-                    iconName: "minimize-2"
+                    buttonSize: Tokens.space5
+                    iconName: "chevron-down"
                     iconSize: Tokens.iconSmall
+                    iconColor: toast.mutedTextColor
                     backgroundColor: "transparent"
                     hoverColor: toast.backgroundColorAlt
                     pressedColor: toast.backgroundColorAlt
                     borderColor: toast.softBorderColor
-                    hoverBorderWidth: Tokens.borderThin
+                    hoverBorderWidth: 0
                     cornerRadius: Tokens.radiusChip
                     tooltipText: "Collapse"
                     tooltipDirection: "bottom"
@@ -583,27 +746,65 @@ PopupWindow {
                     onClicked: toast.setExpanded(false)
                 }
 
+                IconButton {
+                    id: expandedHideButton
+
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    buttonSize: Tokens.space5
+                    cornerRadius: Tokens.radiusChip
+                    iconName: "x"
+                    iconSize: Tokens.iconSmall
+                    iconColor: toast.mutedTextColor
+                    backgroundColor: "transparent"
+                    hoverColor: toast.backgroundColorAlt
+                    pressedColor: toast.backgroundColorAlt
+                    borderColor: toast.softBorderColor
+                    hoverBorderWidth: 0
+                    tooltipText: "Hide popups · Keep in notification center"
+                    tooltipDirection: "bottom"
+                    tooltipBackgroundColor: toast.backgroundColor
+                    tooltipBorderColor: toast.borderColor
+                    tooltipTextColor: toast.textColor
+                    tooltipTextFamily: toast.textFamily
+                    onClicked: toast.hideAll()
+                }
+
+            }
+
+            PhotoPreview {
+                id: expandedPhoto
+
+                anchors.left: parent.left
+                anchors.top: expandedHeader.bottom
+                anchors.topMargin: Tokens.space2
+                maxWidth: Tokens.notificationExpandedPreviewMaxWidth
+                maxHeight: Tokens.notificationExpandedPreviewSize
+                imageSource: toast.photoSource
+                visible: toast.hasPhoto
             }
 
             Text {
                 id: expandedTitle
 
-                anchors.left: parent.left
+                anchors.left: toast.hasPhoto ? expandedPhoto.right : parent.left
+                anchors.leftMargin: toast.hasPhoto ? Tokens.space3 : 0
                 anchors.right: parent.right
                 anchors.top: expandedHeader.bottom
                 anchors.topMargin: Tokens.space2
-                text: toast.currentNotification ? toast.currentNotification.summary : "Notification"
+                text: toast.summaryText
+                textFormat: Text.PlainText
                 color: toast.textColor
-                font.family: toast.titleFamily
-                font.pixelSize: Tokens.textBodyLarge
-                font.weight: Tokens.weightTitle
+                font.family: toast.textFamily
+                font.pixelSize: Tokens.textBody
+                font.weight: Tokens.weightEmphasis
                 elide: Text.ElideRight
             }
 
             Flickable {
                 id: bodyFlickable
 
-                anchors.left: parent.left
+                anchors.left: expandedTitle.left
                 anchors.right: parent.right
                 anchors.top: expandedTitle.bottom
                 anchors.topMargin: Tokens.space1
@@ -631,64 +832,65 @@ PopupWindow {
             Item {
                 id: expandedFooter
 
+                visible: toast.visibleActions(toast.currentNotification).length > 0 || toast.notificationValues.length > 1
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                height: Tokens.controlMedium
+                height: visible ? Tokens.space5 : 0
 
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    height: Tokens.borderThin
-                    color: toast.softBorderColor
-                }
-
-                Flow {
-                    id: actionFlow
+                Flickable {
+                    id: actionViewport
 
                     anchors.left: parent.left
                     anchors.right: unseenBadge.visible ? unseenBadge.left : navigationRow.left
                     anchors.rightMargin: Tokens.space2
                     anchors.verticalCenter: parent.verticalCenter
-                    height: visible ? Tokens.controlSmall : 0
+                    height: Tokens.space5
                     visible: toast.visibleActions(toast.currentNotification).length > 0
-                    spacing: Tokens.space1
+                    contentWidth: actionRow.implicitWidth
+                    contentHeight: height
+                    flickableDirection: Flickable.HorizontalFlick
+                    boundsBehavior: Flickable.StopAtBounds
+                    clip: true
 
-                    Repeater {
-                        model: toast.visibleActions(toast.currentNotification)
+                    Row {
+                        id: actionRow
+                        spacing: Tokens.space1
 
-                        Rectangle {
-                            width: Math.min(actionText.implicitWidth + Tokens.space4, 112)
-                            height: Tokens.controlSmall
-                            radius: Tokens.radiusChip
-                            color: actionMouse.pressed ? toast.backgroundColorAlt : actionMouse.containsMouse ? toast.cardColor : toast.mutedCardColor
-                            border.color: actionMouse.containsMouse ? toast.borderColor : toast.softBorderColor
-                            border.width: Tokens.borderThin
+                        Repeater {
+                            model: toast.visibleActions(toast.currentNotification)
 
-                            Text {
-                                id: actionText
+                            Rectangle {
+                                width: Math.min(actionText.implicitWidth + Tokens.space4, Math.max(Tokens.space5, actionViewport.width))
+                                height: Tokens.space5
+                                radius: Tokens.radiusChip
+                                color: actionMouse.pressed ? toast.backgroundColorAlt : actionMouse.containsMouse ? toast.cardColor : toast.mutedCardColor
 
-                                anchors.fill: parent
-                                anchors.leftMargin: Tokens.space2
-                                anchors.rightMargin: Tokens.space2
-                                text: modelData.text
-                                color: toast.textColor
-                                font.family: toast.textFamily
-                                font.pixelSize: Tokens.textCaption
-                                font.weight: Tokens.weightEmphasis
-                                elide: Text.ElideRight
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                            }
+                                Text {
+                                    id: actionText
 
-                            MouseArea {
-                                id: actionMouse
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Tokens.space2
+                                    anchors.rightMargin: Tokens.space2
+                                    text: modelData.text
+                                    textFormat: Text.PlainText
+                                    color: toast.textColor
+                                    font.family: toast.textFamily
+                                    font.pixelSize: Tokens.textCaption
+                                    font.weight: Tokens.weightBody
+                                    elide: Text.ElideRight
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
 
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: modelData.invoke()
+                                MouseArea {
+                                    id: actionMouse
+
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: modelData.invoke()
+                                }
                             }
                         }
                     }
@@ -697,21 +899,24 @@ PopupWindow {
                 Row {
                     id: navigationRow
 
+                    visible: toast.notificationValues.length > 1
+                    width: visible ? implicitWidth : 0
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: Tokens.space1
 
                     IconButton {
-                        buttonSize: Tokens.controlSmall
-                        iconName: "arrow-left"
+                        buttonSize: Tokens.space5
+                        iconName: "chevron-left"
                         iconSize: Tokens.iconSmall
+                        iconColor: toast.mutedTextColor
                         enabled: toast.canGoOlder
                         opacity: enabled ? 1 : 0.28
                         backgroundColor: "transparent"
                         hoverColor: toast.backgroundColorAlt
                         pressedColor: toast.backgroundColorAlt
                         borderColor: toast.softBorderColor
-                        hoverBorderWidth: Tokens.borderThin
+                        hoverBorderWidth: 0
                         cornerRadius: Tokens.radiusChip
                         tooltipText: "Older"
                         tooltipDirection: "top"
@@ -723,10 +928,10 @@ PopupWindow {
                     }
 
                     Text {
-                        width: 42
-                        height: Tokens.controlSmall
+                        width: Math.max(Tokens.space6, implicitWidth + Tokens.space1)
+                        height: Tokens.space5
                         text: toast.positionText
-                        color: toast.textColor
+                        color: toast.mutedTextColor
                         font.family: toast.textFamily
                         font.pixelSize: Tokens.textCaption
                         font.weight: Tokens.weightEmphasis
@@ -735,17 +940,17 @@ PopupWindow {
                     }
 
                     IconButton {
-                        buttonSize: Tokens.controlSmall
-                        iconName: "arrow-left"
+                        buttonSize: Tokens.space5
+                        iconName: "chevron-right"
                         iconSize: Tokens.iconSmall
-                        rotation: 180
+                        iconColor: toast.mutedTextColor
                         enabled: toast.canGoNewer
                         opacity: enabled ? 1 : 0.28
                         backgroundColor: "transparent"
                         hoverColor: toast.backgroundColorAlt
                         pressedColor: toast.backgroundColorAlt
                         borderColor: toast.softBorderColor
-                        hoverBorderWidth: Tokens.borderThin
+                        hoverBorderWidth: 0
                         cornerRadius: Tokens.radiusChip
                         tooltipText: "Newer"
                         tooltipDirection: "top"
@@ -764,20 +969,20 @@ PopupWindow {
                     anchors.right: navigationRow.left
                     anchors.rightMargin: Tokens.space2
                     anchors.verticalCenter: parent.verticalCenter
-                    width: Math.max(24, unseenText.implicitWidth + Tokens.space3)
-                    height: Tokens.controlSmall
+                    width: Math.max(Tokens.space5, unseenText.implicitWidth + Tokens.space2)
+                    height: Tokens.space5
                     radius: Tokens.radiusChip
-                    color: toast.accentColor
+                    color: toast.mutedCardColor
 
                     Text {
                         id: unseenText
 
                         anchors.fill: parent
                         text: "+" + toast.unseenCount
-                        color: toast.textColor
+                        color: toast.categoryColor
                         font.family: toast.textFamily
                         font.pixelSize: Tokens.textCaption
-                        font.weight: Tokens.weightDisplay
+                        font.weight: Tokens.weightEmphasis
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                     }
@@ -786,16 +991,7 @@ PopupWindow {
         }
 
         Behavior on height {
-            enabled: toast.shown && !toast.fading
-
-            NumberAnimation {
-                duration: Tokens.durSlow
-                easing.type: Tokens.easeStandard
-            }
-        }
-
-        Behavior on radius {
-            enabled: toast.shown && !toast.fading
+            enabled: toast.shown && !toast.introducing
 
             NumberAnimation {
                 duration: Tokens.durSlow
@@ -808,18 +1004,21 @@ PopupWindow {
         id: introAnimation
 
         ParallelAnimation {
-            NumberAnimation { target: toast; property: "cardOpacity"; to: 1; duration: Tokens.durSlow; easing.type: Tokens.easeStandard }
             NumberAnimation { target: toast; property: "introOffset"; to: 0; duration: Tokens.durSlow; easing.type: Tokens.easeStandard }
         }
         PauseAnimation { duration: Tokens.durFast }
+        ScriptAction { script: toast.introPhase = "unfolding" }
         ParallelAnimation {
-            NumberAnimation { target: toast; property: "animatedWidth"; to: toast.compactWidth; duration: Tokens.durSlow; easing.type: Tokens.easeStandard }
+            NumberAnimation { target: toast; property: "unfoldProgress"; to: 1; duration: Tokens.durModalEnter; easing.type: Tokens.easeStandard }
             SequentialAnimation {
-                PauseAnimation { duration: Tokens.durMedium }
-                NumberAnimation { target: toast; property: "contentOpacity"; to: 1; duration: Tokens.durMedium; easing.type: Tokens.easeStandard }
+                PauseAnimation { duration: Math.max(0, Tokens.durModalEnter - Tokens.durMedium) }
+                NumberAnimation { target: toast; property: "contentOpacity"; to: 1; duration: Math.min(Tokens.durMedium, Tokens.durModalEnter); easing.type: Tokens.easeStandard }
             }
         }
-        ScriptAction { script: toast.startCountdown() }
+        onFinished: {
+            toast.introPhase = "ready";
+            toast.startCountdown();
+        }
     }
 
     NumberAnimation {
@@ -832,33 +1031,6 @@ PopupWindow {
         duration: 5000
         easing.type: Easing.Linear
         onFinished: toast.showNextPending()
-    }
-
-    NumberAnimation {
-        id: refillAnimation
-
-        target: toast
-        property: "progress"
-        to: 1
-        duration: Tokens.durFast
-        easing.type: Tokens.easeStandard
-    }
-
-    NumberAnimation {
-        id: widthTransition
-
-        target: toast
-        property: "animatedWidth"
-        duration: Tokens.durSlow
-        easing.type: Tokens.easeStandard
-    }
-
-    ParallelAnimation {
-        id: fadeRecoveryAnimation
-
-        NumberAnimation { target: toast; property: "cardOpacity"; to: 1; duration: Tokens.durMedium; easing.type: Tokens.easeStandard }
-        NumberAnimation { target: toast; property: "contentOpacity"; to: 1; duration: Tokens.durMedium; easing.type: Tokens.easeStandard }
-        onFinished: toast.startCountdown()
     }
 
     SequentialAnimation {
@@ -877,43 +1049,17 @@ PopupWindow {
         duration: Tokens.durMedium
         easing.type: Tokens.easeStandard
         onFinished: {
-            if (toast.swapping) {
-                toast.swapping = false;
-                toast.startCountdown();
-            }
+            toast.swapping = false;
+            toast.startCountdown();
         }
     }
 
     SequentialAnimation {
-        id: fadeOutAnimation
+        id: expandTransition
 
-        NumberAnimation { target: toast; property: "cardOpacity"; to: 0; duration: Tokens.durSlow; easing.type: Tokens.easeExit }
-        ScriptAction {
-            script: {
-                toast.shown = false;
-                toast.fading = false;
-                toast.expanded = false;
-                toast.swapping = false;
-                toast.currentNotification = null;
-                toast.pendingNotifications = [];
-                toast.unseenCount = 0;
-                widthTransition.stop();
-                fadeRecoveryAnimation.stop();
-                toast.animatedWidth = 48;
-                toast.introOffset = 24;
-                toast.cardOpacity = 0;
-                toast.contentOpacity = 0;
-                toast.progress = 1;
-            }
-        }
+        NumberAnimation { target: toast; property: "contentOpacity"; to: 0; duration: Tokens.durMedium; easing.type: Tokens.easeExit }
+        ScriptAction { script: toast.applyPendingExpanded() }
+        NumberAnimation { target: toast; property: "contentOpacity"; to: 1; duration: Tokens.durMedium; easing.type: Tokens.easeStandard }
+        ScriptAction { script: toast.finishExpandTransition() }
     }
-
-    Timer {
-        id: startCountdownDelay
-
-        interval: 100
-        repeat: false
-        onTriggered: toast.startCountdown()
-    }
-
 }

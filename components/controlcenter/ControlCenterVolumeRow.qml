@@ -4,25 +4,25 @@ import ".."
 Rectangle {
     id: volumeRow
 
-    property var panel
+    property var host
     property var node
     property string iconName: "volume-2"
     property string title: ""
     property bool streamMode: false
     readonly property bool hasNode: node && node.audio
     readonly property bool muted: hasNode && node.audio.muted
-    readonly property real volumeLevel: hasNode ? panel.clamp01(node.audio.volume) : 0
+    readonly property real volumeLevel: hasNode ? host.clamp01(node.audio.volume) : 0
 
     height: Tokens.rowHeight
     radius: Tokens.radiusRow
-    color: panel.panelCardColor
-    border.color: panel.softBorderColor
+    color: host.panelCardColor
+    border.color: host.softBorderColor
     border.width: Tokens.borderThin
     opacity: hasNode ? 1 : 0.48
 
     Row {
         anchors.fill: parent
-        anchors.margins: Tokens.padRow
+        anchors.margins: Tokens.padCard
         spacing: Tokens.space2
 
         Rectangle {
@@ -32,7 +32,7 @@ Rectangle {
             height: Tokens.tileSmall
             anchors.verticalCenter: parent.verticalCenter
             radius: Tokens.radiusTile
-            color: volumeRow.muted ? panel.panelOffFillColor : panel.panelActiveFillColor
+            color: volumeRow.muted ? host.panelOffFillColor : host.panelActiveFillColor
 
             SvgIcon {
                 anchors.centerIn: parent
@@ -46,10 +46,10 @@ Rectangle {
                 visible: muteMouse.containsMouse
                 text: volumeRow.muted ? "Unmute" : "Mute"
                 direction: "right"
-                backgroundColor: panel.panelBackgroundColor
-                borderColor: panel.borderColor
-                textColor: panel.textColor
-                textFamily: panel.textFamily
+                backgroundColor: host.panelBackgroundColor
+                borderColor: host.borderColor
+                textColor: host.textColor
+                textFamily: host.textFamily
             }
 
             MouseArea {
@@ -59,7 +59,7 @@ Rectangle {
                 enabled: volumeRow.hasNode
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: panel.toggleNodeMute(volumeRow.node)
+                onClicked: host.toggleNodeMute(volumeRow.node)
             }
         }
 
@@ -76,9 +76,9 @@ Rectangle {
                 Text {
                     width: parent.width - volumeLevelText.width - parent.spacing
                     anchors.verticalCenter: parent.verticalCenter
-                    text: volumeRow.title.length > 0 ? volumeRow.title : panel.nodeTitle(volumeRow.node)
-                    color: panel.textColor
-                    font.family: panel.textFamily
+                    text: volumeRow.title.length > 0 ? volumeRow.title : host.nodeTitle(volumeRow.node)
+                    color: host.textColor
+                    font.family: host.textFamily
                     font.pixelSize: Tokens.textBody
                     font.weight: Tokens.weightEmphasis
                     elide: Text.ElideRight
@@ -90,8 +90,8 @@ Rectangle {
                     width: 36
                     anchors.verticalCenter: parent.verticalCenter
                     text: Math.round(volumeRow.volumeLevel * 100) + "%"
-                    color: panel.mutedTextColor
-                    font.family: panel.textFamily
+                    color: host.mutedTextColor
+                    font.family: host.textFamily
                     font.pixelSize: Tokens.textCaption
                     font.weight: Tokens.weightBody
                     horizontalAlignment: Text.AlignRight
@@ -102,13 +102,13 @@ Rectangle {
                 width: parent.width
                 height: 7
                 radius: 4
-                color: panel.softBorderColor
+                color: host.softBorderColor
 
                 Rectangle {
                     width: Math.max(0, parent.width * volumeRow.volumeLevel)
                     height: parent.height
                     radius: parent.radius
-                    color: volumeRow.muted ? panel.mutedTextColor : panel.accentColor
+                    color: volumeRow.muted ? host.mutedTextColor : host.accentColor
                     opacity: volumeRow.muted ? 0.45 : 0.9
                 }
 
@@ -118,11 +118,11 @@ Rectangle {
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onPressed: function(mouse) {
-                        panel.setNodeVolume(volumeRow.node, mouse.x / width);
+                        host.setNodeVolume(volumeRow.node, mouse.x / width);
                     }
                     onPositionChanged: function(mouse) {
                         if (pressed)
-                            panel.setNodeVolume(volumeRow.node, mouse.x / width);
+                            host.setNodeVolume(volumeRow.node, mouse.x / width);
                     }
                 }
             }
@@ -134,8 +134,8 @@ Rectangle {
             width: 34
             anchors.verticalCenter: parent.verticalCenter
             text: volumeRow.hasNode ? (volumeRow.muted ? "Muted" : "") : "N/A"
-            color: panel.mutedTextColor
-            font.family: panel.textFamily
+            color: host.mutedTextColor
+            font.family: host.textFamily
             font.pixelSize: Tokens.textCaption
             font.weight: Tokens.weightBody
             horizontalAlignment: Text.AlignRight

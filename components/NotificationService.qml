@@ -1,6 +1,7 @@
 pragma Singleton
 
 import QtQuick
+import QtQml.Models
 import Quickshell
 import Quickshell.Services.Notifications
 
@@ -20,6 +21,7 @@ Singleton {
     // Raised only for genuinely new notifications, so a replay of persisted
     // ones on startup doesn't fire a burst of toasts.
     signal notificationReceived(var notification)
+    signal notificationClosed(int id)
 
     readonly property var tracked: server.trackedNotifications.values
 
@@ -36,6 +38,64 @@ Singleton {
     // Group key -> expanded. Kept here rather than in the page so the
     // expansion survives navigating away and back.
     property var expandedGroups: ({})
+
+    readonly property var categories: ({
+        "message": { "key": "message", "label": "Messages", "icon": "message-circle" },
+        "email": { "key": "email", "label": "Mail", "icon": "mail" },
+        "transfer": { "key": "transfer", "label": "File transfers", "icon": "download" },
+        "media": { "key": "media", "label": "Media", "icon": "volume-2" },
+        "system": { "key": "system", "label": "System", "icon": "settings" },
+        "general": { "key": "general", "label": "General", "icon": "bell" },
+        "urgent": { "key": "urgent", "label": "Urgent", "icon": "circle-alert" }
+    })
+
+    // Used only when the sender omits a recognized category hint. Match app
+    // identities, not message contents, so the same app stays predictable.
+    property var applicationCategories: ({
+        "discord": "message", "vesktop": "message", "slack": "message",
+        "telegram": "message", "telegram desktop": "message", "org.telegram.desktop": "message",
+        "signal": "message", "org.signal.signal": "message",
+        "thunderbird": "email", "org.mozilla.thunderbird": "email", "kmail": "email",
+        "spotify": "media", "com.spotify.client": "media",
+        "soundcloud": "media", "soundcloud desktop": "media", "soundcloud_desktop": "media",
+        "vlc": "media", "org.videolan.vlc": "media", "mpv": "media",
+        "quickshell": "system", "networkmanager": "system",
+        "blueman": "system", "org.kde.kdeconnect": "system"
+    })
+
+    function categoryKey(notification) {
+        if (!notification)
+            return "general";
+        if (Number(notification.urgency) === 2)
+            return "urgent";
+
+        const hint = notification.hints && typeof notification.hints.category === "string"
+            ? notification.hints.category.trim().toLowerCase().split(".")[0] : "";
+        switch (hint) {
+        case "im": case "presence": case "call": return "message";
+        case "email": return "email";
+        case "transfer": return "transfer";
+        case "device": case "network": case "system": return "system";
+        case "media": case "music": case "video": return "media";
+        }
+
+        const identities = [notification.desktopEntry, notification.appName];
+        for (let i = 0; i < identities.length; i++) {
+            let identity = String(identities[i] || "").trim().toLowerCase();
+            if (!Object.prototype.hasOwnProperty.call(applicationCategories, identity))
+                identity = identity.replace(/\.desktop$/, "");
+            if (!Object.prototype.hasOwnProperty.call(applicationCategories, identity))
+                continue;
+            const key = applicationCategories[identity];
+            if (Object.prototype.hasOwnProperty.call(categories, key))
+                return key;
+        }
+        return "general";
+    }
+
+    function category(notification) {
+        return categories[categoryKey(notification)];
+    }
 
     // Notification bodies arrive as markup even with bodyMarkupSupported
     // false, so the tags are stripped rather than trusted.
@@ -110,6 +170,19 @@ Singleton {
         const next = Object.assign({}, expandedGroups);
         next[key] = !next[key];
         expandedGroups = next;
+    }
+
+    Instantiator {
+        model: server.trackedNotifications
+
+        delegate: Connections {
+            required property var modelData
+            target: modelData
+
+            function onClosed(reason) {
+                root.notificationClosed(modelData.id);
+            }
+        }
     }
 
     NotificationServer {

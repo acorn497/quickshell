@@ -13,7 +13,7 @@ Item {
         // space3 between a label and its cards and between sibling cards.
         // Section-to-section distance comes from topPadding on the labels below.
         spacing: Tokens.space3
-        visible: settings.selectedSettingsTab === 5
+        visible: settings.selectedSettingsTab === 4
 
         SectionLabel {
             text: "Hyprland"

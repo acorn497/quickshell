@@ -35,7 +35,7 @@ PanelWindow {
     property real contentOpacity: open ? 1 : 0
     readonly property bool confirmationOpen: pendingPowerItem !== null
     readonly property int launchpadWidth: 380
-    // Fits padPanel insets + header + five 44px action rows + divider + hints.
+    // Fits padPanel insets + header + five 44px action rows + divider.
     readonly property int launchpadHeight: 352
     readonly property var powerItems: [{
         "label": "Lock",
@@ -146,6 +146,17 @@ PanelWindow {
         selectedPowerIndex = (selectedPowerIndex + delta + count) % count;
     }
 
+    function animateShortcutHint(key) {
+        if (key === "up")
+            upShortcut.press(0, -1);
+        else if (key === "down")
+            downShortcut.press(0, 1);
+        else if (key === "enter")
+            enterShortcut.press(0, 0);
+        else if (key === "escape")
+            escapeShortcut.press(0, 0);
+    }
+
     anchors {
         top: true
         bottom: true
@@ -158,12 +169,8 @@ PanelWindow {
     focusable: powerLaunchpad.open
     color: "transparent"
     // Unmaps immediately on close instead of staying mapped through a QML
-    // opacity fade — Hyprland's layersOut animation (already enabled,
-    // look-and-feel.lua) now owns the exit fade for this layer surface, the
-    // only way to get the compositor's blur to fade smoothly along with it
-    // instead of popping off at the ignore_alpha threshold. `closing` stays
-    // — closeTimer below still delays the confirmationRequested handoff by
-    // 160ms, that's unrelated to visibility.
+    // opacity fade — Hyprland's layersOut animation owns the exit fade for
+    // this layer surface, including its blur.
     visible: open
     onOpenChanged: {
         if (open)
@@ -200,15 +207,19 @@ PanelWindow {
         focus: powerLaunchpad.open
         Keys.onPressed: function(event) {
             if (event.key === Qt.Key_Escape) {
+                powerLaunchpad.animateShortcutHint("escape");
                 powerLaunchpad.closeLaunchpad();
                 event.accepted = true;
-            } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Left) {
+            } else if (event.key === Qt.Key_Up) {
                 powerLaunchpad.moveSelection(-1);
+                powerLaunchpad.animateShortcutHint("up");
                 event.accepted = true;
-            } else if (event.key === Qt.Key_Down || event.key === Qt.Key_Right) {
+            } else if (event.key === Qt.Key_Down) {
                 powerLaunchpad.moveSelection(1);
+                powerLaunchpad.animateShortcutHint("down");
                 event.accepted = true;
             } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                powerLaunchpad.animateShortcutHint("enter");
                 powerLaunchpad.runPowerActionAt(powerLaunchpad.selectedPowerIndex);
                 event.accepted = true;
             } else if (event.key >= Qt.Key_1 && event.key <= Qt.Key_5) {
@@ -326,35 +337,11 @@ PanelWindow {
                 onClicked: powerLaunchpad.requestPowerAction(powerLaunchpad.powerItems[4])
             }
 
-            Row {
-                width: parent.width
-                height: 20
-                spacing: Tokens.space4
-
-                Text {
-                    height: parent.height
-                    text: "Esc  Close"
-                    color: powerLaunchpad.mutedTextColor
-                    font.family: powerLaunchpad.textFamily
-                    font.pixelSize: Tokens.textCaption
-                    verticalAlignment: Text.AlignVCenter
-                }
-
-                Text {
-                    height: parent.height
-                    text: "Enter  Run selected"
-                    color: powerLaunchpad.mutedTextColor
-                    font.family: powerLaunchpad.textFamily
-                    font.pixelSize: Tokens.textCaption
-                    verticalAlignment: Text.AlignVCenter
-                }
-            }
         }
 
-        // Only actually plays on entrance now — the window unmaps the instant
-        // `open` goes false (see `visible` above), before a close-direction
-        // frame of this Behavior could ever render. Left in place since it's
-        // shared with the open-direction animation via the open ? : ternary.
+        // The card only renders its entrance while `open` is true. The
+        // full-screen layer may remain mapped for a confirmation backdrop, so
+        // a close-direction frame must still stay invisible through opacity.
         //
         // Animators rather than NumberAnimations: these run on the render
         // thread, so the entrance keeps interpolating even when the GUI thread
@@ -370,13 +357,115 @@ PanelWindow {
 
         Behavior on scale {
             NumberAnimation {
-                // Unconditional: `visible: open` unmaps the surface the instant
-                // the flag flips, so the exit branch was never drawn - and
-                // binding easing to the same flag that drives scale is an
-                // unordered race that can hand the entrance the exit curve.
+                // Keep the entrance curve independent from the backdrop's
+                // visibility. A pending confirmation can keep the layer mapped
+                // after `open` becomes false while the card opacity fades out.
                 duration: Tokens.durModalEnter
                 easing.type: Tokens.easeEmphasis
                 easing.overshoot: Tokens.overshootModal
+            }
+        }
+    }
+
+    Row {
+        id: shortcutHint
+
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: Tokens.space4
+        spacing: Tokens.space2
+        opacity: powerLaunchpad.contentOpacity
+
+        Row {
+            spacing: Tokens.space1
+
+            ShortcutHintKey {
+                id: upShortcut
+
+                text: "↑"
+                hintColor: powerLaunchpad.mutedTextColor
+                hintFontFamily: powerLaunchpad.textFamily
+                hintOutlineColor: powerLaunchpad.backgroundColor
+            }
+
+            ShortcutHintKey {
+                id: downShortcut
+
+                text: "↓"
+                hintColor: powerLaunchpad.mutedTextColor
+                hintFontFamily: powerLaunchpad.textFamily
+                hintOutlineColor: powerLaunchpad.backgroundColor
+            }
+
+            Text {
+                text: "move"
+                color: powerLaunchpad.mutedTextColor
+                font.family: powerLaunchpad.textFamily
+                font.pixelSize: Tokens.textCaption
+                style: Text.Outline
+                styleColor: powerLaunchpad.backgroundColor
+            }
+        }
+
+        Text {
+            text: "·"
+            color: powerLaunchpad.mutedTextColor
+            font.family: powerLaunchpad.textFamily
+            font.pixelSize: Tokens.textCaption
+            style: Text.Outline
+            styleColor: powerLaunchpad.backgroundColor
+        }
+
+        Row {
+            spacing: Tokens.space1
+
+            ShortcutHintKey {
+                id: enterShortcut
+
+                text: "Enter"
+                hintColor: powerLaunchpad.mutedTextColor
+                hintFontFamily: powerLaunchpad.textFamily
+                hintOutlineColor: powerLaunchpad.backgroundColor
+            }
+
+            Text {
+                text: "run"
+                color: powerLaunchpad.mutedTextColor
+                font.family: powerLaunchpad.textFamily
+                font.pixelSize: Tokens.textCaption
+                style: Text.Outline
+                styleColor: powerLaunchpad.backgroundColor
+            }
+        }
+
+        Text {
+            text: "·"
+            color: powerLaunchpad.mutedTextColor
+            font.family: powerLaunchpad.textFamily
+            font.pixelSize: Tokens.textCaption
+            style: Text.Outline
+            styleColor: powerLaunchpad.backgroundColor
+        }
+
+        Row {
+            spacing: Tokens.space1
+
+            ShortcutHintKey {
+                id: escapeShortcut
+
+                text: "Esc"
+                hintColor: powerLaunchpad.mutedTextColor
+                hintFontFamily: powerLaunchpad.textFamily
+                hintOutlineColor: powerLaunchpad.backgroundColor
+            }
+
+            Text {
+                text: "close"
+                color: powerLaunchpad.mutedTextColor
+                font.family: powerLaunchpad.textFamily
+                font.pixelSize: Tokens.textCaption
+                style: Text.Outline
+                styleColor: powerLaunchpad.backgroundColor
             }
         }
     }

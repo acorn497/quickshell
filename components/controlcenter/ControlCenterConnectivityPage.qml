@@ -4,9 +4,9 @@ import ".."
 Column {
     id: connectivityPage
 
-    property var panel
+    property var host
 
-    readonly property bool passwordPromptVisible: panel.connectivityMode === "wifi" && ConnectivityService.wifiPasswordSsid.length > 0
+    readonly property bool passwordPromptVisible: host.connectivityMode === "wifi" && ConnectivityService.wifiPasswordSsid.length > 0
     readonly property bool statusVisible: ConnectivityService.actionStatus.length > 0
 
     spacing: Tokens.space3
@@ -20,37 +20,27 @@ Column {
         target: ConnectivityService
     }
 
-    // Same vertical metrics as SidePanelPageHeader-based pages: back button,
-    // gap, then an 82px header band, so the card below starts at
-    // Tokens.pageContentTop just like Activity/Volume/Notifications.
+    // An 82px header band, matching the other two pages' ControlCenterPageHeader
+    // height - there is no back button here (or on them): the tab bar above is
+    // the only navigation, so nothing in this page needs to reach "overview".
     Item {
         width: parent.width
-        height: Tokens.backButtonHeight + Tokens.space3 + Tokens.pageHeaderHeight
-
-        SidePanelBackButton {
-            id: connectivityBackButton
-
-            panel: connectivityPage.panel
-            width: Tokens.backButtonWidth
-            anchors.left: parent.left
-            anchors.top: parent.top
-            onClicked: panel.closeConnectivityManager()
-        }
+        height: Tokens.pageHeaderHeight
 
         Column {
             id: connectivityTitleBlock
 
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.top: connectivityBackButton.bottom
-            anchors.topMargin: Tokens.space3 + Math.max(0, Math.round((Tokens.pageHeaderHeight - height) / 2))
+            anchors.top: parent.top
+            anchors.topMargin: Math.max(0, Math.round((Tokens.pageHeaderHeight - height) / 2))
             spacing: Tokens.space0
 
             Text {
                 width: parent.width
-                text: panel.connectivityMode === "wifi" ? "Wi-Fi Networks" : "Bluetooth Devices"
-                color: panel.textColor
-                font.family: panel.titleFamily
+                text: host.connectivityMode === "wifi" ? "Wi-Fi Networks" : "Bluetooth Devices"
+                color: host.textColor
+                font.family: host.titleFamily
                 font.pixelSize: Tokens.textHeading
                 font.weight: Tokens.weightTitle
                 elide: Text.ElideRight
@@ -58,9 +48,9 @@ Column {
 
             Text {
                 width: parent.width
-                text: panel.connectivityMode === "wifi" ? ConnectivityService.wifiStatusText + (ConnectivityService.networkConnected && !ConnectivityService.wifiConnected ? " · " + ConnectivityService.networkStatusText : "") : BluetoothService.statusText
-                color: panel.mutedTextColor
-                font.family: panel.textFamily
+                text: host.connectivityMode === "wifi" ? ConnectivityService.wifiStatusText + (ConnectivityService.networkConnected && !ConnectivityService.wifiConnected ? " · " + ConnectivityService.networkStatusText : "") : BluetoothService.statusText
+                color: host.mutedTextColor
+                font.family: host.textFamily
                 font.pixelSize: Tokens.textSmall
                 font.weight: Tokens.weightBody
                 elide: Text.ElideRight
@@ -74,43 +64,43 @@ Column {
             anchors.top: parent.top
             spacing: Tokens.space2
 
-            SidePanelIconButton {
-                panel: connectivityPage.panel
+            ControlCenterIconButton {
+                host: connectivityPage.host
                 buttonSize: Tokens.controlMedium
-                iconName: panel.connectivityMode === "wifi" ? (ConnectivityService.wifiEnabled ? "wifi" : "wifi-off") : "bluetooth"
+                iconName: host.connectivityMode === "wifi" ? (ConnectivityService.wifiEnabled ? "wifi" : "wifi-off") : "bluetooth"
                 iconSize: Tokens.iconMedium
-                backgroundColor: panel.panelMutedCardColor
-                tooltipText: panel.connectivityMode === "wifi" ? (ConnectivityService.wifiEnabled ? "Turn off" : "Turn on") : (BluetoothService.enabled ? "Turn off" : "Turn on")
-                onClicked: panel.connectivityMode === "wifi" ? ConnectivityService.toggleWifi() : BluetoothService.toggleRadio()
+                backgroundColor: host.panelMutedCardColor
+                tooltipText: host.connectivityMode === "wifi" ? (ConnectivityService.wifiEnabled ? "Turn off" : "Turn on") : (BluetoothService.enabled ? "Turn off" : "Turn on")
+                onClicked: host.connectivityMode === "wifi" ? ConnectivityService.toggleWifi() : BluetoothService.toggleRadio()
             }
 
-            SidePanelIconButton {
-                panel: connectivityPage.panel
+            ControlCenterIconButton {
+                host: connectivityPage.host
                 buttonSize: Tokens.controlMedium
                 iconName: "rotate-ccw"
                 iconSize: Tokens.iconMedium
-                backgroundColor: panel.panelMutedCardColor
-                tooltipText: panel.connectivityMode === "wifi" ? "Refresh" : "Scan"
-                onClicked: panel.connectivityMode === "wifi" ? ConnectivityService.refreshWifiNetworks(true) : BluetoothService.startDiscovery()
+                backgroundColor: host.panelMutedCardColor
+                tooltipText: host.connectivityMode === "wifi" ? "Refresh" : "Scan"
+                onClicked: host.connectivityMode === "wifi" ? ConnectivityService.refreshWifiNetworks(true) : BluetoothService.startDiscovery()
             }
 
-            SidePanelIconButton {
-                panel: connectivityPage.panel
+            ControlCenterIconButton {
+                host: connectivityPage.host
                 buttonSize: Tokens.controlMedium
-                visible: panel.connectivityMode === "wifi"
+                visible: host.connectivityMode === "wifi"
                 iconName: "settings"
                 iconSize: Tokens.iconMedium
-                backgroundColor: panel.panelMutedCardColor
+                backgroundColor: host.panelMutedCardColor
                 tooltipText: "Connections"
                 onClicked: ConnectivityService.openWifiEditor()
             }
         }
     }
 
-    SidePanelCard {
-        panel: connectivityPage.panel
+    ControlCenterCard {
+        host: connectivityPage.host
         width: parent.width
-        height: parent.height - Tokens.pageContentTop
+        height: parent.height - Tokens.pageHeaderHeight - Tokens.space3
         clip: true
 
         Column {
@@ -128,8 +118,8 @@ Column {
                 visible: height > 0
                 clip: true
                 text: ConnectivityService.actionStatus
-                color: panel.mutedTextColor
-                font.family: panel.textFamily
+                color: host.mutedTextColor
+                font.family: host.textFamily
                 font.pixelSize: Tokens.textCaption
                 font.weight: Tokens.weightBody
                 elide: Text.ElideRight
@@ -147,12 +137,12 @@ Column {
                 id: passwordPrompt
 
                 width: parent.width
-                height: connectivityPage.passwordPromptVisible ? passwordPromptContent.implicitHeight + Tokens.padRow * 2 : 0
+                height: connectivityPage.passwordPromptVisible ? passwordPromptContent.implicitHeight + Tokens.padCard * 2 : 0
                 visible: height > 0
                 clip: true
                 radius: Tokens.radiusRow
-                color: panel.panelMutedCardColor
-                border.color: panel.panelActiveBorderColor
+                color: host.panelMutedCardColor
+                border.color: host.panelActiveBorderColor
                 border.width: Tokens.borderThin
 
                 Behavior on height {
@@ -166,15 +156,15 @@ Column {
                     id: passwordPromptContent
 
                     anchors.fill: parent
-                    anchors.margins: Tokens.padRow
+                    anchors.margins: Tokens.padCard
                     spacing: Tokens.space2
 
                     Text {
                         width: parent.width
                         height: Tokens.iconSmall
                         text: ConnectivityService.wifiPasswordError.length > 0 ? ConnectivityService.wifiPasswordError : "Password for " + ConnectivityService.wifiPasswordSsid
-                        color: ConnectivityService.wifiPasswordError.length > 0 ? panel.warningColor : panel.mutedTextColor
-                        font.family: panel.textFamily
+                        color: ConnectivityService.wifiPasswordError.length > 0 ? host.warningColor : host.mutedTextColor
+                        font.family: host.textFamily
                         font.pixelSize: Tokens.textCaption
                         font.weight: Tokens.weightBody
                         elide: Text.ElideRight
@@ -192,8 +182,8 @@ Column {
                         width: parent.width
                         height: Tokens.controlMedium
                         radius: Tokens.radiusTile
-                        color: panel.panelBackgroundAltColor
-                        border.color: passwordInput.activeFocus ? panel.accentColor : panel.softBorderColor
+                        color: host.panelBackgroundAltColor
+                        border.color: passwordInput.activeFocus ? host.accentColor : host.softBorderColor
                         border.width: Tokens.borderThin
 
                         TextInput {
@@ -202,26 +192,26 @@ Column {
                             property bool revealed: false
 
                             anchors.fill: parent
-                            anchors.leftMargin: Tokens.padRow
-                            anchors.rightMargin: Tokens.padRow
+                            anchors.leftMargin: Tokens.padCard
+                            anchors.rightMargin: Tokens.padCard
                             verticalAlignment: TextInput.AlignVCenter
                             echoMode: revealed ? TextInput.Normal : TextInput.Password
-                            color: panel.textColor
-                            selectionColor: panel.panelActiveFillColor
-                            selectedTextColor: panel.textColor
-                            font.family: panel.textFamily
+                            color: host.textColor
+                            selectionColor: host.panelActiveFillColor
+                            selectedTextColor: host.textColor
+                            font.family: host.textFamily
                             font.pixelSize: Tokens.textBody
                             clip: true
                             selectByMouse: true
-                            onActiveFocusChanged: panel.englishInputFocusChanged(activeFocus)
+                            onActiveFocusChanged: host.englishInputFocusChanged(activeFocus)
                             onAccepted: ConnectivityService.submitWifiPassword(text)
                             Keys.onEscapePressed: ConnectivityService.closeWifiPasswordPrompt()
 
                             Text {
                                 anchors.fill: parent
                                 text: "Network password"
-                                color: panel.mutedTextColor
-                                font.family: panel.textFamily
+                                color: host.mutedTextColor
+                                font.family: host.textFamily
                                 font.pixelSize: Tokens.textBody
                                 verticalAlignment: Text.AlignVCenter
                                 opacity: parent.text.length === 0 ? 0.58 : 0
@@ -237,11 +227,11 @@ Column {
                         PillButton {
                             label: passwordInput.revealed ? "Hide" : "Show"
                             interactive: true
-                            backgroundColor: panel.panelCardColor
-                            selectedColor: panel.panelActiveFillColor
-                            selectedTextColor: panel.textColor
-                            mutedTextColor: panel.mutedTextColor
-                            textFamily: panel.textFamily
+                            backgroundColor: host.panelCardColor
+                            selectedColor: host.panelActiveFillColor
+                            selectedTextColor: host.textColor
+                            mutedTextColor: host.mutedTextColor
+                            textFamily: host.textFamily
                             textSize: Tokens.textCaption
                             onClicked: passwordInput.revealed = !passwordInput.revealed
                         }
@@ -249,11 +239,11 @@ Column {
                         PillButton {
                             label: "Cancel"
                             interactive: true
-                            backgroundColor: panel.panelCardColor
-                            selectedColor: panel.panelActiveFillColor
-                            selectedTextColor: panel.textColor
-                            mutedTextColor: panel.mutedTextColor
-                            textFamily: panel.textFamily
+                            backgroundColor: host.panelCardColor
+                            selectedColor: host.panelActiveFillColor
+                            selectedTextColor: host.textColor
+                            mutedTextColor: host.mutedTextColor
+                            textFamily: host.textFamily
                             textSize: Tokens.textCaption
                             onClicked: ConnectivityService.closeWifiPasswordPrompt()
                         }
@@ -262,11 +252,11 @@ Column {
                             label: ConnectivityService.wifiBusy ? "Wait" : "Connect"
                             interactive: !ConnectivityService.wifiBusy
                             selected: !ConnectivityService.wifiBusy
-                            backgroundColor: panel.panelCardColor
-                            selectedColor: panel.panelActiveFillColor
-                            selectedTextColor: panel.textColor
-                            mutedTextColor: panel.mutedTextColor
-                            textFamily: panel.textFamily
+                            backgroundColor: host.panelCardColor
+                            selectedColor: host.panelActiveFillColor
+                            selectedTextColor: host.textColor
+                            mutedTextColor: host.mutedTextColor
+                            textFamily: host.textFamily
                             textSize: Tokens.textCaption
                             onClicked: ConnectivityService.submitWifiPassword(passwordInput.text)
                         }
@@ -292,22 +282,22 @@ Column {
                     spacing: Tokens.space2
 
                     Repeater {
-                        model: panel.connectivityMode === "wifi" ? ConnectivityService.wifiNetworks : BluetoothService.devices
+                        model: host.connectivityMode === "wifi" ? ConnectivityService.wifiNetworks : BluetoothService.devices
 
                         DeviceRow {
                             width: connectionList.width
-                            panel: connectivityPage.panel
-                            iconName: panel.connectivityMode === "wifi" ? (modelData.secured ? "lock" : "wifi") : "bluetooth"
-                            title: panel.connectivityMode === "wifi" ? modelData.ssid : modelData.name
-                            subtitle: panel.connectivityMode === "wifi" ? (modelData.saved ? "Saved · " : "") + modelData.security + " · " + modelData.signal + "%" : modelData.connected ? "Connected" : modelData.paired ? "Paired" : "Available"
-                            active: panel.connectivityMode === "wifi" ? modelData.active : modelData.connected
+                            host: connectivityPage.host
+                            iconName: host.connectivityMode === "wifi" ? (modelData.secured ? "lock" : "wifi") : "bluetooth"
+                            title: host.connectivityMode === "wifi" ? modelData.ssid : modelData.name
+                            subtitle: host.connectivityMode === "wifi" ? (modelData.saved ? "Saved · " : "") + modelData.security + " · " + modelData.signal + "%" : modelData.connected ? "Connected" : modelData.paired ? "Paired" : "Available"
+                            active: host.connectivityMode === "wifi" ? modelData.active : modelData.connected
                             // Pins the "in progress" state to the exact row the user acted
                             // on, so a second click reads as ignored rather than dead.
-                            busy: panel.connectivityMode === "wifi" && ConnectivityService.wifiBusy && ConnectivityService.wifiPendingSsid === modelData.ssid
+                            busy: host.connectivityMode === "wifi" && ConnectivityService.wifiBusy && ConnectivityService.wifiPendingSsid === modelData.ssid
                             actionText: busy ? (active ? "Disconnecting…" : "Connecting…") : (active ? "Disconnect" : "Connect")
-                            showForget: panel.connectivityMode === "wifi" && modelData.saved
+                            showForget: host.connectivityMode === "wifi" && modelData.saved
                             onClicked: {
-                                if (panel.connectivityMode === "wifi")
+                                if (host.connectivityMode === "wifi")
                                     ConnectivityService.connectWifi(modelData);
                                 else
                                     BluetoothService.connectDevice(modelData.path, modelData.connected, modelData.name);
@@ -319,10 +309,10 @@ Column {
                     Text {
                         width: parent.width
                         height: Tokens.rowHeightCompact
-                        visible: panel.connectivityMode === "wifi" ? ConnectivityService.wifiNetworks.length === 0 : BluetoothService.devices.length === 0
-                        text: panel.connectivityMode === "wifi" ? (ConnectivityService.wifiListMessage.length > 0 ? ConnectivityService.wifiListMessage : "No networks found") : "No devices found"
-                        color: panel.mutedTextColor
-                        font.family: panel.textFamily
+                        visible: host.connectivityMode === "wifi" ? ConnectivityService.wifiNetworks.length === 0 : BluetoothService.devices.length === 0
+                        text: host.connectivityMode === "wifi" ? (ConnectivityService.wifiListMessage.length > 0 ? ConnectivityService.wifiListMessage : "No networks found") : "No devices found"
+                        color: host.mutedTextColor
+                        font.family: host.textFamily
                         font.pixelSize: Tokens.textBody
                         font.weight: Tokens.weightBody
                         horizontalAlignment: Text.AlignHCenter
@@ -336,7 +326,7 @@ Column {
     component DeviceRow: Rectangle {
         id: deviceRow
 
-        property var panel
+        property var host
         property string iconName: ""
         property string title: ""
         property string subtitle: ""
@@ -350,8 +340,8 @@ Column {
 
         height: Tokens.rowHeight
         radius: Tokens.radiusRow
-        color: active ? panel.panelActiveFillColor : deviceMouse.pressed ? panel.panelBackgroundAltColor : deviceMouse.containsMouse ? panel.panelMutedCardColor : panel.panelCardColor
-        border.color: active || deviceMouse.containsMouse ? panel.panelActiveBorderColor : panel.softBorderColor
+        color: active ? host.panelActiveFillColor : deviceMouse.pressed ? host.panelBackgroundAltColor : deviceMouse.containsMouse ? host.panelMutedCardColor : host.panelCardColor
+        border.color: active || deviceMouse.containsMouse ? host.panelActiveBorderColor : host.softBorderColor
         border.width: Tokens.borderThin
 
         Behavior on color {
@@ -385,7 +375,7 @@ Column {
 
         Row {
             anchors.fill: parent
-            anchors.margins: Tokens.padRow
+            anchors.margins: Tokens.padCard
             spacing: Tokens.space2
 
             Rectangle {
@@ -393,7 +383,7 @@ Column {
                 height: Tokens.tileSmall
                 anchors.verticalCenter: parent.verticalCenter
                 radius: Tokens.radiusTile
-                color: active ? panel.panelBackgroundAltColor : panel.panelMutedCardColor
+                color: active ? host.panelBackgroundAltColor : host.panelMutedCardColor
 
                 SvgIcon {
                     anchors.centerIn: parent
@@ -411,8 +401,8 @@ Column {
                 Text {
                     width: parent.width
                     text: deviceRow.title
-                    color: panel.textColor
-                    font.family: panel.textFamily
+                    color: host.textColor
+                    font.family: host.textFamily
                     font.pixelSize: Tokens.textBody
                     font.weight: Tokens.weightEmphasis
                     elide: Text.ElideRight
@@ -421,24 +411,24 @@ Column {
                 Text {
                     width: parent.width
                     text: deviceRow.subtitle
-                    color: panel.mutedTextColor
-                    font.family: panel.textFamily
+                    color: host.mutedTextColor
+                    font.family: host.textFamily
                     font.pixelSize: Tokens.textCaption
                     font.weight: Tokens.weightBody
                     elide: Text.ElideRight
                 }
             }
 
-            SidePanelIconButton {
+            ControlCenterIconButton {
                 id: deviceForget
 
-                panel: deviceRow.panel
+                host: deviceRow.host
                 visible: deviceRow.showForget
                 anchors.verticalCenter: parent.verticalCenter
                 buttonSize: Tokens.controlSmall
                 iconName: "trash-2"
                 iconSize: Tokens.iconSmall
-                backgroundColor: panel.panelBackgroundAltColor
+                backgroundColor: host.panelBackgroundAltColor
                 tooltipText: "Forget network"
                 onClicked: deviceRow.forgetRequested()
             }
@@ -449,8 +439,8 @@ Column {
                 width: 70
                 anchors.verticalCenter: parent.verticalCenter
                 text: deviceRow.actionText
-                color: active ? panel.textColor : panel.mutedTextColor
-                font.family: panel.textFamily
+                color: active ? host.textColor : host.mutedTextColor
+                font.family: host.textFamily
                 font.pixelSize: Tokens.textCaption
                 font.weight: Tokens.weightEmphasis
                 horizontalAlignment: Text.AlignRight

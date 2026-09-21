@@ -5,36 +5,28 @@ import ".."
 Column {
     id: volumePage
 
-    property var panel
+    property var host
 
     spacing: Tokens.space3
 
-    SidePanelBackButton {
-        id: volumeBackButton
-
-        width: Tokens.backButtonWidth
-        panel: volumePage.panel
-        onClicked: panel.closeLaunchPage()
-    }
-
-    SidePanelPageHeader {
+    ControlCenterPageHeader {
         id: volumeHeader
 
         width: parent.width
-        panel: volumePage.panel
+        host: volumePage.host
         iconName: "volume-2"
         showIcon: false
         title: "Volume Mixer"
         subtitle: Pipewire.ready ? "Devices and active streams" : "Audio service unavailable"
     }
 
-    SidePanelCard {
+    ControlCenterCard {
         id: volumeDeviceCard
 
         width: parent.width
         // Two standard rows plus their gap and the card padding on every side.
         height: Tokens.rowHeight * 2 + Tokens.space2 + Tokens.padCard * 2
-        panel: volumePage.panel
+        host: volumePage.host
         clip: true
 
         Column {
@@ -42,17 +34,17 @@ Column {
             anchors.margins: Tokens.padCard
             spacing: Tokens.space2
 
-            SidePanelVolumeRow {
+            ControlCenterVolumeRow {
                 width: parent.width
-                panel: volumePage.panel
+                host: volumePage.host
                 node: Pipewire.defaultAudioSink
                 iconName: "volume-2"
                 title: "Output"
             }
 
-            SidePanelVolumeRow {
+            ControlCenterVolumeRow {
                 width: parent.width
-                panel: volumePage.panel
+                host: volumePage.host
                 node: Pipewire.defaultAudioSource
                 iconName: "mic"
                 title: "Input"
@@ -60,12 +52,12 @@ Column {
         }
     }
 
-    SidePanelCard {
+    ControlCenterCard {
         id: volumeStreamsCard
 
         width: parent.width
-        height: Math.max(0, parent.height - volumeBackButton.height - volumeHeader.height - volumeDeviceCard.height - volumePage.spacing * 3)
-        panel: volumePage.panel
+        height: Math.max(0, parent.height - volumeHeader.height - volumeDeviceCard.height - volumePage.spacing * 2)
+        host: volumePage.host
         clip: true
 
         Column {
@@ -78,8 +70,8 @@ Column {
 
                 width: parent.width
                 text: "Application Streams"
-                color: panel.textColor
-                font.family: panel.textFamily
+                color: host.textColor
+                font.family: host.textFamily
                 font.pixelSize: Tokens.textBodyLarge
                 font.weight: Tokens.weightTitle
                 elide: Text.ElideRight
@@ -101,12 +93,12 @@ Column {
                     Repeater {
                         model: Pipewire.nodes
 
-                        SidePanelVolumeRow {
+                        ControlCenterVolumeRow {
                             width: streamList.width
-                            panel: volumePage.panel
+                            host: volumePage.host
                             node: modelData
                             iconName: "volume-2"
-                            title: panel.nodeTitle(modelData)
+                            title: host.nodeTitle(modelData)
                             streamMode: true
                             visible: modelData && modelData.isStream && modelData.audio
                             height: visible ? Tokens.rowHeight : 0

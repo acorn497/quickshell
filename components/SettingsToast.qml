@@ -26,6 +26,7 @@ PopupWindow {
     property string inputMethodId: "keyboard-us"
     property string subtitleText: ""
     property real level: 0
+    property real brightnessLevel: 0
     property bool muted: false
     property bool shown: false
     property real cardOpacity: 0
@@ -34,7 +35,8 @@ PopupWindow {
     readonly property real targetBottomMargin: systemNotificationVisible ? bottomMargin + systemNotificationHeight + stackSpacing : bottomMargin
     property real animatedBottomMargin: targetBottomMargin
     readonly property string languageName: inputMethodId === "hangul" ? "Korean" : inputMethodId === "keyboard-us" ? "English" : inputMethodId.replace(/^keyboard-/, "").replace(/[-_]/g, " ")
-    readonly property string iconName: mode === "input" ? "keyboard" : mode === "brightness" ? "sun" : muted ? "volume-x" : "volume-2"
+    readonly property string volumeIconName: AudioIcons.forLevel(level, muted)
+    readonly property string iconName: mode === "input" ? "keyboard" : mode === "brightness" ? "sun" : volumeIconName
     readonly property string valueText: mode === "input" ? languageName : muted ? "Muted" : Math.round(level * 100) + "%"
     readonly property real displayedLevel: muted ? 0 : Math.max(0, Math.min(1, level))
     readonly property bool hasSubtitle: mode === "input" && subtitleText.length > 0
@@ -94,6 +96,10 @@ PopupWindow {
         mode = "brightness";
         subtitleText = "";
         level = Math.max(0, Math.min(1, value));
+        // Drives the sun's angle, and is kept separate from `level` so a
+        // volume toast in between doesn't wind the icon to the volume's angle
+        // behind the scenes.
+        brightnessLevel = level;
         muted = false;
         reveal();
     }
@@ -158,7 +164,25 @@ PopupWindow {
                 anchors.centerIn: parent
                 iconName: toast.iconName
                 iconSize: Tokens.iconSmall
-                rotation: toast.mode === "brightness" ? toast.level * 90 : 0
+                visible: toast.mode !== "brightness"
+            }
+
+            // The sun is its own item rather than a rotation on settingIcon:
+            // the angle has to survive the toast being reused for volume or
+            // input in between, and a shared icon would either carry the tilt
+            // onto those glyphs or spin back to zero while they are on screen.
+            SvgIcon {
+                id: brightnessIcon
+
+                anchors.centerIn: parent
+                iconName: "sun"
+                iconSize: Tokens.iconSmall
+                visible: toast.mode === "brightness"
+                // A full turn across the whole range, so the brightness keys'
+                // 5% step is 18 degrees - the old level*90 mapping made it 4.5
+                // and the icon read as static. Direction comes for free: up
+                // turns right, down turns left.
+                rotation: toast.brightnessLevel * 360
                 transformOrigin: Item.Center
 
                 Behavior on rotation {

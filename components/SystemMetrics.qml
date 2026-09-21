@@ -88,16 +88,40 @@ Singleton {
     }
 
     function setBrightness(fraction) {
-        if (!root.brightnessAvailable || setBrightnessProcess.running)
+        if (!root.brightnessAvailable)
             return;
 
         const clamped = Math.max(0, Math.min(1, fraction));
-        const percent = Math.round(clamped * 100);
         // Optimistic update: brightnessctl is near-instant but the next
         // poll tick is up to pollIntervalMs away, which reads as lag on a
         // slider bound directly to this property.
         root.brightness = clamped;
-        setBrightnessProcess.exec(["/usr/bin/brightnessctl", "-d", root.backlightDevice, "set", percent + "%"]);
+
+        // A drag emits faster than brightnessctl can be spawned (~7ms per
+        // run, measured). Dropping the requests that arrive mid-flight is
+        // fine - only the newest position matters - but dropping them
+        // outright loses the *last* one, which is the position the pointer
+        // was released at, so the panel settles somewhere the slider is no
+        // longer pointing. Hold the newest instead and flush it on exit.
+        if (setBrightnessProcess.running) {
+            root.pendingBrightness = clamped;
+            return;
+        }
+
+        root.writeBrightness(clamped);
+    }
+
+    function writeBrightness(fraction) {
+        setBrightnessProcess.exec(["/usr/bin/brightnessctl", "-d", root.backlightDevice, "set", Math.round(fraction * 100) + "%"]);
+    }
+
+    function refreshBrightness() {
+        if (brightnessFile.path.length === 0 || maxBrightnessFile.path.length === 0)
+            return;
+
+        brightnessFile.reload();
+        maxBrightnessFile.reload();
+        root.parseBrightness(brightnessFile.text(), maxBrightnessFile.text());
     }
 
     // ---- Internal sampling state --------------------------------------
@@ -110,6 +134,11 @@ Singleton {
     property bool hwmonDiscovered: false
     property bool backlightDiscovered: false
     property string backlightDevice: ""
+    // Newest position requested while a brightnessctl run is in flight, or
+    // -1 for none. Also suppresses the poll's readback: sysfs still holds
+    // the pre-drag value until the queued write lands, and letting that
+    // overwrite `brightness` snaps the slider backwards mid-drag.
+    property real pendingBrightness: -1
 
     property bool diskDeviceDiscovered: false
     // Whole-disk name (e.g. "nvme0n1"), not the root partition: partition
@@ -141,9 +170,6 @@ Singleton {
         if (!root.hwmonDiscovered)
             hwmonDiscoveryProcess.exec(["/usr/bin/bash", "-lc", "for d in /sys/class/hwmon/*; do [ \"$(cat \"$d/name\" 2>/dev/null)\" = coretemp ] || continue; for lbl in \"$d\"/temp*_label; do [ -f \"$lbl\" ] || continue; [ \"$(cat \"$lbl\")\" = \"Package id 0\" ] || continue; printf '%s\\n' \"${lbl%_label}_input\"; exit 0; done; done; exit 1"]);
 
-        if (!root.backlightDiscovered)
-            backlightDiscoveryProcess.exec(["/usr/bin/bash", "-lc", "for d in /sys/class/backlight/*; do [ -d \"$d\" ] || continue; printf '%s\\n' \"$d\"; exit 0; done; exit 1"]);
-
         if (root.userName.length === 0)
             whoamiProcess.exec(["/usr/bin/whoami"]);
     }
@@ -151,6 +177,14 @@ Singleton {
     Component.onCompleted: {
         const envUser = Quickshell.env("USER");
         root.userName = envUser ? String(envUser) : "";
+
+        // Unlike the hwmon/whoami probes this does not wait for `active`.
+        // `brightnessAvailable` gates both the slider's interactivity and
+        // its value, so discovering on first open means the control center
+        // opens onto a greyed-out slider reading 0% for as long as the
+        // probe takes. `-c` rather than `-lc`: a login shell sources the
+        // whole profile before running a two-line glob.
+        backlightDiscoveryProcess.exec(["/usr/bin/bash", "-c", "for d in /sys/class/backlight/*; do [ -d \"$d\" ] || continue; printf '%s\\n' \"$d\"; exit 0; done; exit 1"]);
     }
 
     Timer {
@@ -178,11 +212,7 @@ Singleton {
             root.parseCpuTemp(cpuTempFile.text());
         }
 
-        if (brightnessFile.path.length > 0 && maxBrightnessFile.path.length > 0) {
-            brightnessFile.reload();
-            maxBrightnessFile.reload();
-            root.parseBrightness(brightnessFile.text(), maxBrightnessFile.text());
-        }
+        root.refreshBrightness();
     }
 
     // Throughput is sampled even while `active` is false, unlike everything
@@ -469,8 +499,11 @@ Singleton {
             return;
         }
 
-        root.brightness = Math.max(0, Math.min(1, current / max));
         root.brightnessAvailable = true;
+        if (root.pendingBrightness >= 0 || setBrightnessProcess.running)
+            return;
+
+        root.brightness = Math.max(0, Math.min(1, current / max));
     }
 
     FileView {
@@ -535,6 +568,9 @@ Singleton {
         id: brightnessFile
 
         blockLoading: true
+        // reload() is asynchronous; blockLoading only waits for the first
+        // load. Reading its old cache here would undo the slider's update.
+        blockAllReads: true
         printErrors: false
     }
 
@@ -542,6 +578,7 @@ Singleton {
         id: maxBrightnessFile
 
         blockLoading: true
+        blockAllReads: true
         printErrors: false
     }
 
@@ -576,9 +613,7 @@ Singleton {
                 root.backlightDevice = devicePath.split("/").pop();
                 brightnessFile.path = devicePath + "/brightness";
                 maxBrightnessFile.path = devicePath + "/max_brightness";
-                brightnessFile.reload();
-                maxBrightnessFile.reload();
-                root.parseBrightness(brightnessFile.text(), maxBrightnessFile.text());
+                root.refreshBrightness();
             } else {
                 root.brightnessAvailable = false;
             }
@@ -651,6 +686,25 @@ Singleton {
 
     Process {
         id: setBrightnessProcess
+
+        stderr: StdioCollector {
+            id: setBrightnessStderr
+            waitForEnd: true
+        }
+
+        onExited: function(exitCode) {
+            if (exitCode !== 0)
+                console.warn("Failed to set brightness: " + setBrightnessStderr.text.trim());
+
+            if (root.pendingBrightness < 0) {
+                root.refreshBrightness();
+                return;
+            }
+
+            const next = root.pendingBrightness;
+            root.pendingBrightness = -1;
+            root.writeBrightness(next);
+        }
     }
 
     Process {

@@ -18,6 +18,10 @@ Scope {
     property string dynamicAccentMode: "tonal"
     property color dynamicAccentColor: "#8FEA63"
     property color dynamicAccentAltColor: "#78E6B0"
+    // Same hue as dynamicAccentColor but desaturated toward neutral and
+    // never contrast-boosted - see AppTheme.accentTintColor for which UI
+    // spots use this instead of the vivid accent.
+    property color dynamicAccentTintColor: "#8FEA63"
     property color dynamicAccentSecondaryColor: "#78E6B0"
     property color dynamicAccentTertiaryColor: "#D7A6FF"
     property color dynamicAccentNeutralColor: "#6D746B"
@@ -57,8 +61,6 @@ Scope {
     property var weatherVideoPaths: ({})
     property int selectedSettingsTab: 0
     property string expandedWeatherVideoKind: ""
-    property string sidePanelSelectedLaunchPage: "notifications"
-    property string sidePanelConnectivityMode: "wifi"
     // Mirrors of the two quick-action modes, kept here only because this file
     // owns settings.json. The services are the source of truth.
     property bool doNotDisturb: false
@@ -74,6 +76,7 @@ Scope {
     property bool volumeOsdReady: false
     property real observedVolume: -1
     property bool observedMuted: false
+    property real observedBrightness: -1
     property bool englishInputCheckPending: false
     property int englishInputRetryCount: 0
     readonly property real systemBatteryPercentage: UPower.displayDevice && UPower.displayDevice.ready ? UPower.displayDevice.percentage * 100 : -1
@@ -158,9 +161,6 @@ Scope {
         if (keep !== "workspaces" && workspaceManager.open)
             workspaceManager.closeManager();
 
-        if (keep !== "side-panel" && sidePanel.open)
-            sidePanel.closePanel();
-
         // "power" tears down only the confirmation dialog and leaves the
         // launchpad itself standing, so that toggling the launchpad closed
         // does not immediately reopen it.
@@ -173,6 +173,9 @@ Scope {
 
         if (keep !== "control-center" && centerBar.controlCenterOpen)
             centerBar.closeControlCenter();
+
+        if (keep !== "clipboard-history" && clipboardHistory.open)
+            clipboardHistory.close();
     }
 
     function toggleSettings() {
@@ -193,6 +196,11 @@ Scope {
     function togglePowerLaunchpad() {
         closeOverlaysExcept("power");
         powerLaunchpad.toggle();
+    }
+
+    function toggleClipboardHistory() {
+        closeOverlaysExcept("clipboard-history");
+        clipboardHistory.toggle();
     }
 
     function suspendSystem() {
@@ -318,6 +326,13 @@ Scope {
         Quickshell.execDetached(["/usr/bin/notify-send", "-u", critical ? "critical" : "normal", "-a", "Quickshell", "-i", icon, title, body]);
     }
 
+    function sendWallpaperChangedNotification(path) {
+        if (!path || path.length === 0)
+            return;
+
+        Quickshell.execDetached(["/usr/bin/notify-send", "-u", "normal", "-a", "Quickshell", "-i", "preferences-desktop-wallpaper", "-h", "string:image-path:" + path, "Wallpaper Changed", WallpaperService.nameFor(path)]);
+    }
+
     function sendBluetoothConnectionNotification(device, connected) {
         const deviceName = device && device.name && device.name.length > 0 ? device.name : device && device.deviceName && device.deviceName.length > 0 ? device.deviceName : "Bluetooth device";
         const icon = device && device.icon && device.icon.length > 0 ? device.icon : "bluetooth-symbolic";
@@ -338,6 +353,32 @@ Scope {
         observedMuted = muted;
         if (showChange && changed)
             settingsToast.showVolume(volume, muted);
+    }
+
+    // The volume OSD follows the sink whoever moved it, but brightness only
+    // ever came from this shell's own hotkeys - the control center's slider
+    // drove the backlight with nothing on screen to confirm it. Watching the
+    // level itself covers both paths. The first reading is recorded silently:
+    // that one is the backlight being discovered at startup, not a change the
+    // user made.
+    function captureBrightnessState() {
+        if (!SystemMetrics.brightnessAvailable)
+            return;
+
+        const level = clamp(SystemMetrics.brightness, 0, 1);
+        const changed = observedBrightness >= 0 && Math.abs(level - observedBrightness) > 0.005;
+        observedBrightness = level;
+        if (changed)
+            settingsToast.showBrightness(level);
+    }
+
+    // The hotkey path has a fresher value than SystemMetrics does - it reads
+    // brightness-step's own output, while the poll behind SystemMetrics only
+    // runs while the control center is open. Recording it here keeps that poll
+    // from later reporting the same level as a second change.
+    function reportBrightness(level) {
+        observedBrightness = clamp(level, 0, 1);
+        settingsToast.showBrightness(observedBrightness);
     }
 
     function evaluateBatteryWarnings() {
@@ -393,6 +434,10 @@ Scope {
             const loadedDynamicAccentAltColor = normalizeHexColor(data.dynamicAccentAltColor);
             if (loadedDynamicAccentAltColor.length > 0)
                 dynamicAccentAltColor = loadedDynamicAccentAltColor;
+
+            const loadedDynamicAccentTintColor = normalizeHexColor(data.dynamicAccentTintColor);
+            if (loadedDynamicAccentTintColor.length > 0)
+                dynamicAccentTintColor = loadedDynamicAccentTintColor;
 
             const loadedDynamicAccentSecondaryColor = normalizeHexColor(data.dynamicAccentSecondaryColor);
             if (loadedDynamicAccentSecondaryColor.length > 0)
@@ -502,21 +547,22 @@ Scope {
             if (typeof data.weatherVideoEnabled === "boolean")
                 weatherVideoEnabled = data.weatherVideoEnabled;
 
-            if (typeof data.selectedSettingsTab === "number")
-                selectedSettingsTab = clamp(Math.round(data.selectedSettingsTab), 0, 5);
+            if (typeof data.selectedSettingsTab === "number") {
+                const storedTab = Math.round(data.selectedSettingsTab);
+                const hasCurrentTabLayout = typeof data.settingsTabLayoutVersion === "number" && data.settingsTabLayoutVersion >= 1;
+                // The removed Sidebar tab occupied index 2 in the old
+                // layout. Shift later pages down while loading an older file;
+                // once saved, the version marker keeps current indices stable.
+                if (hasCurrentTabLayout)
+                    selectedSettingsTab = clamp(storedTab, 0, 5);
+                else if (storedTab === 2)
+                    selectedSettingsTab = 0;
+                else
+                    selectedSettingsTab = clamp(storedTab > 2 ? storedTab - 1 : storedTab, 0, 5);
+            }
 
             if (typeof data.expandedWeatherVideoKind === "string")
                 expandedWeatherVideoKind = data.expandedWeatherVideoKind;
-
-            // "main" (the removed dashboard) and "activity" can still be in
-            // a settings file written before those pages were dropped; both
-            // fall through to the default rather than restoring a page that
-            // no longer exists.
-            if (data.sidePanelSelectedLaunchPage === "volume" || data.sidePanelSelectedLaunchPage === "notifications" || data.sidePanelSelectedLaunchPage === "connectivity" || data.sidePanelSelectedLaunchPage === "wallpaper")
-                sidePanelSelectedLaunchPage = data.sidePanelSelectedLaunchPage;
-
-            if (data.sidePanelConnectivityMode === "wifi" || data.sidePanelConnectivityMode === "bluetooth")
-                sidePanelConnectivityMode = data.sidePanelConnectivityMode;
 
             if (typeof data.doNotDisturb === "boolean")
                 doNotDisturb = data.doNotDisturb;
@@ -589,6 +635,7 @@ Scope {
             "dynamicAccentMode": dynamicAccentMode,
             "dynamicAccentColor": colorHex(dynamicAccentColor),
             "dynamicAccentAltColor": colorHex(dynamicAccentAltColor),
+            "dynamicAccentTintColor": colorHex(dynamicAccentTintColor),
             "dynamicAccentSecondaryColor": colorHex(dynamicAccentSecondaryColor),
             "dynamicAccentTertiaryColor": colorHex(dynamicAccentTertiaryColor),
             "dynamicAccentNeutralColor": colorHex(dynamicAccentNeutralColor),
@@ -617,9 +664,8 @@ Scope {
             "cursorSize": cursorSize,
             "weatherVideoEnabled": weatherVideoEnabled,
             "selectedSettingsTab": selectedSettingsTab,
+            "settingsTabLayoutVersion": 1,
             "expandedWeatherVideoKind": expandedWeatherVideoKind,
-            "sidePanelSelectedLaunchPage": sidePanelSelectedLaunchPage,
-            "sidePanelConnectivityMode": sidePanelConnectivityMode,
             "doNotDisturb": doNotDisturb,
             "nightLightEnabled": nightLightEnabled,
             "playerTargetMode": playerTargetMode,
@@ -690,7 +736,6 @@ Scope {
     onWeatherVideoEnabledChanged: queueSavePreferences()
     onSelectedSettingsTabChanged: queueSavePreferences()
     onExpandedWeatherVideoKindChanged: queueSavePreferences()
-    onSidePanelSelectedLaunchPageChanged: queueSavePreferences()
     onSidePanelWallpaperDirChanged: queueSavePreferences()
     onSidePanelWallpaperViewModeChanged: queueSavePreferences()
     onWeatherVideoModesChanged: queueSavePreferences()
@@ -791,6 +836,7 @@ Scope {
     function handleDynamicAccentOutput(exitCode, rawText) {
         let nextAccent = "";
         let nextAccentAlt = "";
+        let nextTint = "";
         let nextSecondary = "";
         let nextTertiary = "";
         let nextNeutral = "";
@@ -812,6 +858,8 @@ Scope {
                 nextAccent = value;
             else if (key === "accentAlt" && value.match(/^#[0-9A-Fa-f]{6}$/))
                 nextAccentAlt = value;
+            else if (key === "tint" && value.match(/^#[0-9A-Fa-f]{6}$/))
+                nextTint = value;
             else if (key === "secondary" && value.match(/^#[0-9A-Fa-f]{6}$/))
                 nextSecondary = value;
             else if (key === "tertiary" && value.match(/^#[0-9A-Fa-f]{6}$/))
@@ -833,6 +881,7 @@ Scope {
         if (exitCode === 0 && nextAccent.length > 0) {
             dynamicAccentColor = nextAccent;
             dynamicAccentAltColor = nextAccentAlt.length > 0 ? nextAccentAlt : nextAccent;
+            dynamicAccentTintColor = nextTint.length > 0 ? nextTint : nextAccent;
             dynamicAccentSecondaryColor = nextSecondary.length > 0 ? nextSecondary : dynamicAccentAltColor;
             dynamicAccentTertiaryColor = nextTertiary.length > 0 ? nextTertiary : dynamicAccentSecondaryColor;
             dynamicAccentNeutralColor = nextNeutral.length > 0 ? nextNeutral : dynamicAccentNeutralColor;
@@ -901,13 +950,43 @@ Scope {
         }
     }
 
+    // Covers the case where the new sink's level happens to match the old
+    // one's, so binding it reports nothing for the handler above to react to.
+    // Long enough for the node to bind - the OSD is a report about the device
+    // that was just plugged in, so it is worth waiting for a real value.
+    Timer {
+        id: sinkSwitchTimer
+
+        interval: 600
+        repeat: false
+        onTriggered: root.captureVolumeState(true)
+    }
+
     Connections {
         target: Pipewire
 
+        // Switching output device is itself a volume change - connecting
+        // earbuds hands playback to a sink carrying its own level, which is
+        // exactly when that level is worth showing. Only the very first
+        // resolution at startup stays silent; clearing volumeOsdReady on every
+        // switch (as this used to) suppressed the OSD for the whole device
+        // change instead. observedVolume is reset so the new sink's first
+        // report counts as a change even when the number is unchanged.
         function onDefaultAudioSinkChanged() {
-            root.volumeOsdReady = false;
             root.observedVolume = -1;
-            volumeOsdInitTimer.restart();
+            if (!root.volumeOsdReady) {
+                volumeOsdInitTimer.restart();
+                return;
+            }
+            sinkSwitchTimer.restart();
+        }
+    }
+
+    Connections {
+        target: SystemMetrics
+
+        function onBrightnessChanged() {
+            root.captureBrightnessState();
         }
     }
 
@@ -1035,7 +1114,7 @@ Scope {
         onExited: function(exitCode) {
             const percentage = Number(brightnessStdout.text.trim());
             if (exitCode === 0 && isFinite(percentage))
-                settingsToast.showBrightness(percentage / 100);
+                root.reportBrightness(percentage / 100);
         }
 
         stdout: StdioCollector {
@@ -1097,6 +1176,13 @@ Scope {
 
     GlobalShortcut {
         appid: "quickshell"
+        name: "clipboard-history"
+        description: "Toggle clipboard history"
+        onPressed: root.toggleClipboardHistory()
+    }
+
+    GlobalShortcut {
+        appid: "quickshell"
         name: "power-launchpad"
         description: "Toggle power launchpad"
         onPressed: root.togglePowerLaunchpad()
@@ -1104,20 +1190,41 @@ Scope {
 
     GlobalShortcut {
         appid: "quickshell"
-        name: "side-panel"
-        description: "Toggle side panel"
+        name: "notifications"
+        description: "Toggle the control center's Notifications tab"
         onPressed: {
-            root.closeOverlaysExcept("side-panel");
-            if (workspaceManager.open)
-                workspaceManager.closeManager();
+            root.closeOverlaysExcept("control-center");
+            centerBar.toggleControlCenterTab("notifications", "");
+        }
+    }
 
-            if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open)
-                root.closePowerUi();
+    GlobalShortcut {
+        appid: "quickshell"
+        name: "network-tab"
+        description: "Toggle the control center's Wi-Fi tab"
+        onPressed: {
+            root.closeOverlaysExcept("control-center");
+            centerBar.toggleControlCenterTab("connectivity", "wifi");
+        }
+    }
 
-            if (centerBar.controlCenterOpen)
-                centerBar.closeControlCenter();
+    GlobalShortcut {
+        appid: "quickshell"
+        name: "bluetooth-tab"
+        description: "Toggle the control center's Bluetooth tab"
+        onPressed: {
+            root.closeOverlaysExcept("control-center");
+            centerBar.toggleControlCenterTab("connectivity", "bluetooth");
+        }
+    }
 
-            sidePanel.toggle();
+    GlobalShortcut {
+        appid: "quickshell"
+        name: "volume-tab"
+        description: "Toggle the control center's Volume tab"
+        onPressed: {
+            root.closeOverlaysExcept("control-center");
+            centerBar.toggleControlCenterTab("volume", "");
         }
     }
 
@@ -1129,6 +1236,13 @@ Scope {
             root.closeOverlaysExcept("control-center");
             centerBar.toggleControlCenter();
         }
+    }
+
+    GlobalShortcut {
+        appid: "quickshell"
+        name: "hide-notification-popups"
+        description: "Hide current and queued notification popups"
+        onPressed: notificationToast.hideAll()
     }
 
     GlobalShortcut {
@@ -1177,6 +1291,7 @@ Scope {
         dynamicAccentEnabled: root.dynamicAccentEnabled
         dynamicAccentColor: root.dynamicAccentColor
         dynamicAccentAltColor: root.dynamicAccentAltColor
+        dynamicAccentTintColor: root.dynamicAccentTintColor
         dynamicAccentSecondaryColor: root.dynamicAccentSecondaryColor
         dynamicAccentTertiaryColor: root.dynamicAccentTertiaryColor
         dynamicAccentNeutralColor: root.dynamicAccentNeutralColor
@@ -1245,6 +1360,7 @@ Scope {
             textColor: theme.textColor
             mutedTextColor: theme.mutedTextColor
             accentColor: theme.accentColor
+            accentTintColor: theme.accentTintColor
             segmentColor: theme.segmentColor
             textFamily: theme.fontFamily
             titleFamily: theme.titleFamily
@@ -1287,29 +1403,18 @@ Scope {
             }
             onWifiToggleRequested: ConnectivityService.toggleWifi()
             onBluetoothToggleRequested: BluetoothService.toggleRadio()
-            onLockRequested: root.triggerLockScreen()
             onPowerRequested: root.togglePowerLaunchpad()
+            onClipboardRequested: root.toggleClipboardHistory()
             onNotificationsRequested: {
-                if (settings.open)
-                    settings.closeSettings();
-                if (workspaceManager.open)
-                    workspaceManager.closeManager();
-                if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open)
-                    root.closePowerUi();
-                if (centerBar.controlCenterOpen)
-                    centerBar.closeControlCenter();
-
-                sidePanel.selectLaunchPage("notifications");
-                if (!sidePanel.open)
-                    sidePanel.toggle();
+                root.closeOverlaysExcept("control-center");
+                centerBar.openControlCenterTab("notifications", "");
             }
+            onEnglishInputFocusChanged: function(focused) { root.setQuickshellInputFocused(focused); }
             onControlCenterRequested: {
                 if (settings.open)
                     settings.closeSettings();
                 if (workspaceManager.open)
                     workspaceManager.closeManager();
-                if (sidePanel.open)
-                    sidePanel.closePanel();
                 if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open)
                     root.closePowerUi();
 
@@ -1465,69 +1570,6 @@ Scope {
         onEnglishInputFocusChanged: function(focused) { root.setQuickshellInputFocused(focused); }
     }
 
-    SidePanel {
-        id: sidePanel
-
-        anchorWindow: center
-        backgroundColor: theme.backgroundLevelAColor
-        backgroundColorAlt: theme.backgroundLevelBColor
-        borderColor: theme.borderColor
-        softBorderColor: theme.softBorderColor
-        textColor: theme.textColor
-        mutedTextColor: theme.mutedTextColor
-        accentColor: theme.accentColor
-        accentAltColor: theme.accentAltColor
-        secondaryAccentColor: theme.secondaryAccentColor
-        tertiaryAccentColor: theme.tertiaryAccentColor
-        cardColor: theme.cardColor
-        mutedCardColor: theme.mutedCardColor
-        activeFillColor: theme.activeFillColor
-        offFillColor: theme.offFillColor
-        warningColor: theme.warningColor
-        textFamily: theme.fontFamily
-        titleFamily: theme.titleFamily
-        textSize: theme.textSize
-        barRadius: theme.barRadius
-        selectedLaunchPage: root.sidePanelSelectedLaunchPage
-        connectivityMode: root.sidePanelConnectivityMode
-        onPanelStateChanged: function(page) {
-            root.sidePanelSelectedLaunchPage = page;
-        }
-        onConnectivityStateChanged: function(mode) {
-            root.sidePanelConnectivityMode = mode;
-        }
-        onSettingsRequested: {
-            if (workspaceManager.open)
-                workspaceManager.closeManager();
-            if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open)
-                root.closePowerUi();
-            settings.toggle();
-        }
-        onWorkspaceRequested: {
-            if (settings.open)
-                settings.closeSettings();
-            if (sidePanel.open)
-                sidePanel.closePanel();
-            if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open)
-                root.closePowerUi();
-            workspaceManager.toggle();
-        }
-        onLaunchpadRequested: {
-            if (settings.open)
-                settings.closeSettings();
-            if (workspaceManager.open)
-                workspaceManager.closeManager();
-            if (sidePanel.open)
-                sidePanel.closePanel();
-
-            if (powerLaunchpad.confirmationOpen || powerConfirmation.open)
-                root.closePowerUi();
-
-            powerLaunchpad.toggle();
-        }
-        onEnglishInputFocusChanged: function(focused) { root.setQuickshellInputFocused(focused); }
-    }
-
     // The weather video settings live in Settings but are read by
     // WeatherService.videoSource(), so they are pushed across here rather than
     // threaded through whichever surface happens to draw the video.
@@ -1610,6 +1652,7 @@ Scope {
             root.lastWallpaperPath = path;
             root.dynamicAccentWallpaperPath = path;
             root.sampleDynamicAccent(path);
+            root.sendWallpaperChangedNotification(path);
         }
 
         function onFavoritesEdited(paths) {
@@ -1650,6 +1693,10 @@ Scope {
             root.doNotDisturb = NotificationService.doNotDisturb;
         }
 
+        function onNotificationClosed(id) {
+            notificationToast.removeNotification(id);
+        }
+
         target: NotificationService
     }
 
@@ -1674,6 +1721,7 @@ Scope {
 
         anchorWindow: center
         notifications: NotificationService.tracked
+        suppressed: NotificationService.doNotDisturb
         backgroundColor: theme.backgroundLevelAColor
         backgroundColorAlt: theme.backgroundLevelBColor
         borderColor: theme.borderColor
@@ -1742,6 +1790,7 @@ Scope {
     PowerConfirmation {
         id: powerConfirmation
 
+        screen: center.screen
         anchorWindow: center
         backgroundColor: theme.backgroundLevelAColor
         backgroundColorAlt: theme.backgroundLevelBColor
@@ -1761,6 +1810,23 @@ Scope {
         onCancelled: powerLaunchpad.cancelPendingPowerAction()
     }
 
+    ClipboardHistory {
+        id: clipboardHistory
+
+        anchorWindow: center
+        backgroundColor: theme.backgroundLevelAColor
+        backgroundColorAlt: theme.backgroundLevelBColor
+        borderColor: theme.borderColor
+        softBorderColor: theme.softBorderColor
+        mutedCardColor: theme.mutedCardColor
+        textColor: theme.textColor
+        mutedTextColor: theme.mutedTextColor
+        accentColor: theme.accentColor
+        dangerColor: theme.warningColor
+        textFamily: theme.fontFamily
+        titleFamily: theme.titleFamily
+    }
+
     WorkspaceManager {
         id: workspaceManager
 
@@ -1772,6 +1838,7 @@ Scope {
         textColor: theme.textColor
         mutedTextColor: theme.mutedTextColor
         accentColor: theme.accentColor
+        accentTintColor: theme.accentTintColor
         accentAltColor: theme.accentAltColor
         cardColor: theme.cardColor
         mutedCardColor: theme.mutedCardColor
@@ -1832,10 +1899,15 @@ Scope {
         textColor: theme.textColor
         mutedTextColor: theme.mutedTextColor
         accentColor: theme.accentColor
+        accentTintColor: theme.accentTintColor
         warningColor: theme.warningColor
         textFamily: theme.fontFamily
         titleFamily: theme.titleFamily
         lastWallpaperPath: root.lastWallpaperPath
+        batteryPercentage: root.systemBatteryPercentage
+        batteryPresent: root.systemBatteryPresent
+        batteryCharging: root.systemBatteryCharging
+        batteryTimeText: root.systemBatteryTimeText
         onEnglishInputFocusChanged: function(focused) { root.setQuickshellInputFocused(focused); }
     }
 
