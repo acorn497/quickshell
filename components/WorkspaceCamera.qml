@@ -25,7 +25,7 @@ PanelWindow {
     // shifted up by that inset once; plates and clients use monitor-relative
     // coordinates, which makes the current plate line up with the real
     // desktop at scale 1.
-    property real cameraY: -Tokens.barHeight
+    property real cameraY: -topInset
     property real bounceX: 0
     property int candidateWorkspaceId: 1
     property int originalWorkspaceId: 1
@@ -54,6 +54,21 @@ PanelWindow {
     property string pluginMonitorName: ""
     property bool suppressCandidatePan: false
     property var pluginCommandQueue: []
+    property string activePluginCommand: ""
+    property int activePluginWorkspaceId: 1
+    property int activePluginDurationMs: 0
+    property real animFromScale: 1
+    property real animFromX: 0
+    property real animFromY: 0
+    property real animToScale: 1
+    property real animToX: 0
+    property real animToY: 0
+    property real animStartMs: 0
+    property int animDurationMs: 0
+    property bool animRunning: false
+    // The plugin repeats the same state name on every animated frame, so only
+    // the first event after a command we sent may (re)start the predictor.
+    property bool pluginAckPending: false
     // Keep workspaceGap and overviewScale in sync with qscamera's default gap and overview_scale.
     property real workspaceGap: 66
     readonly property int workspaceCount: 10
@@ -62,6 +77,8 @@ PanelWindow {
     readonly property real screenOffsetX: controller.screen ? controller.screen.x : 0
     readonly property real screenOffsetY: controller.screen ? controller.screen.y : 0
     readonly property real viewportHeight: Math.max(1, height)
+    readonly property real topInset: Math.max(0, screenHeight - height)
+    readonly property real leadMs: 1000 / (controller.screen && controller.screen.refreshRate > 0 ? controller.screen.refreshRate : 60)
 
     anchors { top: true; bottom: true; left: true; right: true }
     exclusionMode: ExclusionMode.Normal
@@ -80,6 +97,56 @@ PanelWindow {
 
     function plateX(workspaceId) {
         return (workspaceId - 1) * (screenWidth + workspaceGap);
+    }
+
+    function worldToSurface(workspaceId, x, y, w, h) {
+        return {
+            x: cameraX + bounceX + (plateX(workspaceId) + x) * cameraScale,
+            y: cameraY + y * cameraScale,
+            width: w * cameraScale,
+            height: h * cameraScale
+        };
+    }
+
+    function overviewTransform(workspaceId) {
+        const scale = overviewScale;
+        return {
+            scale: scale,
+            x: screenWidth / 2 - ((workspaceId - 1) * (screenWidth + workspaceGap) + screenWidth / 2) * scale,
+            y: screenHeight * (1 - scale) / 2 - topInset
+        };
+    }
+
+    function alignedTransform(workspaceId) {
+        return { scale: 1, x: -(workspaceId - 1) * (screenWidth + workspaceGap), y: -topInset };
+    }
+
+    function startPluginAnimation(state, scale, tx, ty) {
+        const command = state === "opening" ? "open" : state === "panning" ? "pan" : state === "landing" ? "land" : "";
+        if (!command || activePluginCommand !== command || !pluginAckPending)
+            return;
+        pluginAckPending = false;
+        const target = command === "land" ? alignedTransform(activePluginWorkspaceId) : overviewTransform(activePluginWorkspaceId);
+        animFromScale = scale;
+        animFromX = tx;
+        animFromY = ty - topInset;
+        animToScale = target.scale;
+        animToX = target.x;
+        animToY = target.y;
+        animDurationMs = activePluginDurationMs;
+        animStartMs = Date.now();
+        if (animDurationMs <= 0) {
+            cameraScale = animToScale;
+            cameraX = animToX;
+            cameraY = animToY;
+            animRunning = false;
+        } else {
+            animRunning = true;
+        }
+    }
+
+    function stopPluginAnimation() {
+        animRunning = false;
     }
 
     function workspaceClients(workspaceId) {
@@ -149,9 +216,9 @@ PanelWindow {
         selectedAddress = clients.length > 0 ? clients[0].address : "";
         cameraScale = 1;
         cameraX = -plateX(originalWorkspaceId);
-        cameraY = -Tokens.barHeight;
+        cameraY = -topInset;
         overviewTargetX = width / 2 - (plateX(candidateWorkspaceId) + screenWidth / 2) * overviewScale;
-        overviewTargetY = height / 2 - (screenHeight / 2) * overviewScale;
+        overviewTargetY = screenHeight * (1 - overviewScale) / 2 - topInset;
         open = true;
         controller.refreshWorkspaceData();
         refreshPluginAvailability();
@@ -436,16 +503,20 @@ PanelWindow {
         const expression = name === "close"
             ? "hl.plugin.qscamera.close()"
             : "hl.plugin.qscamera." + name + "(" + workspaceId + ", " + duration + ")";
-        pluginCommandQueue = pluginCommandQueue.concat([expression]);
+        pluginCommandQueue = pluginCommandQueue.concat([{ expression: expression, name: name, workspaceId: workspaceId, duration: duration }]);
         runNextPluginCommand();
     }
 
     function runNextPluginCommand() {
         if (pluginCommandProcess.running || pluginCommandQueue.length === 0)
             return;
-        const expression = pluginCommandQueue[0];
+        const command = pluginCommandQueue[0];
         pluginCommandQueue = pluginCommandQueue.slice(1);
-        pluginCommandProcess.exec(["hyprctl", "eval", expression]);
+        activePluginCommand = command.name;
+        activePluginWorkspaceId = command.workspaceId;
+        activePluginDurationMs = command.duration;
+        pluginAckPending = command.name !== "close";
+        pluginCommandProcess.exec(["hyprctl", "eval", command.expression]);
     }
 
     function handlePluginEvent(event) {
@@ -463,12 +534,23 @@ PanelWindow {
         const tx = Number(fields[2]);
         const ty = Number(fields[3]);
         if (Number.isFinite(scale) && Number.isFinite(tx) && Number.isFinite(ty)) {
-            cameraScale = scale;
-            cameraX = tx;
-            cameraY = ty - Tokens.barHeight;
+            const state = fields[0];
+            if (["opening", "panning", "landing"].includes(state)) {
+                startPluginAnimation(state, scale, tx, ty);
+            } else if (state === "overview" || state === "closed") {
+                stopPluginAnimation();
+                cameraScale = scale;
+                cameraX = tx;
+                cameraY = ty - topInset;
+            } else if (!animRunning) {
+                cameraScale = scale;
+                cameraX = tx;
+                cameraY = ty - topInset;
+            }
             bounceX = 0;
         }
         if (fields[0] === "closed") {
+            stopPluginAnimation();
             pluginCloseTimeout.stop();
             clearCarry();
             pendingFocusToplevel = null;
@@ -487,7 +569,7 @@ PanelWindow {
         sendPluginCommand("close", 0, 0);
         cameraScale = 1;
         cameraX = -plateX(originalWorkspaceId);
-        cameraY = -Tokens.barHeight;
+        cameraY = -topInset;
         overviewAnimation.restart();
     }
 
@@ -648,82 +730,122 @@ PanelWindow {
                             onDragCanceled: camera.cancelCarry()
                         }
 
-                        Rectangle {
-                            anchors.fill: parent
-                            color: "transparent"
-                            border.width: camera.selectedAddress === clientSlot.client.address && camera.candidateWorkspaceId === plate.workspaceId ? Tokens.borderThick : 0
-                            border.color: camera.accentAltColor
-                            radius: Tokens.radiusChip
-                            z: 5
-                        }
                     }
                 }
+            }
+        }
+    }
 
-                Rectangle {
-                    visible: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === plate.workspaceId && camera.carryPlan && camera.carryPlan.kind === "swap" && camera.carryPlan.targetClient
-                    x: visible ? camera.carryPlan.targetClient.at[0] - camera.screenOffsetX : 0
-                    y: visible ? camera.carryPlan.targetClient.at[1] - camera.screenOffsetY : 0
-                    width: visible ? camera.carryPlan.targetClient.size[0] : 0
-                    height: visible ? camera.carryPlan.targetClient.size[1] : 0
-                    color: Qt.rgba(camera.accentAltColor.r, camera.accentAltColor.g, camera.accentAltColor.b, 0.2)
-                    border.width: Tokens.borderThick
-                    border.color: camera.accentAltColor
-                    radius: Tokens.radiusChip
-                    z: 20
-                }
+    Repeater {
+        model: camera.workspaceCount
 
-                Rectangle {
-                    visible: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === plate.workspaceId && camera.carryPlan !== null
-                    x: visible ? camera.carryPlan.rect.x - camera.screenOffsetX : 0
-                    y: visible ? camera.carryPlan.rect.y - camera.screenOffsetY : 0
-                    width: visible ? camera.carryPlan.rect.w : 0
-                    height: visible ? camera.carryPlan.rect.h : 0
-                    color: Qt.rgba(camera.accentAltColor.r, camera.accentAltColor.g, camera.accentAltColor.b, 0.12)
-                    border.width: Tokens.borderThick
-                    border.color: camera.accentAltColor
-                    radius: Tokens.radiusChip
-                    z: 21
+        delegate: Item {
+            id: overlayPlate
+            required property int index
+            readonly property int workspaceId: index + 1
+            readonly property var clients: camera.workspaceClients(workspaceId)
 
-                    Text {
-                        anchors.left: parent.left
-                        anchors.top: parent.top
-                        anchors.margins: Tokens.space2
-                        text: Math.round(parent.width) + " × " + Math.round(parent.height)
-                        color: camera.textColor
-                        font.pixelSize: Tokens.textCaption
-                        font.family: camera.monoFamily
-                        padding: Tokens.space1
-                        Rectangle {
-                            z: -1
-                            anchors.fill: parent
-                            color: Qt.rgba(camera.backgroundColor.r, camera.backgroundColor.g, camera.backgroundColor.b, 0.82)
-                            radius: Tokens.radiusChip
-                        }
-                    }
-                }
+            Rectangle {
+                readonly property var rect: camera.worldToSurface(overlayPlate.workspaceId, 0, 0, camera.screenWidth, camera.screenHeight)
+                x: rect.x
+                y: rect.y
+                width: rect.width
+                height: rect.height
+                color: "transparent"
+                border.width: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === overlayPlate.workspaceId || camera.candidateWorkspaceId === overlayPlate.workspaceId ? Tokens.borderThick : camera.controller.currentWorkspaceId === overlayPlate.workspaceId ? Tokens.borderThin : 0
+                border.color: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === overlayPlate.workspaceId || camera.candidateWorkspaceId === overlayPlate.workspaceId ? camera.accentAltColor : camera.accentColor
+                radius: Tokens.radiusChip
+                z: 306
+            }
 
-                Repeater {
-                    model: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === plate.workspaceId && camera.carryPlan ? camera.carryPlan.reflow : []
-                    delegate: Rectangle {
-                        required property var modelData
-                        x: modelData.rect.x - camera.screenOffsetX
-                        y: modelData.rect.y - camera.screenOffsetY
-                        width: modelData.rect.w
-                        height: modelData.rect.h
-                        color: "transparent"
-                        border.width: Tokens.borderThin
-                        border.color: Qt.rgba(camera.accentAltColor.r, camera.accentAltColor.g, camera.accentAltColor.b, 0.8)
-                        radius: Tokens.radiusChip
-                        z: 22
-                    }
-                }
-
-                Rectangle {
-                    anchors.fill: parent
+            Repeater {
+                model: overlayPlate.clients
+                delegate: Rectangle {
+                    required property var modelData
+                    readonly property var client: modelData
+                    readonly property var target: camera.toplevelForClient(client)
+                    readonly property real localX: client.fullscreen ? 0 : (client.at ? client.at[0] - camera.screenOffsetX : 0)
+                    readonly property real localY: client.fullscreen ? 0 : (client.at ? client.at[1] - camera.screenOffsetY : 0)
+                    readonly property real localWidth: client.fullscreen ? camera.screenWidth : (client.size ? client.size[0] : Tokens.tileMedium)
+                    readonly property real localHeight: client.fullscreen ? camera.screenHeight : (client.size ? client.size[1] : Tokens.controlMedium)
+                    readonly property var rect: camera.worldToSurface(overlayPlate.workspaceId, localX, localY, localWidth, localHeight)
+                    x: rect.x
+                    y: rect.y
+                    width: rect.width
+                    height: rect.height
+                    visible: target !== null && localWidth > 0 && localHeight > 0 && camera.selectedAddress === client.address && camera.candidateWorkspaceId === overlayPlate.workspaceId
                     color: "transparent"
-                    border.width: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === plate.workspaceId || camera.candidateWorkspaceId === plate.workspaceId ? Tokens.borderThick : camera.controller.currentWorkspaceId === plate.workspaceId ? Tokens.borderThin : 0
-                    border.color: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === plate.workspaceId || camera.candidateWorkspaceId === plate.workspaceId ? camera.accentAltColor : camera.accentColor
-                    z: 200
+                    border.width: Tokens.borderThick
+                    border.color: camera.accentAltColor
+                    radius: Tokens.radiusChip
+                    z: 301
+                }
+            }
+
+            Rectangle {
+                readonly property var targetClient: camera.carryPlan && camera.carryPlan.targetClient ? camera.carryPlan.targetClient : null
+                readonly property var rect: targetClient ? camera.worldToSurface(overlayPlate.workspaceId, targetClient.at[0] - camera.screenOffsetX, targetClient.at[1] - camera.screenOffsetY, targetClient.size[0], targetClient.size[1]) : ({ x: 0, y: 0, width: 0, height: 0 })
+                visible: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === overlayPlate.workspaceId && camera.carryPlan && camera.carryPlan.kind === "swap" && targetClient
+                x: rect.x
+                y: rect.y
+                width: rect.width
+                height: rect.height
+                color: Qt.rgba(camera.accentAltColor.r, camera.accentAltColor.g, camera.accentAltColor.b, 0.2)
+                border.width: Tokens.borderThick
+                border.color: camera.accentAltColor
+                radius: Tokens.radiusChip
+                z: 302
+            }
+
+            Rectangle {
+                readonly property var plan: camera.carryPlan
+                readonly property var rect: plan ? camera.worldToSurface(overlayPlate.workspaceId, plan.rect.x - camera.screenOffsetX, plan.rect.y - camera.screenOffsetY, plan.rect.w, plan.rect.h) : ({ x: 0, y: 0, width: 0, height: 0 })
+                visible: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === overlayPlate.workspaceId && plan !== null
+                x: rect.x
+                y: rect.y
+                width: rect.width
+                height: rect.height
+                color: Qt.rgba(camera.accentAltColor.r, camera.accentAltColor.g, camera.accentAltColor.b, 0.12)
+                border.width: Tokens.borderThick
+                border.color: camera.accentAltColor
+                radius: Tokens.radiusChip
+                z: 303
+            }
+
+            Text {
+                readonly property var plan: camera.carryPlan
+                readonly property var rect: plan ? camera.worldToSurface(overlayPlate.workspaceId, plan.rect.x - camera.screenOffsetX, plan.rect.y - camera.screenOffsetY, plan.rect.w, plan.rect.h) : ({ x: 0, y: 0, width: 0, height: 0 })
+                visible: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === overlayPlate.workspaceId && plan !== null
+                x: rect.x + Tokens.space2
+                y: rect.y + Tokens.space2
+                text: Math.round(plan ? plan.rect.w : 0) + " × " + Math.round(plan ? plan.rect.h : 0)
+                color: camera.textColor
+                font.pixelSize: Tokens.textCaption
+                font.family: camera.monoFamily
+                padding: Tokens.space1
+                z: 304
+                Rectangle {
+                    z: -1
+                    anchors.fill: parent
+                    color: Qt.rgba(camera.backgroundColor.r, camera.backgroundColor.g, camera.backgroundColor.b, 0.82)
+                    radius: Tokens.radiusChip
+                }
+            }
+
+            Repeater {
+                model: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === overlayPlate.workspaceId && camera.carryPlan ? camera.carryPlan.reflow : []
+                delegate: Rectangle {
+                    required property var modelData
+                    readonly property var rect: camera.worldToSurface(overlayPlate.workspaceId, modelData.rect.x - camera.screenOffsetX, modelData.rect.y - camera.screenOffsetY, modelData.rect.w, modelData.rect.h)
+                    x: rect.x
+                    y: rect.y
+                    width: rect.width
+                    height: rect.height
+                    color: "transparent"
+                    border.width: Tokens.borderThin
+                    border.color: Qt.rgba(camera.accentAltColor.r, camera.accentAltColor.g, camera.accentAltColor.b, 0.8)
+                    radius: Tokens.radiusChip
+                    z: 305
                 }
             }
         }
@@ -995,8 +1117,25 @@ PanelWindow {
     }
 
     property real overviewTargetX: 0
-    property real overviewTargetY: -Tokens.barHeight
+    property real overviewTargetY: -topInset
     property real landingTargetX: 0
+
+    FrameAnimation {
+        running: camera.open && camera.pluginModeSession && camera.animRunning
+        onTriggered: {
+            const progress = Math.max(0, Math.min(1, (Date.now() - camera.animStartMs + camera.leadMs) / camera.animDurationMs));
+            const eased = progress < 0.5 ? 4 * progress * progress * progress : 1 - Math.pow(-2 * progress + 2, 3) / 2;
+            camera.cameraScale = camera.animFromScale + (camera.animToScale - camera.animFromScale) * eased;
+            camera.cameraX = camera.animFromX + (camera.animToX - camera.animFromX) * eased;
+            camera.cameraY = camera.animFromY + (camera.animToY - camera.animFromY) * eased;
+            if (progress >= 1) {
+                camera.cameraScale = camera.animToScale;
+                camera.cameraX = camera.animToX;
+                camera.cameraY = camera.animToY;
+                camera.animRunning = false;
+            }
+        }
+    }
 
     ParallelAnimation {
         id: overviewAnimation
@@ -1009,7 +1148,7 @@ PanelWindow {
         id: landingAnimation
         NumberAnimation { target: camera; property: "cameraScale"; to: 1; duration: Tokens.durModalEnter; easing.type: Tokens.easeInOut }
         NumberAnimation { target: camera; property: "cameraX"; to: camera.landingTargetX; duration: Tokens.durModalEnter; easing.type: Tokens.easeInOut }
-        NumberAnimation { target: camera; property: "cameraY"; to: -Tokens.barHeight; duration: Tokens.durModalEnter; easing.type: Tokens.easeInOut }
+        NumberAnimation { target: camera; property: "cameraY"; to: -camera.topInset; duration: Tokens.durModalEnter; easing.type: Tokens.easeInOut }
         onStarted: {
             camera.landingTargetX = -camera.plateX(camera.landingWorkspaceId);
         }
@@ -1034,7 +1173,7 @@ PanelWindow {
     onCandidateWorkspaceIdChanged: {
         if (open && !closing) {
             overviewTargetX = width / 2 - (plateX(candidateWorkspaceId) + screenWidth / 2) * overviewScale;
-            overviewTargetY = height / 2 - (screenHeight / 2) * overviewScale;
+            overviewTargetY = screenHeight * (1 - overviewScale) / 2 - topInset;
             if (pluginModeSession) {
                 if (!suppressCandidatePan)
                     sendPluginCommand("pan", candidateWorkspaceId, Tokens.durSlow);
