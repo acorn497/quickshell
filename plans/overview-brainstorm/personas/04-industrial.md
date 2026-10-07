@@ -1,0 +1,1 @@
+Persona: an industrial/product designer in the Dieter Rams / Braun / Teenage Engineering tradition. Physical controls, honest materials, one control per function, objects on a desk, drawers, dials, labels.

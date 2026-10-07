@@ -13,8 +13,12 @@ Rectangle {
 
     property var toplevel
     property bool previewLive: false
+    // Camera previews use the app icon in the workspace marker instead.
+    property bool showIconBadge: true
     property bool interactive: true
     property bool draggable: true
+    // Some hosts render their own drag ghost and need the source tile to stay put.
+    property bool moveWithDrag: true
     property bool dragging: false
     property string dragAddress: ""
     property int dragWorkspaceId: -1
@@ -79,7 +83,7 @@ Rectangle {
         color: Qt.rgba(0, 0, 0, screencopy.hasContent ? 0.26 : 0.14)
         border.color: Qt.rgba(1, 1, 1, 0.16)
         border.width: Tokens.borderThin
-        visible: preview.iconSource.length > 0
+        visible: preview.showIconBadge && preview.iconSource.length > 0
         z: 3
 
         IconImage {
@@ -113,7 +117,7 @@ Rectangle {
         enabled: preview.interactive
         hoverEnabled: true
         cursorShape: preview.dragging ? (preview.invalidTarget ? Qt.ForbiddenCursor : Qt.DragMoveCursor) : Qt.PointingHandCursor
-        drag.target: preview
+        drag.target: preview.moveWithDrag ? preview : null
         drag.threshold: 8
         onPressed: function(mouse) {
             pressX = mouse.x;
@@ -149,13 +153,17 @@ Rectangle {
                 preview.clicked();
 
             preview.dragging = false;
-            preview.x = 0;
-            preview.y = 0;
+            if (preview.moveWithDrag) {
+                preview.x = 0;
+                preview.y = 0;
+            }
         }
         onCanceled: {
             preview.dragging = false;
-            preview.x = 0;
-            preview.y = 0;
+            if (preview.moveWithDrag) {
+                preview.x = 0;
+                preview.y = 0;
+            }
             preview.dragCanceled();
         }
     }

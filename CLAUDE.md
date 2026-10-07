@@ -10,7 +10,9 @@
   - `Tokens.qml` — 디자인 토큰 (간격 `space*`, 지속시간 `dur*`, 이징 `ease*`, 반경 `radius*`, 폰트 크기/두께). **매직 넘버 대신 항상 토큰 사용.**
   - `LockScreen.qml` — 세션 잠금 (ext-session-lock + PAM). ⚠️ 아래 "위험 구역" 참조.
   - `CenterBar.qml` / `ControlCenter.qml` — 상단 바 + 그 확장형 컨트롤 센터. 대시보드(Overview)와 알림/Wi-Fi/블루투스/볼륨 4개 탭을 한 팝업 안에서 전환한다 (2026-09-17, 아래 "컨트롤 센터 탭 통합" 참조). 탭 콘텐츠는 `components/controlcenter/`.
-  - `WorkspaceManager.qml`, `PowerLaunchpad.qml`, `Settings.qml`, `PowerConfirmation.qml` — 팝업/패널류.
+  - `WorkspaceCamera.qml` — 전체 화면 워크스페이스 오버뷰와 창 운반 UI.
+  - `WorkspaceController.qml` — 워크스페이스/창 데이터, 드롭 계획, 이동·스왑 실행을 소유한다.
+  - `PowerLaunchpad.qml`, `Settings.qml`, `PowerConfirmation.qml` — 팝업/패널류.
   - `LiveWindowPreview.qml` — 창 미리보기 타일 (드래그 지원). 수정 전 사용처 grep.
 - Hyprland 설정: `~/.config/hypr/hyprland.lua` + `~/.config/hypr/configuration/*.lua`. **네이티브 Lua 파서** 사용 (전역 `hl`). 블러 레이어룰은 `window-rules.lua`, 애니메이션은 `look-and-feel.lua`.
 
@@ -34,7 +36,7 @@
 - `hyprctl eval`은 반환값을 출력하지 않음(항상 "ok"). 값을 보려면 `error(tostring(...))`로 감싸면 에러 메시지에 실려 나옴.
 - `hl.dsp.window.move`는 `{ workspace = N, follow = false, window = "address:0x..." }` 외에 `{ direction = "l|r|u|d", window = ... }`도 지원 (실측 2026-08-12):
   방향 이동은 이웃 타일을 분할하며 재삽입되고 **창의 현재 행/열 쪽을 보존**, 같은 노드 안(형제 방향)으로는 **자리 교환**. 명시적 주소로 백그라운드 워크스페이스의 창도 포커스/워크스페이스 전환 없이 조작 가능.
-- `movetoworkspacesilent`(= `window.move({workspace=...})`)는 드롭 지점과 무관하게 대상 워크스페이스의 최근 활성 창 옆에 삽입 (절반 선택은 Hyprland 마우스 휴리스틱). WorkspaceManager의 드롭 위치 보정 루프(`runInsertCorrection`)가 이 간극을 메움.
+- `movetoworkspacesilent`(= `window.move({workspace=...})`)는 드롭 지점과 무관하게 대상 워크스페이스의 최근 활성 창 옆에 삽입 (절반 선택은 Hyprland 마우스 휴리스틱). WorkspaceController의 드롭 위치 보정 루프(`runInsertCorrection`)가 이 간극을 메움.
 
 ## 위험 구역 — 절대 규칙
 
@@ -56,12 +58,13 @@
 - **QML 퇴장 페이드(`closing` 플래그 + closeTimer로 서피스 유지) 패턴을 재도입하지 말 것.** 블러가 이진 알파 마스크(ignore_alpha)라 페이드 끝에 뿅 사라지는 문제 때문에 제거했다.
 - 단 `PowerLaunchpad`/`PowerConfirmation`의 `closing`류 타이머는 시각용이 아니라 확인 다이얼로그 핸드오프용 — 남아 있는 게 정상.
 - ~~예외: `SidePanel.qml`은 슬라이드 퇴장~~ (2026-09-09 폐기) — 사이드패널도 이제 `visible: open`으로 다른 팝업과 동일하게 동작한다. 슬라이드가 없어졌으므로 창을 패널 폭보다 400px 넓게 잡던 것도 제거했다(그 투명 영역이 포커스 그랩으로 닫히지 않고 클릭을 먹고 있었다). `visibleMask`/`blurRegion`은 이제 고정 지오메트리.
+- **예외: `WorkspaceCamera.qml`은 착지/닫기 줌인 애니메이션을 허용한다** (2026-10-07). 카메라는 불투명하고 100%에서 실제 화면과 정확히 겹친 뒤 unmap되므로 반투명 페이드의 블러 팝이 생기지 않는다. 서피스 크기는 고정하고 명시적 애니메이션 완료 시 unmap한다.
 
 ### 팝업 등장 = 단일 패턴 (2026-09-09 확정)
 - 모든 팝업은 **fade + `scale: Tokens.scaleModalEnter`(0.96) → 1**, `Tokens.durModalEnter`, `Tokens.easeEmphasis` + `easing.overshoot: Tokens.overshootModal`. 상단바 컨트롤 센터 본문과 같은 성격이다.
 - **오버슈트 값은 `overshootBar`와 같이 쓸 수 없다.** OutBack의 오버슈트는 *이동량의 비율*이라, 바의 272px 성장에서 0.75는 5.5px지만 scale 0.04 변화에서는 0.0008px로 안 보인다. 그래서 팝업은 별도로 `overshootModal = 3.0`(이동량의 25%, 즉 scale ~1.010)을 쓴다.
 - **scale이 1을 넘으므로 패널이 자기 Wayland 서피스 밖으로 나간다.** 서피스 밖은 잘려서 그 프레임 동안 둥근 모서리가 각지게 된다. 대응은 두 가지고, 팝업 구조에 따라 갈린다:
-  - 패널이 창을 꽉 채우는 팝업(Settings/PowerConfirmation/WorkspaceManager)은 `anchors.margins: overshootRoom`으로 패널을 안쪽으로 밀어 여유를 만든다.
+  - 패널이 창을 꽉 채우는 팝업(Settings/PowerConfirmation)은 `anchors.margins: overshootRoom`으로 패널을 안쪽으로 밀어 여유를 만든다.
   - `visibleMask`/`blurRegion`을 패널 지오메트리로 만드는 팝업(SidePanel이 유일)은 **그 Region들도 `overshootRoom`만큼 부풀려야 한다.** `scale`은 `panel.width/height`를 바꾸지 않으므로 마스크는 자동으로 따라오지 않고, 보더가 마스크 경계에서 잘린다.
   - 두 경우 모두 여유 크기는 `Tokens.modalOvershootRoom`에서 계산한다(`overshootModalPeak * (1 - scaleModalEnter)`).
 - **`PopupWindow`(xdg 팝업)에서는 `OpacityAnimator`/`ScaleAnimator`가 보간하지 않고 스냅한다** (실측 2026-09-01, 서피스 map 시점에 렌더 스레드 노드가 준비되지 않음). 등장 애니메이션은 `NumberAnimation`을 쓸 것. `PanelWindow`(레이어 서피스)에서는 Animator가 정상 동작하며 `PowerLaunchpad`가 유일한 사용처다.

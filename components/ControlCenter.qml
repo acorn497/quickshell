@@ -56,6 +56,8 @@ Item {
     readonly property color panelOffFillColor: offFillColor
     readonly property string monoFamily: "SF Mono"
 
+    property int launcherDefaultTab: 0
+
     // Which tab is showing. Owned by CenterBar (like controlCenterOpen) and
     // threaded down here, since it also drives the panel's own expanded
     // height (see expandedHeight in CenterBar.qml) - this Item only reads
@@ -67,6 +69,8 @@ Item {
     property string connectivityMode: "wifi"
 
     signal tabRequested(string tab, string mode)
+    signal closeRequested()
+    signal englishInputRequested()
     // Raised while the Wi-Fi password field has focus, so shell.qml can
     // force English input for the duration (mirrors Settings/WallpaperPicker/
     // LockScreen's identically-named signal).
@@ -313,6 +317,13 @@ Item {
                     tooltipText: "Overview"
                     selected: controlCenter.activeTab === "overview"
                     onClicked: controlCenter.tabRequested("overview", "")
+                }
+
+                TabButton {
+                    iconName: "search"
+                    tooltipText: "Launch"
+                    selected: controlCenter.activeTab === "launch"
+                    onClicked: controlCenter.tabRequested("launch", "")
                 }
 
                 TabButton {
@@ -1145,6 +1156,12 @@ Item {
             }
         }
     }
+
+            ControlCenterLaunchPage {
+                anchors.fill: parent
+                visible: controlCenter.activeTab === "launch"
+                host: controlCenter
+            }
 
             ControlCenterNotificationsPage {
                 anchors.fill: parent

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Overview Mockups</title>
+<style>
+:root {
+  color-scheme:dark;
+  --accent:#8FEA63; --accentAlt:#78E6B0; --tertiary:#D7A6FF;
+  --text:#F4FAEE; --muted:#C8D9C1; --faint:rgba(200,217,193,.60);
+  --panel:rgba(52,64,57,.58); --card:rgba(52,64,57,.46); --border:rgba(143,234,99,.26); --soft:rgba(143,234,99,.13);
+  --body:"SF Pro Text","Inter",system-ui,sans-serif; --heading:"Google Sans",var(--body); --mono:"SF Mono",ui-monospace,monospace;
+}
+* {box-sizing:border-box}
+body {margin:0;min-height:100vh;background:#080b0b;color:var(--text);font:13px/1.5 var(--body)}
+main {width:min(760px,calc(100% - 40px));margin:0 auto;padding:48px 0 56px}
+header {margin-bottom:34px}
+.eyebrow {margin:0 0 8px;color:var(--accentAlt);font:11px var(--mono);letter-spacing:.12em;text-transform:uppercase}
+h1 {margin:0;font:600 26px/1.2 var(--heading);letter-spacing:-.02em}
+.intro {margin:9px 0 0;color:var(--muted)}
+section + section {margin-top:30px}
+h2 {display:flex;align-items:center;gap:10px;margin:0 0 10px;font:600 15px var(--heading);color:var(--accentAlt)}
+h2::after {content:"";height:1px;flex:1;background:var(--soft)}
+ol {list-style:none;margin:0;padding:0;display:grid;gap:8px}
+a.card {display:grid;grid-template-columns:104px 1fr;gap:0 16px;padding:13px 16px;border:1px solid var(--border);border-radius:12px;background:var(--card);color:inherit;text-decoration:none;transition:background 120ms,border-color 120ms}
+a.card:hover,a.card:focus-visible {outline:none;background:var(--panel);border-color:var(--accentAlt)}
+.id {grid-row:1 / span 3;align-self:start;padding-top:2px;color:var(--accent);font:12px var(--mono)}
+.name {font:600 14px/1.4 var(--heading)}
+.judge {margin-top:3px;color:var(--muted)}
+.ko {margin-top:4px;color:var(--faint);font-size:12px}
+@media (max-width:520px) {main{padding-top:32px}a.card{grid-template-columns:1fr;gap:3px}.id{grid-row:auto;padding:0}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="eyebrow">Overview navigation · mockups v2</p>
+    <h1>Compare the directions</h1>
+    <p class="intro">Six prototypes, grouped by the interaction they explore.</p>
+  </header>
+  <section aria-labelledby="group-a">
+    <h2 id="group-a">A · Zoom Out</h2>
+    <ol>
+      <li><a class="card" href="a1-neighbour-shuttle.html"><span class="id">A-1</span><span class="name">Neighbour Shuttle</span><span class="judge">Are adjacent workspaces clear without a full overview?</span><span class="ko" lang="ko">전체 조망 없이도 이웃 화면의 관계가 충분히 보일까?</span></a></li>
+      <li><a class="card" href="a2-full-view-lens.html"><span class="id">A-2</span><span class="name">Full View &amp; Local Lens</span><span class="judge">Can a small overview and local detail shorten long-distance search?</span><span class="ko" lang="ko">작은 전체 화면과 국소 상세가 먼 창을 찾는 시간을 줄일까?</span></a></li>
+      <li><a class="card" href="a3-carry-camera.html"><span class="id">A-3</span><span class="name">Carry Camera</span><span class="judge">Are placement previews and safe confirmation more useful than fast transfer?</span><span class="ko" lang="ko">빠른 이동보다 배치 미리보기와 안전한 확정이 더 유용할까?</span></a></li>
+    </ol>
+  </section>
+  <section aria-labelledby="group-g">
+    <h2 id="group-g">G · Bar Drop</h2>
+    <ol>
+      <li><a class="card" href="g1-instant-rail.html"><span class="id">G-1</span><span class="name">Instant Switch Rail</span><span class="judge">Is one open and one choice enough to switch workspaces?</span><span class="ko" lang="ko">한 번 열고 한 번 고르는 방식으로 화면을 충분히 전환할 수 있을까?</span></a></li>
+      <li><a class="card" href="g2-search-strip.html"><span class="id">G-2</span><span class="name">Position-Preserving Search Strip</span><span class="judge">Can you identify the right duplicate window from compact app rows?</span><span class="ko" lang="ko">작은 앱 아이콘 행에서 같은 앱의 여러 창을 정확히 찾을 수 있을까?</span></a></li>
+      <li><a class="card" href="g3-delivery-strip.html"><span class="id">G-3</span><span class="name">Window Delivery Strip</span><span class="judge">Can the strip support clear, lightweight window transfers?</span><span class="ko" lang="ko">화면 이동을 넘어 창을 전달해도 스트립이 얇고 명확할까?</span></a></li>
+    </ol>
+  </section>
+</main>
+</body>
+</html>

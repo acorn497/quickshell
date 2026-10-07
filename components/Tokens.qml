@@ -205,7 +205,7 @@ Singleton {
     // ---- Motion ------------------------------------------------------------
     // shell.qml assigns motionLevel once at startup and whenever the setting
     // changes, so every overlay can honour it. Previously only
-    // WorkspaceManager did, and the power menu / confirmation / toast ran on 17
+    // the old workspace overview did, and the power menu / confirmation / toast ran on 17
     // different hardcoded durations that ignored the setting entirely.
     property string motionLevel: "standard"
 
@@ -216,7 +216,7 @@ Singleton {
     readonly property int durNightLight: 600
     readonly property int nightLightFrameInterval: 32
 
-    // Overlay entrance (PowerLaunchpad / WorkspaceManager / Settings / Control
+    // Overlay entrance (PowerLaunchpad / WorkspaceCamera / Settings / Control
     // Center content). Deliberately longer than durMedium: at 60Hz a 115ms entrance is
     // only ~7 rendered frames, so a single dropped frame — measured at roughly
     // 2/sec while other GPU clients are busy — swallows ~14% of the animation
@@ -263,8 +263,8 @@ Singleton {
     // there), so anything the overshoot reaches past it is simply clipped.
     readonly property real overshootBarPeak: 4 * Math.pow(overshootBar, 3) / (27 * Math.pow(overshootBar + 1, 2))
 
-    // Modal entrance (PowerLaunchpad / Settings / PowerConfirmation /
-    // WorkspaceManager). Matches what the control center's *body* does -
+    // Modal entrance (PowerLaunchpad / Settings / PowerConfirmation).
+    // Matches what the control center's *body* does -
     // easeStandard, not easeEmphasis: the overshoot there is on the bar's
     // width/height, the one surface whose geometry actually grows. These have
     // fixed-size windows, so a scale that peaks past 1 would push the panel

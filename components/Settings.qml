@@ -17,12 +17,8 @@ PopupWindow {
     signal wallpaperTransitionDurationSelected(real duration)
     signal wallpaperTransitionFpsSelected(int fps)
     signal blurStrengthSelected(int strength)
-    signal workspacePreviewScaleSelected(int scale)
-    signal workspaceCanvasOpacitySelected(int opacity)
-    signal workspaceIconSizeSelected(int size)
     signal launcherDefaultTabSelected(int tab)
     signal workspaceTileSwapSelected(bool enabled)
-    signal closeWorkspaceManagerOnSwitchSelected(bool enabled)
     signal workspaceWindowDragSelected(bool enabled)
     signal tileSwapTargetModeSelected(string mode)
     signal motionLevelSelected(string level)
@@ -83,12 +79,8 @@ PopupWindow {
     property int wallpaperTransitionFps: 60
     property string selectedTheme: "current"
     property int selectedSettingsTab: 0
-    property int workspacePreviewScale: 100
-    property int workspaceCanvasOpacity: 22
-    property int workspaceIconSize: 34
     property int launcherDefaultTab: 0
     property bool workspaceTileSwapEnabled: true
-    property bool closeWorkspaceManagerOnSwitch: true
     property bool workspaceWindowDragEnabled: true
     property string tileSwapTargetMode: "overlap"
     property string motionLevel: "standard"
@@ -489,18 +481,6 @@ PopupWindow {
         blurApplyTimer.restart();
     }
 
-    function setWorkspaceScaleFromPosition(x, width) {
-        workspacePreviewScaleSelected(Math.max(85, Math.min(120, Math.round(85 + (x / width) * 35))));
-    }
-
-    function setWorkspaceOpacityFromPosition(x, width) {
-        workspaceCanvasOpacitySelected(Math.max(10, Math.min(45, Math.round(10 + (x / width) * 35))));
-    }
-
-    function setWorkspaceIconSizeFromPosition(x, width) {
-        workspaceIconSizeSelected(Math.max(24, Math.min(44, Math.round(24 + (x / width) * 20))));
-    }
-
     function applyHyprlandCursorNoWarps(enabled) {
         hyprlandRuntimeProcess.exec(["hyprctl", "eval", "hl.config({ cursor = { no_warps = " + (enabled ? "true" : "false") + " } })"]);
     }
@@ -718,7 +698,7 @@ PopupWindow {
         anchors.fill: parent
         anchors.margins: settings.overshootRoom
         opacity: settings.contentOpacity
-        // Same entrance as PowerLaunchpad/WorkspaceManager/PowerConfirmation,
+        // Same entrance as PowerLaunchpad/WorkspaceCamera/PowerConfirmation,
         // so the settings popup doesn't read as flatter than every other
         // overlay in the shell.
         scale: settings.open ? 1 : Tokens.scaleModalEnter

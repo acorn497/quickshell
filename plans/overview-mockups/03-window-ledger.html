@@ -1,0 +1,745 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Window Ledger · Quickshell overview study</title>
+  <style>
+:root {
+  --accent: #8FEA63; --accentAlt: #78E6B0; --tertiary: #D7A6FF; --warning: #F26D6D;
+  --text: #F4FAEE; --muted: #C8D9C1; --faint: rgba(200,217,193,0.60);
+  --card-bg: rgba(52,64,57,0.46); --level-A-panel: rgba(52,64,57,0.58);
+  --border: rgba(143,234,99,0.26); --soft-border: rgba(143,234,99,0.13);
+  --accent-wash: rgba(143,234,99,0.14);
+  --font: "SF Pro Text", "Inter", system-ui, sans-serif;
+  --heading: "Google Sans", "SF Pro Text", "Inter", system-ui, sans-serif;
+  --numerals: "SF Mono", ui-monospace, monospace;
+  --caption: 11px; --small: 12px; --body: 13px; --body-large: 15px;
+  --title: 17px; --heading-size: 22px; --display: 42px;
+  --space-2: 2px; --space-4: 4px; --space-8: 8px; --space-12: 12px;
+  --space-16: 16px; --space-24: 24px; --space-32: 32px;
+  --radius-bar: 22px; --radius-panel: 18px; --radius-card: 14px;
+  --radius-row: 12px; --radius-tile: 10px; --radius-chip: 8px;
+  --fast: 140ms; --enter: 210ms; --grow: cubic-bezier(.34,1.56,.64,1);
+  /* A 1440 x 900 logical canvas gives a stable 16:10 laptop geometry. */
+  --screen-width: 1440px; --screen-height: 900px;
+}
+* { box-sizing: border-box; }
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+body { background: #090d0b; color: var(--text); font: var(--body)/1.4 var(--font); }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; border: 0; padding: 0; background: none; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button, .window, .ws-card, .ledger-row { transition: background var(--fast) ease-out, border-color var(--fast) ease-out; }
+button:hover { background-color: var(--accent-wash); }
+svg { width: 16px; height: 16px; flex-shrink: 0; vertical-align: middle; }
+.screen { width: var(--screen-width); height: var(--screen-height); position: absolute; left: 50%; top: 50%; overflow: hidden; transform-origin: center; }
+.wallpaper { position: absolute; inset: -32px; filter: blur(24px); background:
+ radial-gradient(ellipse at 22% 74%, rgba(84,135,79,.85), transparent 44%),
+ radial-gradient(ellipse at 78% 26%, rgba(69,123,115,.8), transparent 42%),
+ radial-gradient(ellipse at 82% 85%, rgba(104,77,126,.5), transparent 40%),
+ radial-gradient(ellipse at 38% 22%, #1f4935, transparent 54%), #11231f; }
+.shade { position: absolute; inset: 0; background: rgba(5,15,10,.25); }
+.glass { background: var(--level-A-panel); border: 1px solid var(--border); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); box-shadow: 0 24px 64px rgba(0,0,0,.22); }
+.topbar { position: absolute; left: 24px; right: 24px; top: 16px; height: 36px; border-radius: var(--radius-bar); display: flex; align-items: center; justify-content: space-between; padding: 0 16px; font-size: var(--small); }
+.inline, .top-left, .top-right { display: flex; align-items: center; gap: 12px; }
+.top-left .brand { color: var(--accent); font-weight: 600; }
+.top-ws { display: flex; gap: 4px; }
+.top-ws span { padding: 2px 8px; border-radius: var(--radius-chip); font: var(--caption)/1.4 var(--numerals); color: var(--faint); }
+.top-ws span.current { color: var(--accent); background: var(--accent-wash); }
+.top-right { color: var(--muted); }
+.mono { font-family: var(--numerals); }
+.muted { color: var(--muted); }
+.faint { color: var(--faint); }
+.eyebrow { font-size: var(--caption); text-transform: uppercase; letter-spacing: 1.4px; color: var(--faint); }
+.chip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: var(--radius-chip); background: rgba(20,34,26,.66); border: 1px solid var(--soft-border); font-size: var(--caption); white-space: nowrap; }
+.chip.current { color: var(--accent); border-color: var(--border); }
+.badge { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); background: rgba(14,25,19,.72); border: 1px solid var(--soft-border); border-radius: var(--radius-chip); padding: 4px; font-size: var(--caption); }
+.badge svg { width: 14px; height: 14px; }
+.badge.urgent { color: var(--warning); }
+.badge.audio { color: var(--accentAlt); }
+.badge.fullscreen { color: var(--tertiary); }
+.badges { display: flex; gap: 4px; }
+.icon-button { width: 32px; height: 32px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
+.panel { position: absolute; left: 64px; top: 96px; width: 1312px; height: 724px; border-radius: var(--radius-panel); padding: 24px; display: flex; flex-direction: column; gap: 12px; animation: surface-enter var(--enter) var(--grow); }
+.panel[hidden] { display: none; }
+.panel-head { height: 52px; flex-shrink: 0; display: flex; align-items: flex-start; justify-content: space-between; }
+.panel-head h1 { font: 600 var(--heading-size)/1.2 var(--heading); margin: 0 0 4px; }
+.panel-head p { margin: 0; color: var(--muted); font-size: var(--small); }
+.head-tools { display: flex; align-items: center; gap: 12px; }
+.mode { border: 1px solid var(--soft-border); border-radius: var(--radius-chip); padding: 8px 12px; font-size: var(--caption); color: var(--muted); }
+.mode b { color: var(--accent); font-weight: 500; }
+.body { flex: 1; min-height: 0; }
+.panel-foot { flex-shrink: 0; height: 32px; border-top: 1px solid var(--soft-border); padding-top: 12px; display: flex; justify-content: space-between; align-items: center; color: var(--faint); font-size: var(--caption); }
+.key-hints { display: flex; align-items: center; gap: 16px; }
+kbd { border: 1px solid var(--soft-border); background: rgba(10,22,15,.3); padding: 2px 4px; border-radius: 4px; color: var(--muted); font: var(--caption)/1.2 var(--numerals); margin-right: 4px; }
+.screen-caption { position: absolute; bottom: 32px; left: 64px; right: 64px; display: flex; justify-content: space-between; color: var(--faint); font-size: var(--caption); }
+.window { position: relative; min-width: 0; overflow: hidden; border-radius: var(--radius-tile); background: rgba(12,23,19,.88); border: 1px solid rgba(200,217,193,.16); cursor: grab; }
+.window:hover { border-color: var(--accentAlt); }
+.window.focused { outline: 2px solid var(--accentAlt); outline-offset: -2px; }
+.window.focused::after { content: ''; position: absolute; inset: 0; border: 2px solid var(--accentAlt); border-radius: inherit; pointer-events: none; }
+.window.drag-source { opacity: .4; }
+.window-title { height: 28px; display: flex; align-items: center; gap: 8px; padding: 4px 8px; font-size: var(--caption); background: rgba(95,116,95,.13); border-bottom: 1px solid rgba(200,217,193,.08); }
+.window-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.window-title svg { width: 14px; height: 14px; color: var(--muted); }
+.window-title .title-dot { margin-left: auto; width: 4px; height: 4px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
+.window-content { height: calc(100% - 28px); overflow: hidden; padding: 12px; position: relative; }
+.code-layout { display: flex; gap: 12px; height: 100%; }
+.code-sidebar { width: 18%; border-right: 1px solid var(--soft-border); display: flex; flex-direction: column; gap: 8px; padding: 4px 8px 0 0; }
+.code-sidebar i { height: 4px; border-radius: 2px; background: rgba(200,217,193,.16); }
+.code-lines { flex: 1; display: flex; flex-direction: column; gap: 8px; padding-top: 4px; }
+.code-line { display: flex; gap: 4px; height: 4px; }
+.code-line i { height: 4px; border-radius: 2px; background: var(--tertiary); opacity: .6; }
+.code-line i:nth-child(2) { background: var(--accentAlt); }
+.code-line i:nth-child(3) { background: var(--muted); opacity: .35; }
+.terminal { font: var(--caption)/1.8 var(--numerals); color: var(--accentAlt); }
+.terminal .cmd { color: var(--text); }
+.terminal .output { color: var(--faint); }
+.terminal .cursor { display: inline-block; height: 12px; width: 8px; background: var(--accent); vertical-align: middle; }
+.meter { display: flex; height: 24px; gap: 4px; margin: 8px 0; }
+.meter i { width: 8px; background: var(--accentAlt); align-self: end; border-radius: 2px 2px 0 0; opacity: .6; }
+.browser-tabs { display: flex; gap: 4px; height: 20px; margin: -4px -4px 8px; }
+.browser-tabs i { width: 32%; border-radius: 4px; background: rgba(200,217,193,.1); }
+.browser-tabs i:first-child { background: var(--accent-wash); }
+.address-bar { height: 12px; border-radius: var(--radius-chip); background: rgba(200,217,193,.08); margin-bottom: 12px; }
+.page-layout { display: grid; grid-template-columns: 1fr 3fr; gap: 8px; height: 70%; }
+.page-nav, .page-main { display: flex; flex-direction: column; gap: 8px; }
+.page-nav i, .page-main i { height: 4px; border-radius: 2px; background: rgba(200,217,193,.15); }
+.page-main b { width: 65%; height: 12px; border-radius: 2px; background: rgba(143,234,99,.22); }
+.page-box { height: 48px; border: 1px solid var(--soft-border); background: var(--accent-wash); border-radius: 4px; }
+.chat-layout { display: grid; grid-template-columns: 24% 1fr; gap: 12px; height: 100%; }
+.chat-channels { display: flex; flex-direction: column; gap: 12px; padding-right: 8px; border-right: 1px solid var(--soft-border); }
+.chat-channels i { height: 4px; width: 90%; border-radius: 2px; background: rgba(215,166,255,.3); }
+.chat-messages { display: flex; flex-direction: column; gap: 12px; }
+.chat-message { display: flex; gap: 8px; }
+.avatar { width: 16px; height: 16px; border-radius: 50%; background: linear-gradient(135deg,var(--tertiary),#405847); flex-shrink: 0; }
+.chat-message div { flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.chat-message i { height: 4px; width: 85%; border-radius: 2px; background: rgba(200,217,193,.19); }
+.chat-message i:first-child { width: 35%; background: rgba(120,230,176,.35); }
+.music-art { width: 88px; height: 88px; margin: 4px auto 8px; border-radius: 4px; background: radial-gradient(circle at 65% 33%,#dfb575 0,transparent 32%), linear-gradient(145deg,#4e9a8b,#54455f 55%,#163830); box-shadow: 0 8px 16px rgba(0,0,0,.2); }
+.music-caption { font-size: var(--caption); text-align: center; color: var(--muted); }
+.music-progress { height: 2px; background: rgba(200,217,193,.2); margin: 12px 0 8px; }
+.music-progress::after { content: ''; display: block; height: 2px; width: 38%; background: var(--accentAlt); }
+.music-controls { display: flex; justify-content: center; gap: 12px; color: var(--accentAlt); }
+.file-grid { display: grid; grid-template-columns: repeat(3,1fr); gap: 12px; }
+.file-tile { text-align: center; color: var(--muted); font-size: var(--caption); }
+.file-tile svg { display: block; width: 24px; height: 24px; margin: 0 auto 4px; color: var(--accentAlt); }
+.paper { width: 78%; height: 130%; background: rgba(200,217,193,.13); margin: 0 auto; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+.paper b { height: 8px; background: rgba(200,217,193,.35); margin-bottom: 8px; }
+.paper i { height: 2px; background: rgba(200,217,193,.22); }
+.game-scene { height: 100%; background: radial-gradient(ellipse at 50% 100%,#697786,transparent 54%),linear-gradient(160deg,#182a3f,#132c30); display: flex; align-items: center; justify-content: center; }
+.game-mask { width: 40px; height: 48px; border-radius: 40% 40% 48% 48%; background: rgba(230,237,232,.83); position: relative; }
+.game-mask::before, .game-mask::after { content: ''; position: absolute; width: 8px; height: 12px; border-radius: 50%; background: #1c2e35; top: 16px; }
+.game-mask::before { left: 8px; } .game-mask::after { right: 8px; }
+.empty-view { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
+.empty-number { color: var(--faint); opacity: .6; font: 600 var(--display)/1 var(--numerals); }
+.launch-here { display: flex; gap: 8px; align-items: center; font-size: var(--small); color: var(--muted); padding: 8px 12px; border-radius: var(--radius-chip); }
+.drop-over { outline: 2px dashed var(--accentAlt) !important; outline-offset: -4px; background: var(--accent-wash) !important; }
+.carry-target { box-shadow: inset 0 0 0 2px var(--accentAlt); }
+.launcher-veil { position: absolute; inset: 60px 0 0; z-index: 30; background: rgba(5,14,9,.28); display: flex; align-items: center; justify-content: center; }
+.launcher-veil[hidden] { display: none; }
+.launcher { width: 568px; height: 520px; padding: 24px; border-radius: var(--radius-panel); animation: surface-enter var(--enter) var(--grow); display: flex; flex-direction: column; gap: 12px; background: rgba(38,52,42,.86); }
+.launcher-heading { display: flex; align-items: center; justify-content: space-between; }
+.launcher-heading h2 { margin: 0; font: 600 var(--title)/1.2 var(--heading); }
+.search-box { min-height: 48px; display: flex; align-items: center; gap: 8px; border: 1px solid var(--border); background: rgba(15,29,20,.4); padding: 8px 12px; border-radius: var(--radius-row); }
+.search-box svg { color: var(--accent); }
+.search-box input { width: 100%; flex: 1; min-width: 0; border: 0; outline: none; background: none; font-size: var(--body-large); }
+.search-box input::placeholder { color: var(--faint); }
+.target-chip { color: var(--accentAlt); background: rgba(120,230,176,.1); }
+.app-results { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.app-result { width: 100%; display: flex; gap: 12px; padding: 8px 12px; align-items: center; border: 1px solid transparent; border-radius: var(--radius-row); text-align: left; }
+.app-result.selected { background: var(--accent-wash); border-color: var(--border); }
+.app-icon { width: 32px; height: 32px; border-radius: var(--radius-tile); background: rgba(120,230,176,.08); display: flex; align-items: center; justify-content: center; color: var(--accentAlt); flex-shrink: 0; }
+.app-result span:nth-child(2) { flex: 1; }
+.app-result small { display: block; font-size: var(--caption); color: var(--faint); }
+.app-result > svg { color: var(--faint); }
+.no-results { color: var(--muted); padding: 24px; text-align: center; }
+.launcher-footer { padding-top: 12px; border-top: 1px solid var(--soft-border); color: var(--faint); font-size: var(--caption); }
+.toast { position: absolute; z-index: 60; left: 50%; bottom: 64px; transform: translateX(-50%); padding: 12px 16px; background: rgba(21,37,26,.94); border: 1px solid var(--border); border-radius: var(--radius-row); display: flex; align-items: center; gap: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.3); }
+.toast[hidden], .carry-ghost[hidden] { display: none; }
+.carry-ghost { position: absolute; z-index: 45; top: 64px; left: 50%; transform: translateX(-50%); padding: 8px 16px; background: rgba(33,59,41,.95); border: 1px dashed var(--accentAlt); border-radius: var(--radius-row); display: flex; align-items: center; gap: 12px; pointer-events: none; }
+.carry-ghost strong { font-size: var(--small); font-weight: 500; }
+.carry-ghost small { display: block; color: var(--faint); font-size: var(--caption); }
+.notes { position: fixed; z-index: 100; top: 16px; right: 16px; bottom: 16px; width: min(480px,calc(100vw - 32px)); overflow-y: auto; padding: 24px; background: rgba(18,29,23,.98); border: 1px solid var(--border); border-radius: var(--radius-panel); box-shadow: 0 24px 64px rgba(0,0,0,.5); font-size: var(--body); }
+.notes[hidden] { display: none; }
+.notes-heading { display: flex; align-items: center; justify-content: space-between; }
+.notes h2 { font: 600 var(--heading-size)/1.3 var(--heading); margin: 0 0 12px; }
+.notes h3 { font: 600 var(--body-large)/1.4 var(--heading); margin: 24px 0 8px; color: var(--accentAlt); }
+.notes p { margin: 8px 0; color: var(--muted); }
+.notes table { border-collapse: collapse; width: 100%; font-size: var(--small); }
+.notes td, .notes th { text-align: left; padding: 8px 4px; border-bottom: 1px solid var(--soft-border); }
+.notes th { color: var(--faint); font-weight: 500; }
+.notes ul, .notes ol { margin: 8px 0; padding-left: 24px; color: var(--muted); }
+.notes li { margin: 8px 0; }
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-thumb { background: rgba(143,234,99,.25); border-radius: 4px; }
+@keyframes surface-enter { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+
+.ledger-panel { gap: 12px; }
+.ledger-body { display: flex; flex-direction: column; gap: 12px; }
+.ledger-search { height: 48px; flex-shrink: 0; }
+.ledger-search input { font-size: var(--body-large); }
+.search-context { font: var(--caption)/1.4 var(--numerals); color: var(--faint); white-space: nowrap; }
+.ledger-columns { flex: 1; min-height: 0; display: grid; grid-template-columns: 1.55fr 1fr; gap: 16px; }
+.ledger-table { min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--soft-border); border-radius: var(--radius-row); overflow: hidden; background: rgba(17,30,22,.15); }
+.ledger-column-head { height: 32px; flex-shrink: 0; display: grid; grid-template-columns: 28px minmax(0,1fr) 92px 48px 48px 36px; gap: 8px; align-items: center; padding: 0 12px; color: var(--faint); font-size: var(--caption); border-bottom: 1px solid var(--soft-border); }
+.ledger-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 4px; }
+.group-header { height: 28px; padding: 4px 8px; display: flex; align-items: center; justify-content: space-between; border-radius: var(--radius-chip); background: rgba(200,217,193,.035); font-size: var(--caption); margin-top: 4px; }
+.group-header:first-child { margin-top: 0; }
+.group-header.selected { background: var(--accent-wash); outline: 1px solid var(--border); }
+.group-header .group-name { display: flex; align-items: center; gap: 8px; }
+.group-header .group-name b { font-weight: 500; }
+.group-header .group-name .current-mark { color: var(--accent); font-size: var(--caption); }
+.group-header .chip { background: none; border: 0; padding: 0; }
+.group-header .badge { padding: 2px; }
+.group-header .badge svg { width: 14px; height: 14px; }
+.ledger-row { height: 36px; width: 100%; display: grid; grid-template-columns: 28px minmax(0,1fr) 92px 48px 48px 36px; gap: 8px; align-items: center; border: 1px solid transparent; border-radius: var(--radius-chip); padding: 0 8px; text-align: left; cursor: pointer; }
+.ledger-row.highlighted { background: var(--accent-wash); border-color: var(--accentAlt); }
+.ledger-row .row-icon { color: var(--accentAlt); display: flex; justify-content: center; }
+.ledger-row .row-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--small); }
+.ledger-row .row-class { font: var(--caption)/1.4 var(--numerals); color: var(--faint); }
+.ledger-row .row-ws { justify-self: start; padding: 2px 8px; color: var(--muted); }
+.ledger-row .row-age { font: var(--caption)/1.4 var(--numerals); color: var(--faint); }
+.ledger-row .badges { gap: 2px; }
+.ledger-row .badge { border: 0; background: none; padding: 0; }
+.ledger-row.empty-row { border-style: dashed; margin: 4px 0; color: var(--faint); }
+.ledger-row.empty-row .row-title { grid-column: span 2; color: var(--muted); }
+.ledger-row.empty-row .row-launch { grid-column: span 3; text-align: right; color: var(--faint); font-size: var(--caption); }
+.ledger-row.app-row .row-class { font-family: var(--font); }
+.ledger-preview { display: flex; flex-direction: column; gap: 12px; min-height: 0; padding: 16px; background: var(--card-bg); border: 1px solid var(--soft-border); border-radius: var(--radius-card); }
+.preview-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.preview-heading h2 { font: 600 var(--title)/1.3 var(--heading); margin: 4px 0 0; }
+.preview-heading .app-icon { width: 48px; height: 48px; }
+.preview-frame { flex: 1; min-height: 0; }
+.preview-frame .window { height: 100%; cursor: grab; }
+.preview-frame .code-lines { gap: 12px; }
+.preview-frame .music-art { width: 144px; height: 144px; }
+.preview-frame .file-grid { gap: 24px; padding: 16px; }
+.preview-metadata { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; border-top: 1px solid var(--soft-border); padding-top: 12px; }
+.preview-metadata dt { color: var(--faint); font-size: var(--caption); }
+.preview-metadata dd { margin: 4px 0 0; color: var(--muted); font-size: var(--small); }
+.preview-command { display: flex; align-items: center; justify-content: space-between; color: var(--faint); font-size: var(--caption); }
+.preview-command button { color: var(--accent); padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-chip); display: flex; align-items: center; gap: 8px; }
+.launch-preview { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; border: 1px dashed var(--border); border-radius: var(--radius-tile); background: rgba(15,30,21,.2); }
+.launch-preview .app-icon { width: 64px; height: 64px; }
+.launch-preview .app-icon svg { width: 32px; height: 32px; }
+.ledger-row.moved { animation: ledger-slide var(--fast) ease-out; }
+@keyframes ledger-slide { from { transform: translateX(-16px); opacity: .5; } to { transform: translateX(0); opacity: 1; } }
+
+  </style>
+</head>
+<body>
+  <main class="screen" id="screen" tabindex="-1" aria-label="Interactive overview design mockup">
+    <div class="wallpaper"></div><div class="shade"></div>
+    <div class="topbar glass">
+      <div class="top-left"><span class="brand">quickshell</span><span class="faint">/</span><span id="live-context">Workspace 2 · WorkspaceManager.qml</span></div>
+      <div class="top-ws" id="top-workspaces"></div>
+      <div class="top-right"><span id="wifi-icon"></span><span id="battery-icon"></span><span class="mono">84%</span><span class="mono">Wed 07 · 09:41</span></div>
+    </div>
+    <section class="panel glass" id="overview" aria-label="Window Ledger"></section>
+    <div class="screen-caption"><span>03 / Window Ledger · Design exploration</span><span>Local simulation · Drag windows · Press ? for notes</span></div>
+    <div class="launcher-veil" id="launcher-veil" hidden></div>
+    <div class="carry-ghost" id="carry-ghost" hidden></div>
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+  </main>
+  <!-- Korean meta-documentation is confined to this drawer. -->
+  <aside class="notes" id="notes" lang="ko" role="dialog" aria-label="Design notes" hidden>
+    <div class="notes-heading"><h2>Window Ledger · 디자인 노트</h2><button class="icon-button" id="notes-close" data-action="notes" aria-label="Close design notes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
+
+<p>공간 카드를 없애고 열린 창 검색과 앱 실행을 하나의 조밀한 원장으로 합치는 키보드 중심안.</p>
+<h3>핵심 아이디어</h3>
+<p>제목·클래스·공간·상태·나이를 36px 행에 정렬한다. 왼쪽 표는 공간별로 묶고 오른쪽은 선택 행의 큰 미리보기와 메타데이터. 검색은 같은 필드에서 열린 창과 앱을 동시에 찾는다. 결과가 많으면 표 안에서만 스크롤해 전체 지오메트리를 유지한다.</p>
+<h3>키맵 표</h3>
+<table><tr><th>키</th><th>동작</th></tr>
+<tr><td>↑ ↓</td><td>결과 행 이동, 미리보기 갱신</td></tr>
+<tr><td>Tab / Shift+Tab</td><td>공간 단계→행 단계, 행 단계→다음·이전 그룹</td></tr>
+<tr><td>Enter</td><td>창 포커스 / 빈 공간 앱 선택 / 앱 실행</td></tr>
+<tr><td>Shift+↑ ↓</td><td>선택 창을 이전·다음 공간으로 즉시 이동</td></tr>
+<tr><td>Alt+1–9 / Alt+0</td><td>필터를 비우고 공간 그룹으로 이동</td></tr>
+<tr><td>영문자 / Backspace</td><td>같은 필드 검색 / 빈 검색이면 대상 칩 해제</td></tr>
+<tr><td>Esc / ?</td><td>대상·검색·창 단계부터 복귀 / 이 설명</td></tr></table>
+<h3>다섯 체크포인트</h3>
+<ol>
+<li><b>정체성:</b>그룹 헤더에 번호·최대 면적 라벨과 상태 배지. 각 행의 공간 칩·클래스·상태 열이 창 단위 식별을 보완한다. 나이는 고정된 모의 데이터다.</li>
+<li><b>키보드 탐색:</b>녹색 그룹 배경은 공간 단계, 민트 행 경계는 행 선택. Tab으로 깊이와 그룹을 바꾸며 Up·Down은 항상 행을 탐색한다. Esc는 안쪽부터 해제.</li>
+<li><b>창 이동:</b>행 또는 오른쪽 미리보기를 그룹 헤더·다른 공간 행에 드롭. Shift+Up·Down은 공간 번호를 기준으로 즉시 이동하며 옮긴 행이 새 그룹에서 140ms 슬라이드한다.</li>
+<li><b>빈 공간 실행:</b>번호·Empty·Launch here 한 줄. 클릭·Enter는 검색 필드 앞 Workspace 칩을 붙이고 앱 그룹을 보여준다. 빈 검색 Backspace로 기본 원장을 복원.</li>
+<li><b>런처 통합:</b>첫 영문자부터 열린 창과 앱을 같은 필드로 거른다. 앱은 아래 Launch 그룹에 분리하고 Enter·클릭으로 대상 또는 현재 공간에 모의 창을 만든다. 별도 검색 팝업은 없다.</li>
+</ol>
+<h3>장점 3</h3><ul><li>제목과 클래스를 정확하게 찾기 쉽다.</li><li>검색과 실행의 입력 경로가 하나다.</li><li>많은 창에서도 정렬된 행과 스크롤로 밀도를 유지한다.</li></ul>
+<h3>위험·비용 3</h3><ul><li>공간 배치의 시각적 기억을 거의 잃는다.</li><li>앱·창 혼합 결과의 선택 의미를 명확히 유지해야 한다.</li><li>나이 수집과 결과 유지·재정렬 정책이 필요하다.</li></ul>
+<h3>QML 구현 난이도 · M</h3><p>ListView에 공간 헤더·창·빈 행·앱의 혼합 모델과 검색 프록시가 필요하다. 프리뷰는 한 창만 크게 그리므로 렌더 부담이 작다. 창 이동 후 선택 ID를 유지하고 그룹을 갱신하는 모델 조정은 필수다.</p>
+
+    <h3>모형 범위</h3><p>실제 세션과 연결하지 않는 독립 HTML이다. 라이브 창 대신 CSS 프리뷰를 사용한다. 포커스·이동·닫기·실행은 이 파일의 메모리 상태에만 적용된다. 영어 UI와 토큰, 고정 16:10 화면, 동작 축소 설정을 따른다.</p>
+  </aside>
+  <script>
+'use strict';
+
+// Every concept starts with the same windows. Area weights determine identity.
+const seed = [
+  { id: 'github', ws: 1, cls: 'firefox', title: 'GitHub · quickshell', area: 62, age: '24m' },
+  { id: 'wiki', ws: 1, cls: 'firefox', title: 'Hyprland Wiki', area: 38, age: '12m' },
+  { id: 'code', ws: 2, cls: 'code', title: 'WorkspaceManager.qml', area: 62, age: '42m' },
+  { id: 'shell', ws: 2, cls: 'kitty', title: '~/.config/quickshell', area: 25, age: '38m' },
+  { id: 'btop', ws: 2, cls: 'kitty', title: 'btop', area: 13, age: '8m' },
+  { id: 'chat', ws: 3, cls: 'discord', title: '#rice-showcase', area: 100, urgent: true, age: '16m' },
+  { id: 'music', ws: 4, cls: 'spotify', title: 'Nujabes — Aruarian Dance', area: 100, audio: true, age: '31m' },
+  { id: 'files', ws: 5, cls: 'nautilus', title: 'Downloads', area: 100, age: '5m' },
+  { id: 'draft', ws: 7, cls: 'obsidian', title: 'thesis draft', area: 64, age: '52m' },
+  { id: 'paper', ws: 7, cls: 'zathura', title: 'paper.pdf', area: 36, age: '47m' },
+  { id: 'game', ws: 9, cls: 'steam', title: 'Hollow Knight', area: 100, fullscreen: true, age: '1h' }
+];
+const apps = [
+  { name: 'Firefox', cls: 'firefox', category: 'Browser' },
+  { name: 'Code', cls: 'code', category: 'Editor' },
+  { name: 'Kitty', cls: 'kitty', category: 'Terminal' },
+  { name: 'Spotify', cls: 'spotify', category: 'Music' },
+  { name: 'Discord', cls: 'discord', category: 'Chat' },
+  { name: 'Obsidian', cls: 'obsidian', category: 'Notes' },
+  { name: 'Files', cls: 'nautilus', category: 'Files' },
+  { name: 'Steam', cls: 'steam', category: 'Games' },
+  { name: 'Settings', cls: 'settings', category: 'System' },
+  { name: 'Calculator', cls: 'calculator', category: 'Utilities' }
+];
+const classLabels = { firefox: 'Web', code: 'Code', kitty: 'Terminal', discord: 'Chat', spotify: 'Music', nautilus: 'Files', obsidian: 'Notes', zathura: 'Reader', steam: 'Games', settings: 'Settings', calculator: 'Calculator' };
+let windows = seed.map(w => ({ ...w }));
+const state = { selected: 2, stage: 2, current: 2, focused: 'code', level: 'workspace', win: 0,
+  launcher: false, query: '', target: null, appIndex: 0, carry: null, dragging: null,
+  ledgerQuery: '', ledgerIndex: 0, ledgerWindow: 'code', closed: false };
+let launchSerial = 0;
+let toastTimer;
+let closeTimer;
+const $ = id => document.getElementById(id);
+const esc = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
+const wsWindows = n => windows.filter(w => w.ws === n);
+const findWindow = id => windows.find(w => w.id === id);
+const stageId = () => CONCEPT === 'piles' ? state.stage : state.selected;
+function identity(n) {
+  const largest = wsWindows(n).reduce((best, w) => !best || w.area > best.area ? w : best, null);
+  return largest ? classLabels[largest.cls] : 'Empty';
+}
+function icon(name) {
+  const paths = {
+    grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+    firefox: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a17 17 0 0 1 0 18 17 17 0 0 1 0-18Z"/>',
+    code: '<path d="m8 6-6 6 6 6m8-12 6 6-6 6m-3-15-2 18"/>',
+    kitty: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 8 4 4-4 4m6 0h4"/>',
+    discord: '<path d="M21 11a8 8 0 0 1-8 8H7l-5 3 2-6a8 8 0 0 1-1-5 8 8 0 0 1 18 0Z"/><path d="M8 11h.01M12 11h.01M16 11h.01"/>',
+    spotify: '<circle cx="12" cy="12" r="9"/><path d="M7 9c4-2 7-1 10 0m-9 4c3-1 5-1 8 0m-7 3c2-1 4-1 6 0"/>',
+    nautilus: '<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
+    obsidian: '<path d="m12 2 8 7-3 12H7L4 9Z"/><path d="m12 2-3 9 8 10m-8-10L4 9m5 2 11-2"/>',
+    zathura: '<path d="M6 2h9l4 4v16H6Z"/><path d="M14 2v5h5M9 11h7m-7 4h7m-7 4h4"/>',
+    steam: '<path d="M5 12h14a3 3 0 0 1 3 3l-1 5-5-3H8l-5 3-1-5a3 3 0 0 1 3-3Z"/><path d="M7 13v4m-2-2h4m7-1h.01m3 2h.01M8 12V7a4 4 0 0 1 8 0v5"/>',
+    settings: '<path d="m10 3-1 3-3 1-3 3 2 3 1 4 4 1 3 3 3-2 4-1 1-4-2-3-1-4-4-1Z"/><circle cx="12" cy="12" r="3"/>',
+    calculator: '<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M8 6h8M8 11h1m6 0h1m-8 4h1m6 0h1m-8 4h1m6 0h1"/>',
+    urgent: '<path d="m12 3 10 18H2Z"/><path d="M12 9v5m0 3h.01"/>',
+    audio: '<path d="M3 10v4m4-7v10m5-14v18m5-14v10m4-7v4"/>',
+    fullscreen: '<path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/>',
+    search: '<circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    arrow: '<path d="M4 12h16m-6-6 6 6-6 6"/>',
+    back: '<path d="M20 12H4m6-6-6 6 6 6"/>',
+    move: '<path d="M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4m12-8 4 4-4 4"/>',
+    close: '<path d="m6 6 12 12M6 18 18 6"/>',
+    help: '<circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2c-2 1-2 2-2 3m0 3h.01"/>',
+    check: '<path d="m5 12 4 4L19 6"/>',
+    play: '<path d="m8 4 12 8-12 8Z"/>',
+    pause: '<path d="M8 5v14M16 5v14"/>',
+    battery: '<rect x="2" y="7" width="18" height="10" rx="2"/><path d="M23 10v4M5 10h10v4H5Z"/>',
+    wifi: '<path d="M2 8a16 16 0 0 1 20 0M5 12a11 11 0 0 1 14 0m-11 4a6 6 0 0 1 8 0m-4 4h.01"/>',
+    layers: '<path d="m12 3 10 6-10 6L2 9Zm-10 9 10 6 10-6M2 17l10 6 10-6"/>',
+    list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>'
+  };
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.grid}</svg>`;
+}
+function badges(n, text = false) {
+  return ['urgent', 'audio', 'fullscreen'].filter(key => wsWindows(n).some(w => w[key])).slice(0, 2)
+    .map(key => `<span class="badge ${key}" title="${key === 'audio' ? 'Audio playing' : key === 'urgent' ? 'Urgent' : 'Fullscreen'}">${icon(key)}${text ? ({ urgent: 'Urgent', audio: 'Audio', fullscreen: 'Fullscreen' })[key] : ''}</span>`).join('');
+}
+function windowBadges(w) {
+  return ['urgent', 'audio', 'fullscreen'].filter(key => w[key]).map(key => `<span class="badge ${key}" title="${key}">${icon(key)}</span>`).join('');
+}
+function labelChip(n) {
+  return `<span class="chip ${n === state.current ? 'current' : ''}"><span class="mono">${n}</span> · ${identity(n)}</span>`;
+}
+function emptyView(n, compact = false) {
+  return `<div class="empty-view"><span class="empty-number mono">${n}</span><button class="launch-here" data-action="launch" data-ws="${n}">${icon('plus')} ${compact ? 'Launch' : 'Launch here'}</button></div>`;
+}
+function previewContent(w) {
+  if (w.cls === 'code' || w.cls === 'obsidian') {
+    const lines = Array.from({ length: 12 }, (_, i) => `<div class="code-line" style="padding-left:${[0,8,16,24][i % 4]}px"><i style="width:${[24,16,32][i % 3]}%"></i><i style="width:${[40,28,16][i % 3]}%"></i><i style="width:${[16,24,12][i % 3]}%"></i></div>`).join('');
+    return `<div class="code-layout"><div class="code-sidebar">${'<i></i>'.repeat(8)}</div><div class="code-lines">${w.cls === 'obsidian' ? '<span class="muted" style="font-size:var(--small)">Research notes</span>' : ''}${lines}</div></div>`;
+  }
+  if (w.cls === 'kitty') return w.id === 'btop'
+    ? `<div class="terminal">CPU <span class="cmd">18%</span> · MEM <span class="cmd">4.2G</span><div class="meter">${[12,20,16,8,24,12,16,8,20,12].map(h => `<i style="height:${h}px"></i>`).join('')}</div><span class="output">PID&nbsp; CPU&nbsp; COMMAND<br>1428&nbsp; 3.2&nbsp; quickshell<br>2134&nbsp; 1.8&nbsp; code<br>3081&nbsp; 0.4&nbsp; kitty</span></div>`
+    : '<div class="terminal">❯ <span class="cmd">cd ~/.config/quickshell</span><br>❯ <span class="cmd">git status</span><br><span class="output">On branch main<br>Working tree clean</span><br>❯ <span class="cursor"></span></div>';
+  if (w.cls === 'firefox') return `<div class="browser-tabs"><i></i><i></i><i></i></div><div class="address-bar"></div><div class="page-layout"><div class="page-nav">${'<i></i>'.repeat(7)}</div><div class="page-main"><b></b><i></i><i></i><div class="page-box"></div><i></i><i></i></div></div>`;
+  if (w.cls === 'discord') return `<div class="chat-layout"><div class="chat-channels">${'<i></i>'.repeat(8)}</div><div class="chat-messages">${Array.from({ length: 5 }, () => '<div class="chat-message"><span class="avatar"></span><div><i></i><i></i><i></i></div></div>').join('')}</div></div>`;
+  if (w.cls === 'spotify') return `<div class="music-art"></div><div class="music-caption">Nujabes · Playing</div><div class="music-progress"></div><div class="music-controls">${icon('back')}${icon('pause')}${icon('arrow')}</div>`;
+  if (w.cls === 'nautilus') return `<div class="file-grid">${['Projects', 'Archive', 'Notes', 'paper.pdf', 'Music', 'Exports'].map((t, i) => `<div class="file-tile">${icon(i === 3 ? 'zathura' : 'nautilus')}${t}</div>`).join('')}</div>`;
+  if (w.cls === 'zathura') return `<div class="paper"><b></b>${'<i></i>'.repeat(18)}</div>`;
+  if (w.cls === 'steam') return '<div class="game-scene"><div class="game-mask"></div></div>';
+  return `<div class="empty-view">${icon(w.cls)}<span class="muted">${esc(w.title)}</span></div>`;
+}
+function preview(w, extra = '') {
+  const focused = state.level === 'window' && wsWindows(stageId())[state.win]?.id === w.id;
+  return `<div class="window ${focused ? 'focused' : ''} ${state.carry?.id === w.id ? 'drag-source' : ''} ${extra}" draggable="true" data-window="${w.id}" role="button" tabindex="-1" aria-label="${esc(w.title)}"><div class="window-title">${icon(w.cls)}<span>${esc(w.title)}</span>${state.focused === w.id ? '<i class="title-dot" title="Focused window"></i>' : ''}</div><div class="window-content">${previewContent(w)}</div></div>`;
+}
+function mosaic(n) {
+  const items = wsWindows(n);
+  return items.length ? `<div class="mosaic count-${Math.min(items.length, 4)}">${items.map(w => preview(w)).join('')}</div>` : emptyView(n);
+}
+function header(title, subtitle, mode) {
+  return `<div class="panel-head"><div><h1>${title}</h1><p>${subtitle}</p></div><div class="head-tools"><div class="mode">${icon('layers')} <span class="mono">${windows.length}</span> windows · <span class="mono">${10 - new Set(windows.map(w => w.ws)).size}</span> empty</div><div class="mode"><b>${mode}</b></div><button class="icon-button" data-action="notes" title="Design notes (?)" aria-label="Design notes">${icon('help')}</button></div></div>`;
+}
+function footer(hints, detail = 'Alt + 1–0 · Jump') {
+  return `<div class="panel-foot"><div class="key-hints">${hints.map(([key, text]) => `<span><kbd>${key}</kbd>${text}</span>`).join('')}</div><span>${detail}</span></div>`;
+}
+function render() {
+  const activeInput = document.activeElement;
+  const inputId = activeInput?.id;
+  const caret = activeInput?.selectionStart;
+  renderOverview();
+  renderLauncher();
+  renderGhost();
+  $('top-workspaces').innerHTML = Array.from({ length: 10 }, (_, i) => `<span class="${i + 1 === state.current ? 'current' : ''}">${i + 1}</span>`).join('');
+  $('live-context').textContent = `Workspace ${state.current} · ${findWindow(state.focused)?.title || identity(state.current)}`;
+  if (inputId && $(inputId)) {
+    $(inputId).focus({ preventScroll: true });
+    if (caret !== null) $(inputId).setSelectionRange(caret, caret);
+  }
+  // Selected rows scroll only within their own list; the laptop canvas stays fixed.
+  document.querySelector('.ledger-row.highlighted, .app-result.selected')?.scrollIntoView({ block: 'nearest' });
+}
+function renderLauncher() {
+  const veil = $('launcher-veil');
+  veil.hidden = !state.launcher;
+  if (!state.launcher) return;
+  const matches = apps.filter(a => a.name.toLowerCase().includes(state.query.toLowerCase()));
+  state.appIndex = clamp(state.appIndex, 0, Math.max(0, matches.length - 1));
+  // Keep the input node alive while filtering so ordinary text editing works.
+  if (!veil.firstElementChild) veil.innerHTML = `<section class="launcher glass" role="dialog" aria-modal="true" aria-label="Launcher"><div class="launcher-heading"><h2>Launch</h2><button class="icon-button" data-action="dismiss-launcher" aria-label="Back">${icon('close')}</button></div><div class="search-box"><span id="target-slot"></span>${icon('search')}<input id="app-search" aria-label="Search apps" placeholder="Search apps" autocomplete="off" spellcheck="false"></div><div class="eyebrow">Applications <span id="result-count"></span></div><div class="app-results" id="app-results"></div><div class="launcher-footer"><kbd>↑ ↓</kbd>Select <kbd>Enter</kbd>Launch <kbd>Tab</kbd>Next <kbd>Esc</kbd>Back · Backspace clears an empty target</div></section>`;
+  $('target-slot').innerHTML = state.target ? `<span class="chip target-chip">${icon('arrow')} Workspace ${state.target}</span>` : '';
+  $('app-search').value = state.query;
+  $('result-count').textContent = ` / ${matches.length}`;
+  $('app-results').innerHTML = matches.length ? matches.map((a, i) => `<button class="app-result ${i === state.appIndex ? 'selected' : ''}" data-action="app" data-app="${a.cls}"><span class="app-icon">${icon(a.cls)}</span><span>${a.name}<small>${a.category} · ${state.target ? `Workspace ${state.target}` : `Current workspace ${state.current}`}</small></span>${icon('arrow')}</button>`).join('') : '<div class="no-results">No apps found</div>';
+}
+function openLauncher(target = null, query = '') {
+  if (state.carry) commitCarry();
+  if (CONCEPT === 'ledger') {
+    state.target = target; state.ledgerQuery = query; state.ledgerIndex = 0;
+    state.ledgerWindow = null; state.level = 'window';
+    render(); $('ledger-search').focus(); $('ledger-search').setSelectionRange(query.length, query.length); return;
+  }
+  state.launcher = true; state.target = target; state.query = query; state.appIndex = 0;
+  render(); $('app-search').focus(); $('app-search').setSelectionRange(query.length, query.length);
+}
+function dismissLauncher() {
+  state.launcher = false; state.target = null; state.query = ''; $('launcher-veil').innerHTML = ''; render(); $('screen').focus();
+}
+function launchApp(cls) {
+  const app = apps.find(a => a.cls === cls);
+  if (!app) return;
+  const target = state.target || state.current;
+  const added = { id: `launch-${++launchSerial}`, ws: target, cls, title: app.name, area: 50, age: 'now' };
+  windows.push(added); state.selected = target; state.stage = target; state.current = target; state.focused = added.id;
+  state.win = wsWindows(target).length - 1; state.level = 'window'; state.ledgerWindow = added.id;
+  state.ledgerQuery = ''; dismissLauncher(); toast(`${app.name} launched · Workspace ${target}`);
+}
+function toast(message) {
+  clearTimeout(toastTimer); $('toast').innerHTML = `${icon('check')}<span>${esc(message)}</span>`; $('toast').hidden = false;
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, 1800);
+}
+function selectWorkspace(n, activate = false) {
+  state.selected = clamp(n, 1, 10); state.level = 'workspace'; state.win = 0;
+  if (CONCEPT !== 'piles' || activate) state.stage = state.selected;
+  if (CONCEPT === 'ledger') selectLedgerGroup(state.selected);
+  render();
+}
+function enterWindow() {
+  const n = stageId();
+  if (!wsWindows(n).length) { openLauncher(n); return; }
+  state.level = 'window'; state.win = clamp(state.win, 0, wsWindows(n).length - 1); render();
+}
+function focusWindow(id) {
+  const w = findWindow(id); if (!w) return;
+  state.focused = id; state.current = w.ws; state.selected = w.ws; state.stage = w.ws;
+  state.win = wsWindows(w.ws).findIndex(x => x.id === id); state.level = 'window'; state.ledgerWindow = id;
+  render(); toast(`Focused · ${w.title}`);
+}
+function moveWindow(id, target) {
+  target = clamp(target, 1, 10);
+  const w = findWindow(id); if (!w || w.ws === target) return;
+  const source = w.ws; w.ws = clamp(target, 1, 10);
+  state.selected = w.ws; state.stage = w.ws; state.win = wsWindows(w.ws).findIndex(x => x.id === id);
+  state.level = 'window'; state.ledgerWindow = id;
+  if (CONCEPT === 'ledger') movedLedgerId = id;
+  if (state.focused === id) state.current = w.ws;
+  render(); toast(`Moved · ${w.title} · ${source} → ${w.ws}`);
+}
+function closeWindow(id) {
+  const w = findWindow(id); if (!w) return;
+  windows = windows.filter(x => x.id !== id); state.win = 0;
+  if (state.focused === id) state.focused = wsWindows(state.current)[0]?.id || '';
+  if (!wsWindows(stageId()).length) state.level = 'workspace';
+  render(); toast(`Closed · ${w.title}`);
+}
+function carryTo(target) {
+  if (!state.carry) {
+    const w = CONCEPT === 'ledger' ? findWindow(state.ledgerWindow) : wsWindows(stageId())[state.win];
+    if (!w) { toast('Select a window to move'); return; }
+    state.carry = { id: w.id, source: w.ws, target: w.ws };
+  }
+  state.carry.target = clamp(target, 1, 10); state.selected = state.carry.target;
+  if (CONCEPT !== 'piles') state.stage = state.selected;
+  render();
+}
+function commitCarry() {
+  if (!state.carry) return;
+  const { id, target } = state.carry; state.carry = null; moveWindow(id, target); render();
+}
+function renderGhost() {
+  const c = state.carry;
+  $('carry-ghost').hidden = !c && !state.dragging;
+  if (c) $('carry-ghost').innerHTML = `${icon('move')}<div><strong>${esc(findWindow(c.id)?.title || '')}</strong><small>Release Shift or Enter to place · Workspace ${c.target} · Esc to cancel</small></div>`;
+}
+function escapeLevel() {
+  if (!$('notes').hidden) { toggleNotes(); return; }
+  if (state.carry) { const origin = state.carry.source; state.carry = null; state.selected = origin; state.stage = origin; render(); return; }
+  if (state.launcher) { dismissLauncher(); return; }
+  if (CONCEPT === 'ledger' && state.target) { state.target = null; state.ledgerQuery = ''; state.level = 'workspace'; render(); $('screen').focus(); return; }
+  if (CONCEPT === 'ledger' && state.ledgerQuery) { state.ledgerQuery = ''; state.level = 'workspace'; render(); return; }
+  if (state.level === 'window') { state.level = 'workspace'; render(); return; }
+  state.closed = true; $('overview').hidden = true; toast('Overview closed');
+  clearTimeout(closeTimer);
+  closeTimer = setTimeout(() => {
+    state.closed = false; state.selected = state.current; state.stage = state.current; state.win = 0;
+    $('overview').hidden = false; $('toast').hidden = true; render();
+  }, 1000);
+}
+function toggleNotes() {
+  $('notes').hidden = !$('notes').hidden;
+  if (!$('notes').hidden) $('notes-close').focus(); else $('screen').focus();
+}
+function fitScreen() {
+  const scale = Math.min(innerWidth / 1440, innerHeight / 900);
+  $('screen').style.transform = `translate(-50%, -50%) scale(${scale})`;
+}
+document.addEventListener('click', event => {
+  const action = event.target.closest('[data-action]');
+  if (action) {
+    const type = action.dataset.action;
+    if (type === 'notes') toggleNotes();
+    if (type === 'launch') {
+      if (state.carry) { state.carry.target = Number(action.dataset.ws); commitCarry(); }
+      else openLauncher(Number(action.dataset.ws));
+    }
+    if (type === 'dismiss-launcher') dismissLauncher();
+    if (type === 'app') launchApp(action.dataset.app);
+    if (type === 'select' || type === 'activate') {
+      if (state.carry) { state.carry.target = Number(action.dataset.ws); commitCarry(); }
+      else selectWorkspace(Number(action.dataset.ws), type === 'activate');
+    }
+    if (type === 'focus') focusWindow(action.dataset.id);
+    if (type === 'close-window') closeWindow(action.dataset.id);
+    if (type === 'move-window') {
+      const w = findWindow(action.dataset.id);
+      if (w) { state.carry = { id: w.id, source: w.ws, target: w.ws }; state.selected = w.ws; render(); }
+    }
+    if (type === 'ledger-row') selectLedgerRow(Number(action.dataset.index), true);
+    return;
+  }
+  const thumbnail = event.target.closest('[data-window]');
+  if (thumbnail) {
+    const w = findWindow(thumbnail.dataset.window); if (!w) return;
+    state.selected = w.ws; state.stage = w.ws; state.level = 'window'; state.win = wsWindows(w.ws).findIndex(x => x.id === w.id); state.ledgerWindow = w.id; render();
+    return;
+  }
+  const workspace = event.target.closest('[data-ws]');
+  if (workspace) { const n = Number(workspace.dataset.ws); if (state.carry) { state.carry.target = n; commitCarry(); } else if (!wsWindows(n).length) openLauncher(n); else selectWorkspace(n, CONCEPT === 'piles'); }
+});
+document.addEventListener('dblclick', event => {
+  const thumbnail = event.target.closest('[data-window]'); if (thumbnail) focusWindow(thumbnail.dataset.window);
+});
+document.addEventListener('input', event => {
+  if (event.target.id === 'app-search') { state.query = event.target.value; state.appIndex = 0; renderLauncher(); }
+  if (event.target.id === 'ledger-search') { state.ledgerQuery = event.target.value; state.ledgerIndex = 0; state.ledgerWindow = null; state.level = 'window'; render(); }
+});
+document.addEventListener('keydown', event => {
+  if (event.key === '?') { event.preventDefault(); toggleNotes(); return; }
+  if (event.key === 'Escape') { event.preventDefault(); escapeLevel(); return; }
+  if (!$('notes').hidden || state.closed) return;
+  if (event.altKey && /^[0-9]$/.test(event.key)) {
+    event.preventDefault(); const n = event.key === '0' ? 10 : Number(event.key);
+    if (state.launcher) dismissLauncher(); selectWorkspace(n); return;
+  }
+  if (state.launcher) {
+    const matches = apps.filter(a => a.name.toLowerCase().includes(state.query.toLowerCase()));
+    if (event.key === 'Backspace' && !state.query && state.target) { event.preventDefault(); state.target = null; renderLauncher(); }
+    if (['ArrowUp', 'ArrowDown', 'Tab'].includes(event.key)) {
+      event.preventDefault(); const delta = event.key === 'ArrowUp' || (event.key === 'Tab' && event.shiftKey) ? -1 : 1;
+      state.appIndex = (state.appIndex + delta + Math.max(1, matches.length)) % Math.max(1, matches.length); renderLauncher();
+      document.querySelector('.app-result.selected')?.scrollIntoView({ block: 'nearest' });
+    }
+    if (event.key === 'Enter') { event.preventDefault(); if (matches[state.appIndex]) launchApp(matches[state.appIndex].cls); }
+    return;
+  }
+  if (event.key === 'Enter' && state.carry) { event.preventDefault(); commitCarry(); return; }
+  if (conceptKey(event)) return;
+  if (!event.ctrlKey && !event.metaKey && !event.altKey && /^[a-zA-Z]$/.test(event.key) && event.target.tagName !== 'INPUT') {
+    event.preventDefault(); openLauncher(null, event.key);
+  }
+});
+document.addEventListener('keyup', event => { if (event.key === 'Shift' && state.carry) commitCarry(); });
+document.addEventListener('dragstart', event => {
+  const thumbnail = event.target.closest('[data-window]'); if (!thumbnail) return;
+  const w = findWindow(thumbnail.dataset.window); if (!w) return;
+  state.dragging = w.id; event.dataTransfer.setData('text/plain', w.id); event.dataTransfer.effectAllowed = 'move';
+  thumbnail.classList.add('drag-source'); $('carry-ghost').hidden = false;
+  $('carry-ghost').innerHTML = `${icon('move')}<strong>${esc(w.title)}</strong><span class="faint">Drop on a workspace</span>`;
+});
+document.addEventListener('dragover', event => {
+  const target = event.target.closest('[data-drop]'); if (!target || !state.dragging) return;
+  event.preventDefault(); event.dataTransfer.dropEffect = 'move';
+  document.querySelectorAll('.drop-over').forEach(el => { if (el !== target) el.classList.remove('drop-over'); });
+  target.classList.add('drop-over');
+});
+document.addEventListener('dragleave', event => {
+  const target = event.target.closest('[data-drop]');
+  if (target && !target.contains(event.relatedTarget)) target.classList.remove('drop-over');
+});
+document.addEventListener('drop', event => {
+  const target = event.target.closest('[data-drop]'); if (!target || !state.dragging) return;
+  event.preventDefault(); const id = state.dragging; state.dragging = null; moveWindow(id, Number(target.dataset.drop)); render();
+});
+document.addEventListener('dragend', () => {
+  state.dragging = null; document.querySelectorAll('.drop-over, .drag-source').forEach(el => el.classList.remove('drop-over', 'drag-source')); renderGhost();
+});
+window.addEventListener('resize', fitScreen);
+
+const CONCEPT = 'ledger';
+let ledgerRows = [];
+let movedLedgerId = null;
+function buildLedgerRows() {
+  const q = state.ledgerQuery.toLowerCase();
+  const rows = [];
+  for (let n = 1; n <= 10; n++) {
+    if (state.target) continue;
+    const all = wsWindows(n), matching = all.filter(w => `${w.title} ${w.cls} ${identity(n)} ${n}`.toLowerCase().includes(q));
+    matching.forEach(w => rows.push({ type: 'window', ws: n, w }));
+    if (!all.length && (!q || `empty launch here ${n}`.includes(q))) rows.push({ type: 'empty', ws: n });
+  }
+  if (q || state.target) apps.filter(a => a.name.toLowerCase().includes(q)).forEach(a => rows.push({ type: 'app', ws: state.target || state.current, app: a }));
+  return rows;
+}
+function selectLedgerGroup(n) {
+  state.ledgerQuery = ''; state.target = null;
+  ledgerRows = buildLedgerRows();
+  const index = ledgerRows.findIndex(row => row.ws === n && row.type !== 'app');
+  state.ledgerIndex = Math.max(0, index); state.ledgerWindow = ledgerRows[state.ledgerIndex]?.w?.id || null;
+}
+function selectLedgerRow(index, activate = false) {
+  state.ledgerIndex = clamp(index, 0, Math.max(0, ledgerRows.length - 1));
+  const row = ledgerRows[state.ledgerIndex];
+  if (!row) return;
+  state.ledgerWindow = row.w?.id || null; state.selected = row.ws;
+  state.level = 'window'; render();
+  if (activate && row.type === 'empty') openLauncher(row.ws);
+  if (activate && row.type === 'app') launchApp(row.app.cls);
+}
+function renderOverview() {
+  if (!$('ledger-search')) $('overview').innerHTML = `<div id="concept-head"></div><div class="body ledger-body"><div class="search-box ledger-search"><span id="ledger-target"></span>${icon('search')}<input id="ledger-search" placeholder="Search windows and apps" aria-label="Search windows and apps" autocomplete="off" spellcheck="false"><span class="search-context" id="ledger-count"></span><button class="icon-button" data-action="clear-search" aria-label="Clear search" title="Clear search">${icon('close')}</button></div><div class="ledger-columns"><div class="ledger-table"><div class="ledger-column-head"><span></span><span>Title</span><span>Class</span><span>WS</span><span>State</span><span>Age</span></div><div class="ledger-scroll" id="ledger-results"></div></div><aside class="ledger-preview" id="ledger-preview"></aside></div></div><div id="concept-footer"></div>`;
+  $('concept-head').innerHTML = header('Window ledger', 'Every open window. One field for finding and launching.', state.target ? `Launch · Workspace ${state.target}` : state.level === 'window' ? 'Window level' : 'Workspace level');
+  $('ledger-target').innerHTML = state.target ? `<span class="chip target-chip">${icon('arrow')} Workspace ${state.target}</span>` : '';
+  $('ledger-search').value = state.ledgerQuery;
+  ledgerRows = buildLedgerRows();
+  if (movedLedgerId || state.ledgerWindow) {
+    const index = ledgerRows.findIndex(r => movedLedgerId ? r.w?.id === movedLedgerId : r.w?.id === state.ledgerWindow);
+    if (index >= 0) state.ledgerIndex = index;
+  }
+  state.ledgerIndex = clamp(state.ledgerIndex, 0, Math.max(0, ledgerRows.length - 1));
+  const highlighted = ledgerRows[state.ledgerIndex];
+  state.ledgerWindow = highlighted?.w?.id || null;
+  if (highlighted) { state.selected = highlighted.ws; state.stage = highlighted.ws; state.win = wsWindows(highlighted.ws).findIndex(w => w.id === highlighted.w?.id); }
+  $('ledger-count').textContent = `${ledgerRows.length} results`;
+  let lastGroup = null;
+  $('ledger-results').innerHTML = ledgerRows.map((row, index) => {
+    const selected = index === state.ledgerIndex;
+    const group = row.type === 'app' ? 'Launch' : row.ws;
+    let heading = '';
+    if (lastGroup !== group && row.type !== 'empty') {
+      heading = row.type === 'app' ? `<div class="group-header"><span class="eyebrow">Launch</span><span class="faint">${state.target ? `Workspace ${state.target}` : `Current workspace ${state.current}`}</span></div>` : `<div class="group-header ${state.level === 'workspace' && state.selected === row.ws ? 'selected' : ''}" data-ws="${row.ws}" data-drop="${row.ws}"><span class="group-name"><b><span class="mono">${row.ws}</span> · ${identity(row.ws)}</b>${row.ws === state.current ? '<span class="current-mark">Current</span>' : ''}</span><span class="badges">${badges(row.ws)}</span></div>`;
+    }
+    lastGroup = group;
+    const attrs = `data-action="ledger-row" data-index="${index}" data-drop="${row.ws}"`;
+    if (row.type === 'empty') return `<button class="ledger-row empty-row ${selected ? 'highlighted' : ''}" ${attrs}><span class="row-icon">${icon('plus')}</span><span class="row-title"><span class="mono">${row.ws}</span> · Empty</span><span class="row-launch">+ Launch here</span></button>`;
+    if (row.type === 'app') return `${heading}<button class="ledger-row app-row ${selected ? 'highlighted' : ''}" ${attrs}><span class="row-icon">${icon(row.app.cls)}</span><span class="row-title">${row.app.name}</span><span class="row-class">${row.app.category}</span><span class="chip row-ws mono">${row.ws}</span><span class="faint">Launch</span><span class="row-age">—</span></button>`;
+    const w = row.w;
+    return `${heading}<button class="ledger-row ${selected ? 'highlighted' : ''} ${movedLedgerId === w.id ? 'moved' : ''}" ${attrs} data-window="${w.id}" draggable="true"><span class="row-icon">${icon(w.cls)}</span><span class="row-title">${esc(w.title)}</span><span class="row-class">${w.cls}</span><span class="chip row-ws mono">${w.ws}</span><span class="badges">${windowBadges(w)}</span><span class="row-age">${w.age}</span></button>`;
+  }).join('') || '<div class="no-results">No windows or apps found</div>';
+  renderLedgerPreview(highlighted);
+  $('concept-footer').innerHTML = footer([['↑ ↓', 'Rows'], ['Enter', 'Focus / Launch'], ['Tab', 'Groups / Rows'], ['Shift + ↑ ↓', 'Move'], ['Esc', 'Back']], 'Alt + 1–0 · Group');
+  movedLedgerId = null;
+}
+function renderLedgerPreview(row) {
+  if (!row) { $('ledger-preview').innerHTML = '<div class="empty-view"><span class="muted">No match</span><span class="faint">Try an app name or window title</span></div>'; return; }
+  if (row.type === 'window') {
+    const w = row.w;
+    $('ledger-preview').innerHTML = `<div class="preview-heading"><div><span class="eyebrow">Window preview</span><h2>${esc(w.title)}</h2></div><span class="app-icon">${icon(w.cls)}</span></div><div class="preview-frame">${preview(w)}</div><dl class="preview-metadata"><div><dt>Workspace</dt><dd><span class="mono">${w.ws}</span> · ${identity(w.ws)}</dd></div><div><dt>Class</dt><dd class="mono">${w.cls}</dd></div><div><dt>State</dt><dd>${w.urgent ? 'Urgent' : w.audio ? 'Audio playing' : w.fullscreen ? 'Fullscreen' : state.focused === w.id ? 'Focused' : 'Open'}</dd></div><div><dt>Age</dt><dd class="mono">${w.age}</dd></div></dl><div class="preview-command"><span><kbd>Shift ↑↓</kbd>Move workspace</span><button data-action="focus" data-id="${w.id}">${icon('arrow')} Focus <kbd>Enter</kbd></button></div>`;
+  } else {
+    const app = row.app;
+    $('ledger-preview').innerHTML = `<div class="preview-heading"><div><span class="eyebrow">${app ? 'Application' : 'Empty workspace'}</span><h2>${app ? app.name : `Workspace ${row.ws}`}</h2></div>${labelChip(row.ws)}</div><div class="preview-frame"><div class="launch-preview"><span class="app-icon">${icon(app?.cls || 'plus')}</span><span class="muted">${app ? app.category : 'Ready for a new task'}</span><span class="chip target-chip">${icon('arrow')} Workspace ${row.ws}</span></div></div><dl class="preview-metadata"><div><dt>Action</dt><dd>${app ? 'Launch app' : 'Choose an app'}</dd></div><div><dt>Destination</dt><dd>Workspace ${row.ws}</dd></div></dl><div class="preview-command"><span><kbd>Esc</kbd>Back</span><button data-action="${app ? 'app' : 'launch'}" ${app ? `data-app="${app.cls}"` : `data-ws="${row.ws}"`}>${icon('plus')} ${app ? 'Launch' : 'Launch here'} <kbd>Enter</kbd></button></div>`;
+  }
+}
+function conceptKey(event) {
+  const key = event.key;
+  if (key === 'Backspace' && !state.ledgerQuery && state.target) { event.preventDefault(); state.target = null; state.level = 'workspace'; render(); return true; }
+  if (key.startsWith('Arrow')) {
+    event.preventDefault(); const delta = ['ArrowUp', 'ArrowLeft'].includes(key) ? -1 : 1;
+    if (event.shiftKey || state.carry) {
+      const w = findWindow(state.ledgerWindow);
+      if (w) { movedLedgerId = w.id; moveWindow(w.id, w.ws + delta); }
+    } else selectLedgerRow((state.ledgerIndex + delta + Math.max(1, ledgerRows.length)) % Math.max(1, ledgerRows.length));
+    return true;
+  }
+  if (key === 'Tab') {
+    event.preventDefault();
+    if (state.level === 'workspace') { state.level = 'window'; render(); }
+    else {
+      state.level = 'workspace';
+      const groups = [...new Set(ledgerRows.filter(r => r.type !== 'app').map(r => r.ws))];
+      const index = groups.indexOf(state.selected), delta = event.shiftKey ? -1 : 1;
+      const n = groups[(index + delta + groups.length) % Math.max(1, groups.length)];
+      if (n) selectWorkspace(n); else render();
+    }
+    return true;
+  }
+  if (key === 'Enter') {
+    event.preventDefault(); const row = ledgerRows[state.ledgerIndex];
+    if (row?.type === 'window') focusWindow(row.w.id);
+    if (row?.type === 'empty') openLauncher(row.ws);
+    if (row?.type === 'app') launchApp(row.app.cls);
+    return true;
+  }
+  if (!event.ctrlKey && !event.metaKey && !event.altKey && /^[a-zA-Z]$/.test(key) && event.target.tagName !== 'INPUT') {
+    event.preventDefault(); state.ledgerQuery += key; state.level = 'window'; state.ledgerIndex = 0; state.ledgerWindow = null;
+    render(); $('ledger-search').focus(); $('ledger-search').setSelectionRange(state.ledgerQuery.length, state.ledgerQuery.length); return true;
+  }
+  return false;
+}
+document.addEventListener('click', event => {
+  if (event.target.closest('[data-action="clear-search"]')) { state.ledgerQuery = ''; state.target = null; state.level = 'workspace'; render(); $('ledger-search').focus(); }
+});
+
+fitScreen();
+render();
+$('screen').focus();
+
+$('wifi-icon').innerHTML = icon('wifi');
+$('battery-icon').innerHTML = icon('battery');
+  </script>
+</body>
+</html>

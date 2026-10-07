@@ -1,0 +1,1 @@
+Persona: a designer who switched from macOS and iPad last month. Expects Mission Control, Stage Manager, Spaces, gestures, Spotlight; frustrated by anything requiring memorized numbers; wants it to feel obvious on day one.

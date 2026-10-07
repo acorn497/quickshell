@@ -35,12 +35,8 @@ Scope {
     property real wallpaperTransitionDuration: 0.7
     property int wallpaperTransitionFps: 60
     property int blurStrength: 50
-    property int workspacePreviewScale: 100
-    property int workspaceCanvasOpacity: 22
-    property int workspaceIconSize: 34
     property int launcherDefaultTab: 0
     property bool workspaceTileSwapEnabled: true
-    property bool closeWorkspaceManagerOnSwitch: true
     property bool workspaceWindowDragEnabled: true
     property string tileSwapTargetMode: "overlap"
     property string motionLevel: "standard"
@@ -176,8 +172,8 @@ Scope {
         if (keep !== "settings" && settings.open)
             settings.closeSettings();
 
-        if (keep !== "workspaces" && workspaceManager.open)
-            workspaceManager.closeManager();
+        if (keep !== "workspace-camera" && workspaceCamera.open)
+            workspaceCamera.closeToOriginal();
 
         // "power" tears down only the confirmation dialog and leaves the
         // launchpad itself standing, so that toggling the launchpad closed
@@ -206,9 +202,9 @@ Scope {
         wallpaperPicker.open = !wallpaperPicker.open;
     }
 
-    function toggleWorkspaceManager() {
-        closeOverlaysExcept("workspaces");
-        workspaceManager.toggle();
+    function toggleWorkspaceCamera() {
+        closeOverlaysExcept("workspace-camera");
+        workspaceCamera.toggle();
     }
 
     function togglePowerLaunchpad() {
@@ -526,23 +522,11 @@ Scope {
             if (typeof data.blurStrength === "number")
                 blurStrength = clamp(Math.round(data.blurStrength), 0, 100);
 
-            if (typeof data.workspacePreviewScale === "number")
-                workspacePreviewScale = clamp(Math.round(data.workspacePreviewScale), 85, 120);
-
-            if (typeof data.workspaceCanvasOpacity === "number")
-                workspaceCanvasOpacity = clamp(Math.round(data.workspaceCanvasOpacity), 10, 45);
-
-            if (typeof data.workspaceIconSize === "number")
-                workspaceIconSize = clamp(Math.round(data.workspaceIconSize), 24, 44);
-
             if (typeof data.launcherDefaultTab === "number")
                 launcherDefaultTab = clamp(Math.round(data.launcherDefaultTab), 0, 1);
 
             if (typeof data.workspaceTileSwapEnabled === "boolean")
                 workspaceTileSwapEnabled = data.workspaceTileSwapEnabled;
-
-            if (typeof data.closeWorkspaceManagerOnSwitch === "boolean")
-                closeWorkspaceManagerOnSwitch = data.closeWorkspaceManagerOnSwitch;
 
             if (typeof data.workspaceWindowDragEnabled === "boolean")
                 workspaceWindowDragEnabled = data.workspaceWindowDragEnabled;
@@ -672,12 +656,8 @@ Scope {
             "wallpaperTransitionDuration": wallpaperTransitionDuration,
             "wallpaperTransitionFps": wallpaperTransitionFps,
             "blurStrength": blurStrength,
-            "workspacePreviewScale": workspacePreviewScale,
-            "workspaceCanvasOpacity": workspaceCanvasOpacity,
-            "workspaceIconSize": workspaceIconSize,
             "launcherDefaultTab": launcherDefaultTab,
             "workspaceTileSwapEnabled": workspaceTileSwapEnabled,
-            "closeWorkspaceManagerOnSwitch": closeWorkspaceManagerOnSwitch,
             "workspaceWindowDragEnabled": workspaceWindowDragEnabled,
             "tileSwapTargetMode": tileSwapTargetMode,
             "motionLevel": motionLevel,
@@ -727,16 +707,12 @@ Scope {
     onWallpaperTransitionDurationChanged: queueSavePreferences()
     onWallpaperTransitionFpsChanged: queueSavePreferences()
     onBlurStrengthChanged: queueSavePreferences()
-    onWorkspacePreviewScaleChanged: queueSavePreferences()
-    onWorkspaceCanvasOpacityChanged: queueSavePreferences()
-    onWorkspaceIconSizeChanged: queueSavePreferences()
     onLauncherDefaultTabChanged: queueSavePreferences()
     onWorkspaceTileSwapEnabledChanged: queueSavePreferences()
-    onCloseWorkspaceManagerOnSwitchChanged: queueSavePreferences()
     onWorkspaceWindowDragEnabledChanged: queueSavePreferences()
     onTileSwapTargetModeChanged: queueSavePreferences()
     // Tokens carries the motion scale for every overlay. Before this, only
-    // WorkspaceManager derived durations from motionLevel; the power menu,
+    // the old workspace overview derived durations from motionLevel; the power menu,
     // confirmation dialog and notification toast ignored the setting.
     onMotionLevelChanged: {
         Tokens.motionLevel = motionLevel;
@@ -1186,9 +1162,21 @@ Scope {
 
     GlobalShortcut {
         appid: "quickshell"
+        // Name kept so the existing Hyprland bind (quickshell:workspace-manager)
+        // and keybinding settings keep working.
         name: "workspace-manager"
-        description: "Toggle workspace manager"
-        onPressed: root.toggleWorkspaceManager()
+        description: "Toggle workspace overview"
+        onPressed: root.toggleWorkspaceCamera()
+    }
+
+    GlobalShortcut {
+        appid: "quickshell"
+        name: "launcher"
+        description: "Toggle the control center's Launch tab"
+        onPressed: {
+            root.closeOverlaysExcept("control-center");
+            centerBar.toggleControlCenterTab("launch", "");
+        }
     }
 
     GlobalShortcut {
@@ -1395,6 +1383,9 @@ Scope {
         CenterBar {
             id: centerBar
 
+            launcherDefaultTab: root.launcherDefaultTab
+            onEnglishInputRequested: root.ensureEnglishInput()
+
             backgroundColor: theme.backgroundLevelAColor
             borderColor: theme.borderColor
             textColor: theme.textColor
@@ -1454,8 +1445,8 @@ Scope {
             onControlCenterRequested: {
                 if (settings.open)
                     settings.closeSettings();
-                if (workspaceManager.open)
-                    workspaceManager.closeManager();
+                if (workspaceCamera.open)
+                    workspaceCamera.closeToOriginal();
                 if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open)
                     root.closePowerUi();
 
@@ -1506,12 +1497,8 @@ Scope {
         wallpaperTransitionDuration: root.wallpaperTransitionDuration
         wallpaperTransitionFps: root.wallpaperTransitionFps
         blurStrength: root.blurStrength
-        workspacePreviewScale: root.workspacePreviewScale
-        workspaceCanvasOpacity: root.workspaceCanvasOpacity
-        workspaceIconSize: root.workspaceIconSize
         launcherDefaultTab: root.launcherDefaultTab
         workspaceTileSwapEnabled: root.workspaceTileSwapEnabled
-        closeWorkspaceManagerOnSwitch: root.closeWorkspaceManagerOnSwitch
         workspaceWindowDragEnabled: root.workspaceWindowDragEnabled
         tileSwapTargetMode: root.tileSwapTargetMode
         motionLevel: root.motionLevel
@@ -1552,23 +1539,11 @@ Scope {
         onBlurStrengthSelected: function(strength) {
             root.blurStrength = root.clamp(strength, 0, 100);
         }
-        onWorkspacePreviewScaleSelected: function(scale) {
-            root.workspacePreviewScale = root.clamp(scale, 85, 120);
-        }
-        onWorkspaceCanvasOpacitySelected: function(opacity) {
-            root.workspaceCanvasOpacity = root.clamp(opacity, 10, 45);
-        }
-        onWorkspaceIconSizeSelected: function(size) {
-            root.workspaceIconSize = root.clamp(size, 24, 44);
-        }
         onLauncherDefaultTabSelected: function(tab) {
             root.launcherDefaultTab = root.clamp(tab, 0, 1);
         }
         onWorkspaceTileSwapSelected: function(enabled) {
             root.workspaceTileSwapEnabled = enabled;
-        }
-        onCloseWorkspaceManagerOnSwitchSelected: function(enabled) {
-            root.closeWorkspaceManagerOnSwitch = enabled;
         }
         onWorkspaceWindowDragSelected: function(enabled) {
             root.workspaceWindowDragEnabled = enabled;
@@ -1868,39 +1843,26 @@ Scope {
         titleFamily: theme.titleFamily
     }
 
-    WorkspaceManager {
-        id: workspaceManager
+    WorkspaceController {
+        id: workspaceController
 
-        anchorWindow: center
+        active: workspaceCamera.open
+        screen: center.screen
+        tileSwapEnabled: root.workspaceTileSwapEnabled
+        tileSwapTargetMode: root.tileSwapTargetMode
+    }
+
+    WorkspaceCamera {
+        id: workspaceCamera
+        controller: workspaceController
+        windowDragEnabled: root.workspaceWindowDragEnabled
+        wallpaperPath: root.lastWallpaperPath
         backgroundColor: theme.backgroundLevelAColor
-        backgroundColorAlt: theme.backgroundLevelBColor
-        borderColor: theme.borderColor
-        softBorderColor: theme.softBorderColor
         textColor: theme.textColor
         mutedTextColor: theme.mutedTextColor
         accentColor: theme.accentColor
-        accentTintColor: theme.accentTintColor
         accentAltColor: theme.accentAltColor
-        cardColor: theme.cardColor
-        mutedCardColor: theme.mutedCardColor
-        activeFillColor: theme.activeFillColor
-        offFillColor: theme.offFillColor
-        textFamily: theme.fontFamily
-        titleFamily: theme.titleFamily
         monoFamily: theme.monoFamily
-        iconFamily: theme.iconFamily
-        textSize: theme.textSize
-        barRadius: theme.barRadius
-        previewScalePercent: root.workspacePreviewScale
-        previewCanvasOpacity: root.workspaceCanvasOpacity
-        previewIconSize: root.workspaceIconSize
-        defaultLauncherTab: root.launcherDefaultTab
-        tileSwapEnabled: root.workspaceTileSwapEnabled
-        closeOnWorkspaceSwitch: root.closeWorkspaceManagerOnSwitch
-        windowDragEnabled: root.workspaceWindowDragEnabled
-        tileSwapTargetMode: root.tileSwapTargetMode
-        motionLevel: root.motionLevel
-        onEnglishInputRequested: root.ensureEnglishInput()
     }
 
     Connections {

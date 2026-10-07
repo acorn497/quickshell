@@ -1,0 +1,1 @@
+Persona: a sci-fi film FUI designer (Minority Report, Oblivion, The Expanse screens). Spatial, cinematic, layered holographic depth, motion as narrative, but also knows what is fake and what would actually work on a laptop.

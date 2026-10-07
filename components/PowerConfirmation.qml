@@ -142,7 +142,7 @@ PanelWindow {
         border.color: confirmation.borderColor
         border.width: Tokens.borderThick
         opacity: confirmation.contentOpacity
-        // Same entrance as PowerLaunchpad/WorkspaceManager/Settings.
+        // Same entrance as PowerLaunchpad/Settings.
         scale: confirmation.open ? 1 : Tokens.scaleModalEnter
 
         MouseArea {

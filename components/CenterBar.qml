@@ -9,6 +9,7 @@ Rectangle {
     signal bluetoothToggleRequested()
     signal powerRequested()
     signal clipboardRequested()
+    signal englishInputRequested()
     // Passed straight through from ControlCenter's Wi-Fi password field, the
     // same way Settings/WallpaperPicker/LockScreen's identically-named
     // signal reaches shell.qml.
@@ -17,6 +18,7 @@ Rectangle {
     // Expanded state and geometry. Callers close other popups and flip
     // this before/after calling toggleControlCenter() (see shell.qml).
     property bool controlCenterOpen: false
+    property int launcherDefaultTab: 0
     // Which control-center tab is showing, and which half of "connectivity"
     // if that's the one. Owned here (like controlCenterOpen) rather than in
     // ControlCenter itself, since it also has to drive expandedHeight below.
@@ -481,9 +483,12 @@ Rectangle {
             bluetoothStatusText: centerBar.bluetoothStatusText
             bluetoothDevices: centerBar.bluetoothDevices
             mprisPlayer: centerBar.mprisPlayer
+            launcherDefaultTab: centerBar.launcherDefaultTab
             activeTab: centerBar.activeTab
             connectivityMode: centerBar.connectivityMode
             onTabRequested: function(tab, mode) { centerBar.setActiveTab(tab, mode); }
+            onCloseRequested: centerBar.closeControlCenter()
+            onEnglishInputRequested: centerBar.englishInputRequested()
             onEnglishInputFocusChanged: function(focused) { centerBar.englishInputFocusChanged(focused); }
             // Enters slightly undersized so it settles into the panel with
             // it rather than appearing already parked. Nothing binds to
