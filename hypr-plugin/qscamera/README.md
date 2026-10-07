@@ -8,8 +8,9 @@ The focused monitor at `open()` becomes a horizontal strip of workspace plates
 1 through 10. Each plate is the monitor's full logical size, with live windows,
 decorations, wallpaper and bottom layers. Only plates intersecting the screen
 are rendered, at full output resolution, on every frame. Top and overlay layer
-surfaces, including the bar and a transparent QML camera overlay, remain above
-the strip at their normal size. The plugin owns no input handlers, gestures,
+surfaces, including the bar and a transparent QML input/carry-ghost window,
+remain above the plates at their normal size. A dedicated static QML strip
+texture carries the plate-attached graphics and is composited with the plates. The plugin owns no input handlers, gestures,
 workspace switching, window movement or QML code.
 
 For monitor size `W × H`, workspace `i` occupies world x `(i-1)(W+gap)`.
@@ -24,6 +25,79 @@ When this is the real active workspace, qscamera uses the original workspace
 renderer directly: the aligned endpoint follows normal rendering without an
 extra texture resampling step. Intermediate frames use full-resolution plate
 framebuffers. Overview centres the requested plate horizontally and vertically.
+
+## Plate-attached overlay strip
+
+The shell owns `WorkspaceCameraStrip.qml` next to `WorkspaceCamera.qml` and
+passes it the camera state. This transparent, click-through `PanelWindow` uses
+namespace **`quickshell-workspace-strip`**, top layer, top/left anchors only,
+no keyboard focus, an empty input region, and `ExclusionMode.Ignore`. It maps
+only after an active plugin event confirms the camera session, and unmaps when
+landing starts or the plugin reports closed. Fallback mode never maps it.
+
+The shared geometry contract uses **10 plates**, **gap = 66 logical pixels**,
+and the fixed strip authoring scale **s0 = 0.36**:
+
+```text
+plate i world box = ((i-1)*(W+66), 0, W, H), i=1..10
+strip pixel (u,v) = world (u/0.36,v/0.36)
+stripFooter = Tokens.space3 + Tokens.controlLarge = 12 + 36 = 48
+stripWidth = (10*W + 9*66)*0.36
+stripHeight = H*0.36 + 48
+screen box = (tx, ty, stripWidth*s/0.36, stripHeight*s/0.36)
+alpha = clamp((1-s)/(1-0.36), 0, 1)
+```
+
+`W` and `H` are monitor logical dimensions, and `tx`, `ty` are monitor-local.
+The strip has no bar/top inset. QML rounds the requested surface dimensions up
+to whole logical pixels; for `1920 x 1080`, content is `7125.84 x 436.8`, with a
+`7126 x 437` requested surface. That adds transparent padding without rescaling
+content. Borders, selection rings, incoming/reflow/swap outlines, size labels
+and footer markers retain the existing overview colours, token widths and
+radii. The texture is static with respect to camera motion; changes to selection,
+clients or drop plans repaint it without following IPC animation transforms.
+
+While active, qscamera searches all four layer lists on its camera monitor for a
+mapped, visible surface with that exact namespace and a committed buffer. The
+normal layer helpers skip it. A fifth hook on the exact `renderLayer` symbol
+also suppresses it in native aligned frames and layer-unmap snapshots; the
+latter prevents an untransformed fadeout snapshot during landing. Outside camera
+mode, layer rendering is unchanged.
+
+After the live plates, the camera pass draws the current surface texture with
+the **same sampled camera transform in the same frame**. Actual logical texture
+size is `texture->m_size / wl_surface buffer scale`, never the requested QML size
+or the compositor layer geometry. The box is converted to physical pixels with
+the monitor scale, just like the plate boxes. Missing surface, buffer, texture,
+invalid size or invalid surface scale skips the strip for that frame; caught
+render failures close the camera. The skipped surface receives frame and
+presentation feedback after real composition, including aligned frames at
+`s=1`, where the strip is fully transparent.
+
+The main camera window handles clicks in the transformed footer below each
+plate to land that workspace. The strip itself handles no input. IPC transform
+prediction remains only for pointer hit-testing and carry ghost placement;
+fallback borders, markers and input retain their existing path.
+
+### Large surface limits
+
+The installed LayerShell headers expose unsigned 32-bit size requests and no
+explicit maximum dimension. Quickshell's [PanelWindow documentation](https://quickshell.org/docs/v0.3.1/types/Quickshell/PanelWindow/)
+only specifies forcing the monitor size when opposite anchors are used; this
+strip uses top and left only. Its [layer surface implementation](https://github.com/quickshell-mirror/quickshell/blob/master/src/wayland/wlr_layershell/surface.cpp)
+clamps unconstrained requests to a minimum of 1, with no explicit upper bound.
+Hyprland 0.56.2's [layer arrangement](https://github.com/hyprwm/Hyprland/blob/v0.56.2/src/render/Renderer.cpp)
+uses the requested positive width without a monitor-width clamp for left-only
+anchoring. These are source observations, not a live acceptance test.
+
+A roughly 7150-pixel-wide surface has **not been mapped or tested** here. Qt,
+Wayland buffer allocation, fractional scaling, and GPU texture/render-target
+limits still need a disposable compositor test. The physical buffer grows with
+the output scale. If the surface is clamped, QML content beyond the actual buffer
+is clipped: the plugin draws the smaller actual texture at its normal world
+scale rather than stretching it to cover ten plates. Later workspace overlays
+or footer content can therefore be missing; there is no tiling/recovery path.
+If no valid texture arrives, plates still render and the strip is omitted.
 
 ## Build
 
@@ -124,7 +198,7 @@ hl.config({
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `plugin.qscamera.bg_col` | `rgb(101713)` | Gap/screen background. Alpha is forced to 1. Wallpaper retains Hyprland's normal background behaviour. |
-| `plugin.qscamera.gap` | `66` | World-space gap in logical pixels; clamped to 0..4096. |
+| `plugin.qscamera.gap` | `66` | Must be 66 for the shared strip contract; `open()` rejects other values so QML can fall back. |
 | `plugin.qscamera.overview_scale` | `0.36` | Overview scale; clamped to 0.05..1, non-finite values fall back to 0.36. |
 
 Values use Hyprland's typed plugin config API (`addConfigValueV2`) and are
@@ -145,8 +219,9 @@ current animation segment; while idle, both endpoints are the current transform
 and elapsed time equals the segment duration. `elapsedMs` is clamped to the
 segment duration while animating. Transform fields always have three decimals;
 the two times are integers, and all numbers use a locale-independent decimal
-point. Translations are monitor-local logical pixels; the QML overlay should
-apply the output scale only when converting to physical pixels. Events are
+point. Translations are monitor-local logical pixels; QML uses them for input
+hit-testing and the carry ghost. Plate-attached graphics use the static strip
+contract instead of mirroring these transforms. Events are
 emitted on each transition or settle and once per rendered monitor frame while
 animating. A settle may produce a final `landing` event immediately followed by
 `closed`; instantaneous calls may produce multiple state events without an
@@ -197,7 +272,7 @@ state event they receive.
   passes. Layer-popup fadeouts use the native screen-level popup plane. Special
   workspace overview and `render:xp_mode` semantics are not supported.
 - Exit disconnects all six listeners, closes an active camera, removes pending
-  camera pass elements, explicitly unhooks/removes all four hooks, releases GPU
+  camera pass elements, explicitly unhooks/removes all five hooks, releases GPU
   resources with EGL current, and unregisters Lua functions and dispatchers.
   Hyprland's plugin manager owns typed config unregistration. No deferred callback
   retains plugin code after exit.

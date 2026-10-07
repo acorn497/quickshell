@@ -63,18 +63,15 @@ PanelWindow {
     property real animStartMs: 0
     property int animDurationMs: 0
     property bool animRunning: false
-    // Two processes cannot be frame-locked while the scale changes, so the
-    // plate-attached overlay hides during the plugin's zoom (opening/landing)
-    // and fades back in once the camera has settled.
     property string pluginState: "closed"
-    readonly property real plateOverlayTarget: !pluginModeSession || pluginState === "overview" || pluginState === "panning" ? 1 : 0
-    property real plateOverlayOpacity: plateOverlayTarget
-    Behavior on plateOverlayOpacity {
-        enabled: camera.plateOverlayTarget > 0
-        NumberAnimation { duration: Tokens.durFast; easing.type: Tokens.easeStandard }
-    }
-    // Keep workspaceGap and overviewScale in sync with qscamera's default gap and overview_scale.
+    // Strip contract: 10 plates W x H, x=(i-1)*(W+66), y=0; s0=0.36.
+    // Strip=(10*W+9*66)*s0 x (H*s0+48); footer=space3+controlLarge.
+    // The compositor draws it at (tx,ty), size=stripSize*s/s0; no topInset.
     property real workspaceGap: 66
+    readonly property real stripScale: 0.36
+    readonly property real stripFooter: Tokens.space3 + Tokens.controlLarge
+    readonly property real stripWidth: (workspaceCount * screenWidth + (workspaceCount - 1) * workspaceGap) * stripScale
+    readonly property real stripHeight: screenHeight * stripScale + stripFooter
     readonly property int workspaceCount: 10
     readonly property real screenWidth: controller.screenWidth()
     readonly property real screenHeight: controller.screenHeight()
@@ -82,9 +79,8 @@ PanelWindow {
     readonly property real screenOffsetY: controller.screen ? controller.screen.y : 0
     readonly property real viewportHeight: Math.max(1, height)
     readonly property real topInset: Math.max(0, screenHeight - height)
-    // How far ahead of the wall clock the overlay predicts the plugin's camera.
-    // Our layer reaches the screen later than the compositor's own drawing:
-    // one frame to commit plus Qt's threaded-render latency. Tuned by eye.
+    // Prediction is only for pointer hit-testing and carry ghost placement.
+    // Plate-attached graphics use the compositor camera directly.
     property real leadFrames: 2
     readonly property real leadMs: leadFrames * 1000 / (controller.screen && controller.screen.refreshRate > 0 ? controller.screen.refreshRate : 60)
 
@@ -97,8 +93,8 @@ PanelWindow {
     WlrLayershell.keyboardFocus: open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
     // Fallback mode must stay opaque: the theme colours are translucent glass
     // tints, and the exit-zoom exception in CLAUDE.md relies on an opaque
-    // camera. In plugin mode qscamera paints an opaque strip underneath, so
-    // this surface only carries the overlay.
+    // camera. In plugin mode qscamera paints the plates and attached strip;
+    // this surface carries input, the Follow chip and the carry ghost.
     readonly property color opaqueBackground: Qt.rgba(backgroundColor.r, backgroundColor.g, backgroundColor.b, 1)
     color: pluginModeSession ? "transparent" : opaqueBackground
     visible: open
@@ -223,14 +219,15 @@ PanelWindow {
         setCandidate(next);
     }
 
-    function surfacePointToPlate(x, y) {
+    function surfacePointToPlate(x, y, includeFooter) {
         const worldX = (x - cameraX - bounceX) / cameraScale;
         const worldY = (y - cameraY) / cameraScale;
         const id = Math.floor(worldX / (screenWidth + workspaceGap)) + 1;
         const localX = worldX - plateX(id);
-        if (id < 1 || id > workspaceCount || localX < 0 || localX > screenWidth || worldY < 0 || worldY > screenHeight)
+        const hitHeight = screenHeight + (includeFooter && pluginModeSession ? stripFooter / stripScale : 0);
+        if (id < 1 || id > workspaceCount || localX < 0 || localX > screenWidth || worldY < 0 || worldY > hitHeight)
             return null;
-        return { workspaceId: id, x: localX, y: worldY };
+        return { workspaceId: id, x: localX, y: worldY, footer: worldY > screenHeight };
     }
 
     function planKey(plan) {
@@ -510,6 +507,8 @@ PanelWindow {
             const previousState = pluginState;
             if (!(closing && state !== "closed"))
                 pluginState = state;
+            if (state === "landing")
+                closing = true;
             if (["opening", "panning", "landing"].includes(state)) {
                 if (fields.length >= 13) {
                     const segment = fields.slice(5, 13).map(Number);
@@ -680,6 +679,16 @@ PanelWindow {
         visible: !camera.pluginModeSession
     }
 
+    MouseArea {
+        anchors.fill: parent
+        enabled: camera.pluginModeSession && !camera.closing
+        onClicked: mouse => {
+            const point = camera.surfacePointToPlate(mouse.x, mouse.y, true);
+            if (point && point.footer)
+                camera.land(point.workspaceId, "");
+        }
+    }
+
     Item {
         id: world
         x: camera.cameraX + camera.bounceX
@@ -776,7 +785,7 @@ PanelWindow {
 
         delegate: Item {
             id: overlayPlate
-            opacity: camera.plateOverlayOpacity
+            visible: !camera.pluginModeSession
             required property int index
             readonly property int workspaceId: index + 1
             readonly property var clients: camera.workspaceClients(workspaceId)
@@ -1002,8 +1011,7 @@ PanelWindow {
             y: camera.cameraY + camera.screenHeight * camera.cameraScale + Tokens.space3
             width: markerWidth
             height: Tokens.controlLarge
-            visible: camera.open && x + width >= 0 && x <= parent.width
-            opacity: camera.plateOverlayOpacity
+            visible: camera.open && !camera.pluginModeSession && x + width >= 0 && x <= parent.width
             z: 500
 
             Rectangle {

@@ -1865,6 +1865,10 @@ Scope {
         monoFamily: theme.monoFamily
     }
 
+    WorkspaceCameraStrip {
+        camera: workspaceCamera
+    }
+
     Connections {
         target: lockScreen
 

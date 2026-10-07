@@ -16,6 +16,8 @@
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/desktop/state/WindowState.hpp>
 #include <hyprland/src/desktop/view/Window.hpp>
+#include <hyprland/src/desktop/view/LayerSurface.hpp>
+#include <hyprland/src/protocols/core/Compositor.hpp>
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/managers/EventManager.hpp>
 #include <hyprland/src/managers/SessionLockManager.hpp>
@@ -46,13 +48,22 @@ using RenderWorkspace = void (*)(void *, PHLMONITOR, PHLWORKSPACE, const Time::s
 using DamageBox = void (*)(void *, const CBox &);
 using DamageRegion = void (*)(void *, const pixman_region32_t *);
 using ShouldRender = bool (*)(void *, PHLWINDOW, PHLMONITOR);
+using RenderLayer = void (*)(void *, PHLLS, PHLMONITOR, const Time::steady_tp &, bool, bool);
+
+// Strip contract: 10 plates W x H, x=(i-1)*(W+66), y=0; s0=0.36.
+// Authored size=(10*W+9*66)*s0 x (H*s0+48); footer=QML space3+controlLarge.
+// Draw at (tx,ty), size=(bufferSize/surfaceScale)*s/s0, then monitor scale.
+constexpr double stripScale = 0.36;
+constexpr double stripGap = 66.0;
+constexpr std::string_view stripNamespace = "quickshell-workspace-strip";
 
 HANDLE handle = nullptr;
-std::array<CFunctionHook *, 4> hooks{};
+std::array<CFunctionHook *, 5> hooks{};
 RenderWorkspace originalRender = nullptr;
 DamageBox originalBox = nullptr;
 DamageRegion originalRegion = nullptr;
 ShouldRender originalShouldRender = nullptr;
+RenderLayer originalLayer = nullptr;
 bool initialized = false;
 bool unloading = false;
 bool capturing = false;
@@ -320,10 +331,85 @@ struct WorkspaceGuard {
     }
 };
 
+bool isCameraStrip(PHLLS surface, PHLMONITOR monitor) noexcept {
+    return !unloading && camera.active && monitor && monitor == camera.monitor && surface &&
+           surface->m_monitor == monitor && surface->m_namespace == stripNamespace;
+}
+
+PHLLS findStrip(PHLMONITOR monitor) noexcept {
+    if (!camera.active || !monitor || monitor != camera.monitor)
+        return nullptr;
+    try {
+        for (const auto &layers : monitor->m_layerSurfaceLayers) {
+            for (const auto &ref : layers) {
+                auto surface = ref.lock();
+                if (!isCameraStrip(surface, monitor) || !surface->m_mapped || !surface->aliveAndVisible())
+                    continue;
+                auto wlSurface = surface->wlSurface();
+                auto resource = wlSurface ? wlSurface->resource() : nullptr;
+                if (resource && resource->m_current.buffer)
+                    return surface;
+            }
+        }
+    } catch (...) {
+        closeCamera();
+    }
+    return nullptr;
+}
+
+void renderStrip(PHLMONITOR monitor) noexcept {
+    if (!monitor || !g_pHyprRenderer || !Render::GL::g_pHyprOpenGL)
+        return;
+    try {
+        auto surface = findStrip(monitor);
+        auto wlSurface = surface ? surface->wlSurface() : nullptr;
+        auto resource = wlSurface ? wlSurface->resource() : nullptr;
+        if (!resource || !resource->m_current.buffer)
+            return;
+        const auto &state = resource->m_current;
+        auto texture = state.texture;
+        if (!texture || !texture->ok() || state.scale <= 0 || !std::isfinite(texture->m_size.x) ||
+            !std::isfinite(texture->m_size.y) || texture->m_size.x <= 0 || texture->m_size.y <= 0)
+            return;
+        const auto current = camera.animation.current;
+        const double alpha = std::clamp((1.0 - current.scale) / (1.0 - stripScale), 0.0, 1.0);
+        if (alpha <= 0.0)
+            return;
+        const Vector2D logicalSize = texture->m_size / state.scale;
+        CBox box{Vector2D{current.tx, current.ty}, logicalSize * (current.scale / stripScale)};
+        box.scale(camera.monitorScale);
+        Render::GL::CHyprOpenGLImpl::STextureRenderData data;
+        data.damage = &g_pHyprRenderer->m_renderData.damage;
+        data.a = alpha;
+        data.surface = resource;
+        Render::GL::g_pHyprOpenGL->renderTexture(texture, box, data);
+    } catch (...) {
+        closeCamera();
+    }
+}
+
+// Native aligned frames and layer-unmap snapshots also call renderLayer.
+// Suppressing the snapshot keeps a strip fadeout from appearing at its untransformed origin.
+void hookLayer(void *self, PHLLS surface, PHLMONITOR monitor, const Time::steady_tp &now, bool popups, bool lockscreen) noexcept {
+    if (!self || !originalLayer || !surface || !monitor)
+        return;
+    try {
+        // The strip is only ever meant to be composited by the camera pass, so
+        // never let the normal renderer draw it (even for the frames between
+        // the camera closing and quickshell unmapping the surface).
+        if (!unloading && surface->m_namespace == stripNamespace)
+            return;
+        originalLayer(self, surface, monitor, now, popups, lockscreen);
+    } catch (...) {
+        closeCamera();
+    }
+}
+
 void renderLayers(PHLMONITOR monitor, int layer, const Time::steady_tp &now, bool popups = false) {
     for (const auto &ref : monitor->m_layerSurfaceLayers[layer]) {
         auto surface = ref.lock();
-        if (!surface || !surface->aliveAndVisible() || !surface->wlSurface() || !surface->wlSurface()->resource())
+        if (!surface || isCameraStrip(surface, monitor) || !surface->aliveAndVisible() || !surface->wlSurface() ||
+            !surface->wlSurface()->resource())
             continue;
         (g_pHyprRenderer.get()->*RendererAccess::layer())(surface, monitor, now, popups, false);
     }
@@ -428,6 +514,7 @@ class CQSCameraPassElement final : public IPassElement {
                 textureData.damage = &g_pHyprRenderer->m_renderData.damage;
                 Render::GL::g_pHyprOpenGL->renderTexture(fb->getTexture(), box, textureData);
             }
+            renderStrip(monitor);
         } catch (...) {
             closeCamera();
         }
@@ -582,7 +669,7 @@ void onPreRender(PHLMONITOR monitor) noexcept {
 
 void notifyVisibleClients() noexcept {
     auto monitor = camera.monitor.lock();
-    if (!camera.active || !camera.ready || !safeFrame(monitor) || directFrame(monitor))
+    if (!camera.active || !camera.ready || !safeFrame(monitor))
         return;
     try {
         const auto now = Time::steadyNow();
@@ -606,6 +693,10 @@ void notifyVisibleClients() noexcept {
                 },
                 nullptr);
         };
+        if (auto strip = findStrip(monitor))
+            notify(strip->wlSurface());
+        if (directFrame(monitor))
+            return;
         // Fake renders suppress feedback. Send it once after real composition,
         // otherwise inactive clients waiting for wl_surface.frame would freeze.
         for (const auto &window : Desktop::windowState()->windows()) {
@@ -621,7 +712,7 @@ void notifyVisibleClients() noexcept {
         for (int layer = 0; layer < 2; ++layer) {
             for (const auto &ref : monitor->m_layerSurfaceLayers[layer]) {
                 auto surface = ref.lock();
-                if (surface && surface->aliveAndVisible()) {
+                if (surface && !isCameraStrip(surface, monitor) && surface->aliveAndVisible()) {
                     notify(surface->wlSurface());
                     notifyPopups(surface->m_popupHead);
                 }
@@ -657,7 +748,11 @@ const char *command(int operation, int id, int duration) noexcept {
                 return "monitor/workspace unavailable, special workspace active, or "
                        "session locked";
             }
-            camera.gap = std::clamp<double>(gapValue->value(), 0.0, 4096.0);
+            if (gapValue->value() != static_cast<int>(stripGap)) {
+                camera.monitor.reset();
+                return "workspace strip requires gap=66";
+            }
+            camera.gap = stripGap;
             camera.overviewScale = scaleValue->value();
             if (!std::isfinite(camera.overviewScale))
                 camera.overviewScale = 0.36;
@@ -810,6 +905,7 @@ void cleanup() noexcept {
     originalBox = nullptr;
     originalRegion = nullptr;
     originalShouldRender = nullptr;
+    originalLayer = nullptr;
     gapValue.reset();
     scaleValue.reset();
     colorValue.reset();
@@ -859,7 +955,11 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE pluginHandle) {
                             "_ZN6Render13IHyprRenderer18shouldRenderWindowEN9Hyprutil"
                             "s6Memory14CSharedPointerIN7Desktop4View7CWindowEEENS3_"
                             "IN7Monitor8CMonitorEEE",
-                            reinterpret_cast<const void *>(hookShouldRender)))
+                            reinterpret_cast<const void *>(hookShouldRender)) ||
+                !createHook(4,
+                            "_ZN6Render13IHyprRenderer11renderLayerEN9Hyprutils6Memory14CSharedPointerIN7Desktop4View13CLayerSurfaceEEE"
+                            "NS3_IN7Monitor8CMonitorEEERKNSt6chrono10time_pointINSB_3_V212steady_clockENSB_8durationIlSt5ratioILl1ELl1000000000EEEEEEbb",
+                            reinterpret_cast<const void *>(hookLayer)))
                 return false;
             for (auto *hook : hooks) {
                 if (!hook->hook())
@@ -869,7 +969,8 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE pluginHandle) {
             originalBox = reinterpret_cast<DamageBox>(hooks[1]->m_original);
             originalRegion = reinterpret_cast<DamageRegion>(hooks[2]->m_original);
             originalShouldRender = reinterpret_cast<ShouldRender>(hooks[3]->m_original);
-            if (!originalRender || !originalBox || !originalRegion || !originalShouldRender)
+            originalLayer = reinterpret_cast<RenderLayer>(hooks[4]->m_original);
+            if (!originalRender || !originalBox || !originalRegion || !originalShouldRender || !originalLayer)
                 return false;
             gapValue = makeShared<Config::Values::CIntValue>("plugin:qscamera:gap", "world strip gap in logical pixels", 66);
             scaleValue = makeShared<Config::Values::CFloatValue>("plugin:qscamera:overview_scale", "overview camera scale", 0.36F);
