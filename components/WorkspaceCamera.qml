@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Wayland
 import Quickshell.Widgets
+import Quickshell.Io
 
 PanelWindow {
     id: camera
@@ -46,7 +47,15 @@ PanelWindow {
     readonly property int edgeDwellDuration: 350 // Keep this dwell stable across motion preference changes.
     property bool closing: false
     property var pendingFocusToplevel: null
-    property real workspaceGap: 66 // Mockup measurement: about 66px between full-size plates.
+    property bool pluginAvailable: false
+    property bool pluginModeSession: false
+    property bool pluginEventReceived: false
+    property bool pluginDetectionPending: false
+    property string pluginMonitorName: ""
+    property bool suppressCandidatePan: false
+    property var pluginCommandQueue: []
+    // Keep workspaceGap and overviewScale in sync with qscamera's default gap and overview_scale.
+    property real workspaceGap: 66
     readonly property int workspaceCount: 10
     readonly property real screenWidth: controller.screenWidth()
     readonly property real screenHeight: controller.screenHeight()
@@ -61,11 +70,12 @@ PanelWindow {
     WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.namespace: "quickshell-workspace-camera"
     WlrLayershell.keyboardFocus: open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-    // Must stay opaque: the theme colours are translucent glass tints, and a
-    // see-through camera would show the real desktop behind the plates (and
-    // would void the exit-zoom exception in CLAUDE.md, which relies on it).
+    // Fallback mode must stay opaque: the theme colours are translucent glass
+    // tints, and the exit-zoom exception in CLAUDE.md relies on an opaque
+    // camera. In plugin mode qscamera paints an opaque strip underneath, so
+    // this surface only carries the overlay.
     readonly property color opaqueBackground: Qt.rgba(backgroundColor.r, backgroundColor.g, backgroundColor.b, 1)
-    color: opaqueBackground
+    color: pluginModeSession ? "transparent" : opaqueBackground
     visible: open
 
     function plateX(workspaceId) {
@@ -128,6 +138,11 @@ PanelWindow {
         landingAnimation.stop();
         panAnimation.stop();
         closing = false;
+        pluginModeSession = pluginAvailable;
+        pluginEventReceived = false;
+        pluginMonitorName = controller.screen ? String(controller.screen.name || "") : "";
+        if (pluginMonitorName.length === 0 && Hyprland.focusedMonitor)
+            pluginMonitorName = String(Hyprland.focusedMonitor.name || "");
         originalWorkspaceId = controller.currentWorkspaceId;
         candidateWorkspaceId = originalWorkspaceId;
         const clients = workspaceClients(candidateWorkspaceId);
@@ -139,10 +154,16 @@ PanelWindow {
         overviewTargetY = height / 2 - (screenHeight / 2) * overviewScale;
         open = true;
         controller.refreshWorkspaceData();
+        refreshPluginAvailability();
+        if (pluginModeSession) {
+            pluginOpenTimeout.restart();
+            sendPluginCommand("open", originalWorkspaceId, Tokens.durModalEnter);
+        }
         Qt.callLater(function() {
             if (camera.open) {
                 keyHandler.forceActiveFocus();
-                overviewAnimation.restart();
+                if (!pluginModeSession)
+                    overviewAnimation.restart();
             }
         });
     }
@@ -346,6 +367,8 @@ PanelWindow {
     }
 
     function edgeBounce(direction) {
+        if (pluginModeSession)
+            return;
         boundaryBounce.stop();
         bounceX = 0;
         bounceSign = direction < 0 ? -1 : 1;
@@ -357,7 +380,9 @@ PanelWindow {
     function land(workspaceId, address, preferredToplevel) {
         if (!open || closing)
             return;
+        suppressCandidatePan = pluginModeSession;
         candidateWorkspaceId = workspaceId;
+        suppressCandidatePan = false;
         selectedAddress = address || "";
         pendingFocusToplevel = null;
         // Dispatch at the start of the zoom so Hyprland changes behind the opaque camera.
@@ -391,7 +416,79 @@ PanelWindow {
         landingWorkspaceId = workspaceId;
         landingTargetX = -plateX(landingWorkspaceId);
         closing = true;
+        if (pluginModeSession) {
+            pluginCloseTimeout.restart();
+            sendPluginCommand("land", landingWorkspaceId, Tokens.durModalEnter);
+            return;
+        }
         landingAnimation.restart();
+    }
+
+    function refreshPluginAvailability() {
+        if (pluginDetectProcess.running) {
+            pluginDetectionPending = true;
+            return;
+        }
+        pluginDetectProcess.exec(["hyprctl", "plugin", "list", "-j"]);
+    }
+
+    function sendPluginCommand(name, workspaceId, duration) {
+        const expression = name === "close"
+            ? "hl.plugin.qscamera.close()"
+            : "hl.plugin.qscamera." + name + "(" + workspaceId + ", " + duration + ")";
+        pluginCommandQueue = pluginCommandQueue.concat([expression]);
+        runNextPluginCommand();
+    }
+
+    function runNextPluginCommand() {
+        if (pluginCommandProcess.running || pluginCommandQueue.length === 0)
+            return;
+        const expression = pluginCommandQueue[0];
+        pluginCommandQueue = pluginCommandQueue.slice(1);
+        pluginCommandProcess.exec(["hyprctl", "eval", expression]);
+    }
+
+    function handlePluginEvent(event) {
+        if (!event || event.name !== "qscamera" || !pluginModeSession || !open)
+            return;
+        const fields = String(event.data || "").split(",");
+        if (fields.length < 5)
+            return;
+        const eventMonitor = fields[4];
+        if (pluginMonitorName.length > 0 && eventMonitor !== pluginMonitorName)
+            return;
+        pluginEventReceived = true;
+        pluginOpenTimeout.stop();
+        const scale = Number(fields[1]);
+        const tx = Number(fields[2]);
+        const ty = Number(fields[3]);
+        if (Number.isFinite(scale) && Number.isFinite(tx) && Number.isFinite(ty)) {
+            cameraScale = scale;
+            cameraX = tx;
+            cameraY = ty - Tokens.barHeight;
+            bounceX = 0;
+        }
+        if (fields[0] === "closed") {
+            pluginCloseTimeout.stop();
+            clearCarry();
+            pendingFocusToplevel = null;
+            open = false;
+            closing = false;
+            pluginModeSession = false;
+        }
+    }
+
+    function fallBackToQmlCamera() {
+        if (!open || !pluginModeSession || pluginEventReceived)
+            return;
+        pluginModeSession = false;
+        pluginAvailable = false;
+        closing = false;
+        sendPluginCommand("close", 0, 0);
+        cameraScale = 1;
+        cameraX = -plateX(originalWorkspaceId);
+        cameraY = -Tokens.barHeight;
+        overviewAnimation.restart();
     }
 
     property int landingWorkspaceId: 1
@@ -399,6 +496,13 @@ PanelWindow {
     onOpenChanged: {
         if (open)
             keyHandler.forceActiveFocus();
+    }
+
+    Component.onCompleted: refreshPluginAvailability()
+
+    Connections {
+        target: Hyprland
+        function onRawEvent(event) { camera.handlePluginEvent(event); }
     }
 
     HyprlandFocusGrab {
@@ -456,6 +560,7 @@ PanelWindow {
     Rectangle {
         anchors.fill: parent
         color: camera.opaqueBackground
+        visible: !camera.pluginModeSession
     }
 
     Item {
@@ -488,12 +593,14 @@ PanelWindow {
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
                     cache: true
+                    visible: !camera.pluginModeSession
                 }
 
                 Rectangle {
                     anchors.fill: parent
                     color: camera.backgroundColor
                     opacity: 0.18
+                    visible: !camera.pluginModeSession
                 }
 
                 MouseArea {
@@ -521,7 +628,7 @@ PanelWindow {
                             id: livePreview
                             anchors.fill: parent
                             toplevel: clientSlot.target
-                            previewLive: camera.open
+                            previewLive: camera.open && !camera.pluginModeSession
                             interactive: true
                             draggable: camera.windowDragEnabled
                             moveWithDrag: false
@@ -533,7 +640,7 @@ PanelWindow {
                             hoverColor: "#30101713"
                             borderColor: "#30FFFFFF"
                             textColor: camera.textColor
-                            opacity: camera.carryAddress === clientSlot.client.address ? 0.42 : 1
+                            opacity: camera.pluginModeSession ? 0 : camera.carryAddress === clientSlot.client.address ? 0.42 : 1
                             onClicked: camera.land(plate.workspaceId, clientSlot.client.address)
                             onDragStarted: (address, workspaceId, sceneX, sceneY) => camera.beginCarry(address, workspaceId, sceneX, sceneY, false)
                             onDragMoved: (address, workspaceId, sceneX, sceneY) => camera.updatePointerCarry(sceneX, sceneY)
@@ -795,6 +902,55 @@ PanelWindow {
         repeat: false
     }
 
+    Process {
+        id: pluginDetectProcess
+        onRunningChanged: {
+            if (running)
+                return;
+            try {
+                const entries = JSON.parse(pluginDetectStdout.text);
+                camera.pluginAvailable = Array.isArray(entries) && entries.some(entry => entry && entry.name === "qscamera");
+            } catch (error) {
+                camera.pluginAvailable = false;
+            }
+            if (camera.pluginDetectionPending) {
+                camera.pluginDetectionPending = false;
+                camera.refreshPluginAvailability();
+            }
+        }
+        stdout: StdioCollector { id: pluginDetectStdout; waitForEnd: true }
+    }
+
+    Process {
+        id: pluginCommandProcess
+        onRunningChanged: {
+            if (!running)
+                camera.runNextPluginCommand();
+        }
+    }
+
+    Timer {
+        id: pluginOpenTimeout
+        interval: Tokens.durSlow
+        repeat: false
+        onTriggered: camera.fallBackToQmlCamera()
+    }
+
+    Timer {
+        id: pluginCloseTimeout
+        interval: Tokens.durModalEnter + Tokens.durSlow
+        repeat: false
+        onTriggered: {
+            if (camera.open && camera.pluginModeSession && camera.closing) {
+                camera.clearCarry();
+                camera.pendingFocusToplevel = null;
+                camera.open = false;
+                camera.closing = false;
+                camera.pluginModeSession = false;
+            }
+        }
+    }
+
     Timer {
         id: edgeDwellTimer
         interval: camera.edgeDwellDuration
@@ -879,7 +1035,12 @@ PanelWindow {
         if (open && !closing) {
             overviewTargetX = width / 2 - (plateX(candidateWorkspaceId) + screenWidth / 2) * overviewScale;
             overviewTargetY = height / 2 - (screenHeight / 2) * overviewScale;
-            panAnimation.restart();
+            if (pluginModeSession) {
+                if (!suppressCandidatePan)
+                    sendPluginCommand("pan", candidateWorkspaceId, Tokens.durSlow);
+            } else {
+                panAnimation.restart();
+            }
         }
     }
 }
