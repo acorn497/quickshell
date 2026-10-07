@@ -69,6 +69,16 @@ PanelWindow {
     // The plugin repeats the same state name on every animated frame, so only
     // the first event after a command we sent may (re)start the predictor.
     property bool pluginAckPending: false
+    // Two processes cannot be frame-locked while the scale changes, so the
+    // plate-attached overlay hides during the plugin's zoom (opening/landing)
+    // and fades back in once the camera has settled.
+    property string pluginState: "closed"
+    readonly property real plateOverlayTarget: !pluginModeSession || pluginState === "overview" || pluginState === "panning" ? 1 : 0
+    property real plateOverlayOpacity: plateOverlayTarget
+    Behavior on plateOverlayOpacity {
+        enabled: camera.plateOverlayTarget > 0
+        NumberAnimation { duration: Tokens.durFast; easing.type: Tokens.easeStandard }
+    }
     // Keep workspaceGap and overviewScale in sync with qscamera's default gap and overview_scale.
     property real workspaceGap: 66
     readonly property int workspaceCount: 10
@@ -206,6 +216,7 @@ PanelWindow {
         panAnimation.stop();
         closing = false;
         pluginModeSession = pluginAvailable;
+        pluginState = "opening";
         pluginEventReceived = false;
         pluginMonitorName = controller.screen ? String(controller.screen.name || "") : "";
         if (pluginMonitorName.length === 0 && Hyprland.focusedMonitor)
@@ -483,6 +494,8 @@ PanelWindow {
         landingWorkspaceId = workspaceId;
         landingTargetX = -plateX(landingWorkspaceId);
         closing = true;
+        if (pluginModeSession)
+            pluginState = "landing";
         if (pluginModeSession) {
             pluginCloseTimeout.restart();
             sendPluginCommand("land", landingWorkspaceId, Tokens.durModalEnter);
@@ -535,6 +548,8 @@ PanelWindow {
         const ty = Number(fields[3]);
         if (Number.isFinite(scale) && Number.isFinite(tx) && Number.isFinite(ty)) {
             const state = fields[0];
+            if (!(closing && state !== "closed"))
+                pluginState = state;
             if (["opening", "panning", "landing"].includes(state)) {
                 startPluginAnimation(state, scale, tx, ty);
             } else if (state === "overview" || state === "closed") {
@@ -741,6 +756,7 @@ PanelWindow {
 
         delegate: Item {
             id: overlayPlate
+            opacity: camera.plateOverlayOpacity
             required property int index
             readonly property int workspaceId: index + 1
             readonly property var clients: camera.workspaceClients(workspaceId)
@@ -967,6 +983,7 @@ PanelWindow {
             width: markerWidth
             height: Tokens.controlLarge
             visible: camera.open && x + width >= 0 && x <= parent.width
+            opacity: camera.plateOverlayOpacity
             z: 500
 
             Rectangle {
