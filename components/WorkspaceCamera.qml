@@ -54,9 +54,6 @@ PanelWindow {
     property string pluginMonitorName: ""
     property bool suppressCandidatePan: false
     property var pluginCommandQueue: []
-    property string activePluginCommand: ""
-    property int activePluginWorkspaceId: 1
-    property int activePluginDurationMs: 0
     property real animFromScale: 1
     property real animFromX: 0
     property real animFromY: 0
@@ -66,9 +63,6 @@ PanelWindow {
     property real animStartMs: 0
     property int animDurationMs: 0
     property bool animRunning: false
-    // The plugin repeats the same state name on every animated frame, so only
-    // the first event after a command we sent may (re)start the predictor.
-    property bool pluginAckPending: false
     // Two processes cannot be frame-locked while the scale changes, so the
     // plate-attached overlay hides during the plugin's zoom (opening/landing)
     // and fades back in once the camera has settled.
@@ -88,7 +82,11 @@ PanelWindow {
     readonly property real screenOffsetY: controller.screen ? controller.screen.y : 0
     readonly property real viewportHeight: Math.max(1, height)
     readonly property real topInset: Math.max(0, screenHeight - height)
-    readonly property real leadMs: 1000 / (controller.screen && controller.screen.refreshRate > 0 ? controller.screen.refreshRate : 60)
+    // How far ahead of the wall clock the overlay predicts the plugin's camera.
+    // Our layer reaches the screen later than the compositor's own drawing:
+    // one frame to commit plus Qt's threaded-render latency. Tuned by eye.
+    property real leadFrames: 2
+    readonly property real leadMs: leadFrames * 1000 / (controller.screen && controller.screen.refreshRate > 0 ? controller.screen.refreshRate : 60)
 
     anchors { top: true; bottom: true; left: true; right: true }
     exclusionMode: ExclusionMode.Normal
@@ -116,43 +114,6 @@ PanelWindow {
             width: w * cameraScale,
             height: h * cameraScale
         };
-    }
-
-    function overviewTransform(workspaceId) {
-        const scale = overviewScale;
-        return {
-            scale: scale,
-            x: screenWidth / 2 - ((workspaceId - 1) * (screenWidth + workspaceGap) + screenWidth / 2) * scale,
-            y: screenHeight * (1 - scale) / 2 - topInset
-        };
-    }
-
-    function alignedTransform(workspaceId) {
-        return { scale: 1, x: -(workspaceId - 1) * (screenWidth + workspaceGap), y: -topInset };
-    }
-
-    function startPluginAnimation(state, scale, tx, ty) {
-        const command = state === "opening" ? "open" : state === "panning" ? "pan" : state === "landing" ? "land" : "";
-        if (!command || activePluginCommand !== command || !pluginAckPending)
-            return;
-        pluginAckPending = false;
-        const target = command === "land" ? alignedTransform(activePluginWorkspaceId) : overviewTransform(activePluginWorkspaceId);
-        animFromScale = scale;
-        animFromX = tx;
-        animFromY = ty - topInset;
-        animToScale = target.scale;
-        animToX = target.x;
-        animToY = target.y;
-        animDurationMs = activePluginDurationMs;
-        animStartMs = Date.now();
-        if (animDurationMs <= 0) {
-            cameraScale = animToScale;
-            cameraX = animToX;
-            cameraY = animToY;
-            animRunning = false;
-        } else {
-            animRunning = true;
-        }
     }
 
     function stopPluginAnimation() {
@@ -516,6 +477,8 @@ PanelWindow {
         const expression = name === "close"
             ? "hl.plugin.qscamera.close()"
             : "hl.plugin.qscamera." + name + "(" + workspaceId + ", " + duration + ")";
+        if (name === "pan" || name === "land" || name === "close")
+            pluginCommandQueue = pluginCommandQueue.filter(command => command.name !== "pan");
         pluginCommandQueue = pluginCommandQueue.concat([{ expression: expression, name: name, workspaceId: workspaceId, duration: duration }]);
         runNextPluginCommand();
     }
@@ -525,10 +488,6 @@ PanelWindow {
             return;
         const command = pluginCommandQueue[0];
         pluginCommandQueue = pluginCommandQueue.slice(1);
-        activePluginCommand = command.name;
-        activePluginWorkspaceId = command.workspaceId;
-        activePluginDurationMs = command.duration;
-        pluginAckPending = command.name !== "close";
         pluginCommandProcess.exec(["hyprctl", "eval", command.expression]);
     }
 
@@ -548,10 +507,71 @@ PanelWindow {
         const ty = Number(fields[3]);
         if (Number.isFinite(scale) && Number.isFinite(tx) && Number.isFinite(ty)) {
             const state = fields[0];
+            const previousState = pluginState;
             if (!(closing && state !== "closed"))
                 pluginState = state;
             if (["opening", "panning", "landing"].includes(state)) {
-                startPluginAnimation(state, scale, tx, ty);
+                if (fields.length >= 13) {
+                    const segment = fields.slice(5, 13).map(Number);
+                    if (segment.every(Number.isFinite)) {
+                        const fromScale = segment[0];
+                        const fromX = segment[1];
+                        const fromY = segment[2] - topInset;
+                        const toScale = segment[3];
+                        const toX = segment[4];
+                        const toY = segment[5] - topInset;
+                        const duration = segment[6];
+                        const elapsed = segment[7];
+                        const epsilon = 0.01;
+                        const sameSegment = Math.abs(animFromScale - fromScale) < epsilon
+                            && Math.abs(animFromX - fromX) < epsilon
+                            && Math.abs(animFromY - fromY) < epsilon
+                            && Math.abs(animToScale - toScale) < epsilon
+                            && Math.abs(animToX - toX) < epsilon
+                            && Math.abs(animToY - toY) < epsilon
+                            && animDurationMs === duration;
+                        if (!sameSegment) {
+                            animFromScale = fromScale;
+                            animFromX = fromX;
+                            animFromY = fromY;
+                            animToScale = toScale;
+                            animToX = toX;
+                            animToY = toY;
+                            animDurationMs = duration;
+                            animStartMs = Date.now() - elapsed;
+                            animRunning = duration > 0;
+                            if (!animRunning) {
+                                cameraScale = toScale;
+                                cameraX = toX;
+                                cameraY = toY;
+                            }
+                        }
+                    }
+                } else {
+                    // Older plugins lack segment timing. Seed on state/target changes only.
+                    const workspaceId = state === "opening" ? originalWorkspaceId
+                        : state === "landing" ? landingWorkspaceId : candidateWorkspaceId;
+                    const target = state === "landing"
+                        ? { scale: 1, x: -(workspaceId - 1) * (screenWidth + workspaceGap), y: -topInset }
+                        : { scale: overviewScale,
+                            x: screenWidth / 2 - ((workspaceId - 1) * (screenWidth + workspaceGap) + screenWidth / 2) * overviewScale,
+                            y: screenHeight * (1 - overviewScale) / 2 - topInset };
+                    const duration = state === "panning" ? Tokens.durSlow : Tokens.durModalEnter;
+                    const targetChanged = Math.abs(animToScale - target.scale) >= 0.01
+                        || Math.abs(animToX - target.x) >= 0.01 || Math.abs(animToY - target.y) >= 0.01
+                        || animDurationMs !== duration;
+                    if (!animRunning || previousState !== state || targetChanged) {
+                        animFromScale = scale;
+                        animFromX = tx;
+                        animFromY = ty - topInset;
+                        animToScale = target.scale;
+                        animToX = target.x;
+                        animToY = target.y;
+                        animDurationMs = duration;
+                        animStartMs = Date.now();
+                        animRunning = duration > 0;
+                    }
+                }
             } else if (state === "overview" || state === "closed") {
                 stopPluginAnimation();
                 cameraScale = scale;

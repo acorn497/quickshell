@@ -106,7 +106,8 @@ void emitEvent() noexcept {
     try {
         // Fixed-buffer numeric formatting avoids locale-dependent decimal
         // separators.
-        std::array<char, 192> buffer{};
+        // Leave room for the expanded numeric payload and a monitor name.
+        std::array<char, 512> buffer{};
         char *cursor = buffer.data();
         const auto append = [&](std::string_view value) {
             if (value.size() > static_cast<size_t>(buffer.data() + buffer.size() - cursor))
@@ -117,6 +118,13 @@ void emitEvent() noexcept {
         };
         if (!append(stateName(camera.state)))
             return;
+        const double time = nowMs();
+        const bool running = camera.animation.running;
+        const Transform from = running ? camera.animation.from : camera.animation.current;
+        const Transform target = running ? camera.animation.target : camera.animation.current;
+        const int duration = camera.animation.durationMs;
+        const int elapsed = running ? static_cast<int>(std::clamp(time - camera.animation.startMs, 0.0, static_cast<double>(duration)))
+                                    : camera.animation.durationMs;
         for (double value : {camera.animation.current.scale, camera.animation.current.tx, camera.animation.current.ty}) {
             if (!append(","))
                 return;
@@ -125,10 +133,26 @@ void emitEvent() noexcept {
                 return;
             cursor = result.ptr;
         }
-        if (!append(","))
+        // The monitor name stays fifth so older overlay builds keep parsing.
+        if (!append(",") || !append(camera.monitorName))
             return;
+        for (double value : {from.scale, from.tx, from.ty, target.scale, target.tx, target.ty}) {
+            if (!append(","))
+                return;
+            const auto result = std::to_chars(cursor, buffer.data() + buffer.size(), value, std::chars_format::fixed, 3);
+            if (result.ec != std::errc{})
+                return;
+            cursor = result.ptr;
+        }
+        for (int value : {duration, elapsed}) {
+            if (!append(","))
+                return;
+            const auto result = std::to_chars(cursor, buffer.data() + buffer.size(), value);
+            if (result.ec != std::errc{})
+                return;
+            cursor = result.ptr;
+        }
         std::string data(buffer.data(), cursor);
-        data += camera.monitorName;
         g_pEventManager->postEvent({"qscamera", data});
     } catch (...) {
         // IPC delivery is best-effort; allocation failure must not escape a

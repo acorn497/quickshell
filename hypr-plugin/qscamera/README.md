@@ -135,19 +135,24 @@ sampled on `open()`. A config change takes effect on the next open.
 qscamera posts through `g_pEventManager->postEvent()`:
 
 ```text
-qscamera>>state,scale,tx,ty,monitorName
-qscamera>>panning,0.360,-3521.880,345.600,DP-1
+qscamera>>state,scale,tx,ty,monitorName,fromScale,fromTx,fromTy,toScale,toTx,toTy,durationMs,elapsedMs
+qscamera>>panning,0.360,-3548.280,345.600,DP-1,0.360,-3521.880,345.600,0.360,-4695.840,345.600,180,32
 ```
 
-States are `opening`, `overview`, `panning`, `landing`, `closed`. Numeric fields
-always have three decimals and a locale-independent decimal point. Translations
-are monitor-local logical pixels; the QML overlay should apply the output scale
-only when converting to physical pixels. Events are emitted on each transition
-or settle and once per rendered monitor frame while animating. A settle may
-produce a final `landing` event immediately followed by `closed`; instantaneous
-calls may produce multiple state events without an intervening frame. `closed`
-carries the last sampled transform and monitor name. IPC is best-effort if memory
-allocation fails. Consumers should accept the last state event they receive.
+States are `opening`, `overview`, `panning`, `landing`, `closed`. The first five
+fields retain their original order. `from*`, `to*` and `durationMs` describe the
+current animation segment; while idle, both endpoints are the current transform
+and elapsed time equals the segment duration. `elapsedMs` is clamped to the
+segment duration while animating. Transform fields always have three decimals;
+the two times are integers, and all numbers use a locale-independent decimal
+point. Translations are monitor-local logical pixels; the QML overlay should
+apply the output scale only when converting to physical pixels. Events are
+emitted on each transition or settle and once per rendered monitor frame while
+animating. A settle may produce a final `landing` event immediately followed by
+`closed`; instantaneous calls may produce multiple state events without an
+intervening frame. `closed` carries the last sampled transform and monitor name.
+IPC is best-effort if memory allocation fails. Consumers should accept the last
+state event they receive.
 
 ## Safety and known limits
 
