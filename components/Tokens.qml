@@ -114,7 +114,22 @@ Singleton {
     // space3, matching bodyRow's own inter-column gap - every structural
     // gap in the panel is the same 12px now.
     readonly property int controlCenterRailGap: space3
-    readonly property int pageHeaderHeight: 82
+    // The mockup's 40px title row rounds up to the shell's 44px bar grid;
+    // pages keep the standard space3 gap between this row and their cards.
+    readonly property int pageHeaderHeight: barHeight
+    readonly property real sectionLetterSpacing: 1.4
+    readonly property real disabledControlOpacity: 0.4
+    readonly property int wifiSummaryWidth: 224
+    readonly property int wifiSignalGraphHeight: controlLarge
+    readonly property int wifiSignalGridLines: 3
+    readonly property int timerSidebarWidth: 244
+    readonly property int timerDialDiameter: space6 * 6
+    readonly property int timerRingStroke: borderThin + borderThick
+    readonly property int timerRingStartAngle: -90
+    readonly property int timerRingSweepAngle: 360
+    // These slots stay fixed through idle, running, paused and break phases.
+    readonly property int timerPresetsHeight: 120
+    readonly property int timerCycleHeight: 108
 
     readonly property int borderThin: 1
     readonly property int borderThick: 2

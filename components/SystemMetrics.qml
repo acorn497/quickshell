@@ -44,6 +44,17 @@ Singleton {
 
     property real brightness: 0
     property bool brightnessAvailable: false
+    // Battery power is sampled with the control-center metrics, not UPower.
+    property real batteryPowerW: 0
+    property bool batteryPowerAvailable: false
+    property bool batteryPowerCharging: false
+    property bool batteryPowerFull: false
+    property bool batteryPowerGraceAvailable: false
+    readonly property int batteryPowerGraceMs: 3000
+    readonly property real microUnitPowerDivisor: 1000000000000
+    property bool batteryDiscovered: false
+    property string batteryDirectory: ""
+    property real batteryPowerLastValidMs: 0
 
     // ---- Disk / network throughput -------------------------------------
     // Both are cumulative kernel counters, so a rate needs a delta between
@@ -170,6 +181,9 @@ Singleton {
         if (!root.hwmonDiscovered)
             hwmonDiscoveryProcess.exec(["/usr/bin/bash", "-lc", "for d in /sys/class/hwmon/*; do [ \"$(cat \"$d/name\" 2>/dev/null)\" = coretemp ] || continue; for lbl in \"$d\"/temp*_label; do [ -f \"$lbl\" ] || continue; [ \"$(cat \"$lbl\")\" = \"Package id 0\" ] || continue; printf '%s\\n' \"${lbl%_label}_input\"; exit 0; done; done; exit 1"]);
 
+        if (!root.batteryDiscovered && !batteryDiscoveryProcess.running)
+            batteryDiscoveryProcess.exec(["/usr/bin/bash", "-c", "for d in /sys/class/power_supply/*; do [ -d \"$d\" ] || continue; [ \"$(cat \"$d/type\" 2>/dev/null)\" = Battery ] || continue; printf '%s\\n' \"$d\"; [ -f \"$d/power_now\" ] && printf 'power_now\\n' || printf 'current_now\\n'; exit 0; done; exit 1"]);
+
         if (root.userName.length === 0)
             whoamiProcess.exec(["/usr/bin/whoami"]);
     }
@@ -213,6 +227,41 @@ Singleton {
         }
 
         root.refreshBrightness();
+
+        if (root.batteryDirectory.length > 0) {
+            batteryStatusFile.reload();
+            batteryPowerFile.reload();
+            if (batteryPowerFile.path.length > 0)
+                root.parseBatteryPower(batteryPowerFile.text(), "", "", batteryStatusFile.text());
+            else {
+                batteryCurrentFile.reload();
+                batteryVoltageFile.reload();
+                root.parseBatteryPower("", batteryCurrentFile.text(), batteryVoltageFile.text(), batteryStatusFile.text());
+            }
+            root.batteryPowerGraceAvailable = root.batteryPowerLastValidMs > 0
+                && Date.now() - root.batteryPowerLastValidMs <= root.batteryPowerGraceMs;
+        }
+    }
+
+    function parseBatteryPower(powerText, currentText, voltageText, statusText) {
+        const status = statusText.trim();
+        root.batteryPowerCharging = status === "Charging";
+        root.batteryPowerFull = status === "Full";
+        if (status.length === 0) {
+            root.batteryPowerAvailable = false;
+            return;
+        }
+        let watts = Number(powerText.trim()) / 1000000;
+        if (!isFinite(watts) || powerText.trim().length === 0)
+            watts = Math.abs(Number(currentText.trim())) * Number(voltageText.trim()) / root.microUnitPowerDivisor;
+        if (!isFinite(watts) || watts <= 0 || status === "Full") {
+            root.batteryPowerAvailable = false;
+            return;
+        }
+        root.batteryPowerW = watts;
+        root.batteryPowerAvailable = true;
+        root.batteryPowerLastValidMs = Date.now();
+        root.batteryPowerGraceAvailable = true;
     }
 
     // Throughput is sampled even while `active` is false, unlike everything
@@ -580,6 +629,62 @@ Singleton {
         blockLoading: true
         blockAllReads: true
         printErrors: false
+    }
+
+    FileView {
+        id: batteryPowerFile
+
+        blockLoading: true
+        blockAllReads: true
+        printErrors: false
+    }
+
+    FileView {
+        id: batteryCurrentFile
+
+        blockLoading: true
+        blockAllReads: true
+        printErrors: false
+    }
+
+    FileView {
+        id: batteryVoltageFile
+
+        blockLoading: true
+        blockAllReads: true
+        printErrors: false
+    }
+
+    FileView {
+        id: batteryStatusFile
+
+        blockLoading: true
+        blockAllReads: true
+        printErrors: false
+    }
+
+    Process {
+        id: batteryDiscoveryProcess
+
+        onExited: function(exitCode) {
+            root.batteryDiscovered = true;
+            const lines = batteryDiscoveryStdout.text.trim().split("\n");
+            if (exitCode !== 0 || lines.length < 2) {
+                root.batteryPowerAvailable = false;
+                return;
+            }
+            root.batteryDirectory = lines[0];
+            if (lines[1] === "power_now")
+                batteryPowerFile.path = lines[0] + "/power_now";
+            batteryCurrentFile.path = lines[0] + "/current_now";
+            batteryVoltageFile.path = lines[0] + "/voltage_now";
+            batteryStatusFile.path = lines[0] + "/status";
+            root.poll();
+        }
+        stdout: StdioCollector {
+            id: batteryDiscoveryStdout
+            waitForEnd: true
+        }
     }
 
     Process {

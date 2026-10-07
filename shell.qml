@@ -107,6 +107,24 @@ Scope {
         return charging ? `${span} to full` : `${span} left`;
     }
 
+    readonly property string systemBatteryDurationText: {
+        if (!UPower.displayDevice || !UPower.displayDevice.ready || !UPower.displayDevice.isPresent)
+            return "";
+
+        if (UPower.displayDevice.state === UPowerDeviceState.Full)
+            return "";
+
+        const charging = root.systemBatteryCharging;
+        const seconds = charging ? UPower.displayDevice.timeToFull : UPower.displayDevice.timeToEmpty;
+        if (!isFinite(seconds) || seconds <= 0)
+            return "";
+
+        const totalMinutes = Math.round(seconds / 60);
+        const hours = Math.floor(totalMinutes / 60);
+        const minutes = totalMinutes % 60;
+        return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
+    }
+
     onSystemBatteryPercentageChanged: batteryWarningTimer.restart()
     onSystemBatteryPresentChanged: batteryWarningTimer.restart()
     onSystemOnBatteryChanged: batteryWarningTimer.restart()
@@ -142,9 +160,9 @@ Scope {
     // Shared by the "lock-screen" GlobalShortcut and the lid-close
     // "lock-suspend" action so both go through the exact same popup-closing
     // + engage() path.
-    function triggerLockScreen() {
+    function triggerLockScreen(reason) {
         closeOverlaysExcept("");
-        lockScreen.engage();
+        lockScreen.engage(reason || "shortcut");
     }
 
     // Every overlay is mutually exclusive, so opening one means closing the
@@ -316,6 +334,12 @@ Scope {
 
     function setFavoriteWallpapers(paths) {
         favoriteWallpapers = paths;
+    }
+
+    function sendFailedUnlockNotification(count, lockedAt) {
+        const time = Qt.formatTime(new Date(lockedAt), "HH:mm");
+        const body = count + (count === 1 ? " failed attempt" : " failed attempts") + " while locked since " + time;
+        Quickshell.execDetached(["/usr/bin/notify-send", "-u", "normal", "-a", "Quickshell", "-i", "dialog-warning", "Failed unlock attempts", body]);
     }
 
     function sendBatteryWarning(level) {
@@ -1249,7 +1273,19 @@ Scope {
         appid: "quickshell"
         name: "lock-screen"
         description: "Lock the session"
-        onPressed: root.triggerLockScreen()
+        onPressed: root.triggerLockScreen("shortcut")
+    }
+
+    GlobalShortcut {
+        appid: "quickshell"
+        name: "lock-preview"
+        description: "Toggle lock screen preview (no real lock)"
+        onPressed: {
+            if (lockScreen.lockState === "idle") {
+                root.closeOverlaysExcept("");
+                lockPreview.toggle();
+            }
+        }
     }
 
     GlobalShortcut {
@@ -1267,7 +1303,7 @@ Scope {
                 root.suspendSystem();
                 break;
             case "lock-suspend":
-                root.triggerLockScreen();
+                root.triggerLockScreen("lid");
                 root.triggerLidSuspendAfterLock();
                 break;
             }
@@ -1326,6 +1362,10 @@ Scope {
         // expanding never reflows the desktop.
         exclusionMode: ExclusionMode.Normal
         exclusiveZone: Tokens.barHeight
+        // Enable keyboard interactivity only while expanded so the Wi-Fi
+        // password field can receive keys; the collapsed bar must not steal
+        // keyboard focus from windows.
+        focusable: centerBar.controlCenterOpen
         color: "transparent"
         mask: Region {
             x: Math.round(centerBar.x)
@@ -1375,6 +1415,7 @@ Scope {
             tertiaryAccentColor: theme.tertiaryAccentColor
             batteryPercentage: root.systemBatteryPercentage
             batteryTimeText: root.systemBatteryTimeText
+            batteryDurationText: root.systemBatteryDurationText
             batteryPresent: root.systemBatteryPresent
             batteryCharging: root.systemBatteryCharging
             networkStatusReady: ConnectivityService.ready
@@ -1784,7 +1825,7 @@ Scope {
         onConfirmationRequested: function(item) {
             powerConfirmation.showConfirmation(item);
         }
-        onLockRequested: lockScreen.engage()
+        onLockRequested: root.triggerLockScreen("power-menu")
     }
 
     PowerConfirmation {
@@ -1865,6 +1906,10 @@ Scope {
     Connections {
         target: lockScreen
 
+        function onUnlockedAfterFailures(count, lockedAt) {
+            root.sendFailedUnlockNotification(count, lockedAt);
+        }
+
         function onLockEngagedThisCycleChanged() {
             if (root.lidSuspendPending && lockScreen.lockEngagedThisCycle) {
                 root.lidSuspendPending = false;
@@ -1908,6 +1953,12 @@ Scope {
         batteryPresent: root.systemBatteryPresent
         batteryCharging: root.systemBatteryCharging
         batteryTimeText: root.systemBatteryTimeText
+        onEnglishInputFocusChanged: function(focused) { root.setQuickshellInputFocused(focused); }
+    }
+
+    LockPreview {
+        id: lockPreview
+        source: lockScreen
         onEnglishInputFocusChanged: function(focused) { root.setQuickshellInputFocused(focused); }
     }
 

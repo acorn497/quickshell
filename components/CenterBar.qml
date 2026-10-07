@@ -56,6 +56,7 @@ Rectangle {
     property bool batteryPresent: true
     property bool batteryCharging: false
     property string batteryTimeText: ""
+    property string batteryDurationText: ""
     property bool networkStatusReady: false
     property bool wifiDisconnected: false
     property bool vpnActive: false
@@ -294,6 +295,23 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
         }
 
+        AnimatedStatusIcon {
+            active: TimerService.active
+            iconName: "timer"
+            // remainingSeconds is integral; the 200ms tick cannot relayout text.
+            labelText: TimerService.remainingSeconds >= TimerService.secondsPerMinute
+                ? Math.ceil(TimerService.remainingSeconds / TimerService.secondsPerMinute) + "m"
+                : TimerService.formatTime(TimerService.remainingSeconds).replace(/^0/, "")
+            iconColor: TimerService.running ? centerBar.accentColor : centerBar.mutedTextColor
+            tooltipText: TimerService.label + (TimerService.running ? "" : " · Paused")
+            tooltipBackgroundColor: centerBar.backgroundColor
+            tooltipBorderColor: centerBar.borderColor
+            tooltipTextColor: centerBar.textColor
+            tooltipTextFamily: centerBar.textFamily
+            barResizeDuration: Tokens.durBarCollapse
+            anchors.verticalCenter: parent.verticalCenter
+        }
+
         Divider {
             dividerColor: centerBar.borderColor
         }
@@ -449,6 +467,7 @@ Rectangle {
             batteryPercentage: centerBar.batteryPercentage
             batteryCharging: centerBar.batteryCharging
             batteryTimeText: centerBar.batteryTimeText
+            batteryDurationText: centerBar.batteryDurationText
             weatherAvailable: centerBar.weatherAvailable
             weatherTemperatureText: centerBar.weatherTemperatureText
             weatherSummary: centerBar.weatherSummary

@@ -7,6 +7,9 @@
 # and the secret is stored in the NetworkManager profile itself
 # (psk-flags 0) so later reconnects work with no agent running either.
 #
+# connect --enterprise <ssid> reads identity then password from stdin and uses
+# PEAP + MSCHAPv2 without a CA certificate for new 802.1X profiles.
+#
 # Profiles are created as user-private (connection.permissions user:$USER).
 # NetworkManager's polkit rules let an active session edit its own profiles,
 # while system-wide ones need an administrator, so this is what keeps the panel
@@ -14,7 +17,7 @@
 #
 # Output is tab separated records, one per line:
 #   RADIO    <enabled|disabled|unknown>
-#   NETWORK  <active> <saved> <secured> <signal> <security> <ssid>
+#   NETWORK  <active> <saved> <secured> <signal-percent> <security> <frequency-MHz> <ssid>
 #   OK       <message>
 #   NEEDPASS <message>
 #   FAIL     <message>
@@ -54,6 +57,10 @@ clean_message() {
 
 needs_secret() {
     printf '%s' "$1" | grep -qiE 'secrets were required|secrets are required|no secrets|passwords or encryption keys are required|802-11-wireless-security\.(psk|wep-key0)'
+}
+
+needs_enterprise_credentials() {
+    needs_secret "$1" || printf '%s' "$1" | grep -qiE 'supplicant|timeout|timed out|\(7\).*secrets|authentication failed|authentication failure|auth-failed|802-1x\.(identity|password)'
 }
 
 require_nm() {
@@ -264,10 +271,10 @@ cmd_list() {
 
     saved=$(saved_profiles)
 
-    nmcli -t -m multiline --escape no -f ACTIVE,SSID,SIGNAL,SECURITY device wifi list --rescan no 2>/dev/null |
+    nmcli -t -m multiline --escape no -f ACTIVE,SSID,SIGNAL,SECURITY,FREQ device wifi list --rescan no 2>/dev/null |
         awk -v saved="$saved" '
             function value(line) { return substr(line, index(line, ":") + 1) }
-            function reset() { active = ""; ssid = ""; signal = "0"; security = "" }
+            function reset() { active = ""; ssid = ""; signal = "0"; security = ""; frequency = "" }
             function flush() {
                 if (ssid == "") { reset(); return }
                 if (!(ssid in seen)) {
@@ -276,9 +283,14 @@ cmd_list() {
                     rowActive[ssid] = (active == "yes")
                     rowSignal[ssid] = signal + 0
                     rowSecurity[ssid] = security
+                    rowFrequency[ssid] = frequency
                 } else {
+                    if (active == "yes" || (!rowActive[ssid] && signal + 0 > rowSignal[ssid])) {
+                        rowSignal[ssid] = signal + 0
+                        rowSecurity[ssid] = security
+                        rowFrequency[ssid] = frequency
+                    }
                     if (active == "yes") rowActive[ssid] = 1
-                    if (signal + 0 > rowSignal[ssid]) rowSignal[ssid] = signal + 0
                 }
                 reset()
             }
@@ -295,39 +307,127 @@ cmd_list() {
             /^SSID:/     { ssid = value($0); next }
             /^SIGNAL:/   { signal = value($0); next }
             /^SECURITY:/ { security = value($0); next }
+            /^FREQ:/     { frequency = value($0); sub(/[^0-9].*$/, "", frequency); next }
             END {
                 flush()
                 for (i = 1; i <= count; i++) {
                     key = order[i]
                     security = rowSecurity[key]
                     if (security == "" || security == "--") security = "Open"
-                    printf "NETWORK\t%s\t%s\t%s\t%s\t%s\t%s\n",
+                    printf "NETWORK\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
                         (rowActive[key] ? "yes" : "no"),
                         (key in savedSsid ? "yes" : "no"),
                         (security == "Open" ? "no" : "yes"),
-                        rowSignal[key], security, key
+                        rowSignal[key], security, rowFrequency[key], key
                 }
             }
         '
 }
 
-cmd_connect() {
-    local with_password=no ssid password="" device uuids=() uuid target output status
+connect_enterprise() {
+    local ssid="$1" identity="$2" password="$3" device="$4"
+    shift 4
+    local uuid permissions keymgmt eap output status target="" created=no args=()
 
-    if [ "${1:-}" = --password ]; then
+    for uuid in "$@"; do
+        permissions=$(nmcli --escape no -g connection.permissions connection show uuid "$uuid" 2>/dev/null)
+        case ",$permissions," in
+        *",user:$(id -un),"* | *",user:$(id -un):,"*) ;;
+        *) continue ;;
+        esac
+        keymgmt=$(nmcli -g 802-11-wireless-security.key-mgmt connection show uuid "$uuid" 2>/dev/null)
+        [ "$keymgmt" = wpa-eap ] || continue
+        eap=$(nmcli -g 802-1x.eap connection show uuid "$uuid" 2>/dev/null)
+        args=(connection modify uuid "$uuid" 802-1x.identity "$identity"
+            802-1x.password "$password" 802-1x.password-flags 0)
+        if [ -z "$eap" ]; then
+            args+=(802-1x.eap peap 802-1x.phase2-auth mschapv2)
+        fi
+        # As with PSK, secrets briefly sit on nmcli's argv; NM has no stdin path.
+        output=$(nmcli "${args[@]}" 2>&1)
+        status=$?
+        if [ "$status" -eq 0 ]; then
+            target="$uuid"
+            break
+        fi
+        not_permitted "$output" && continue
+        record FAIL "$(clean_message "$output" "Could not save sign-in details")"
+        return 1
+    done
+
+    if [ -z "$target" ]; then
+        output=$(nmcli connection add type wifi con-name "$ssid" ifname '*' ssid "$ssid" \
+            connection.permissions "user:$(id -un)" \
+            802-11-wireless-security.key-mgmt wpa-eap \
+            802-1x.eap peap 802-1x.phase2-auth mschapv2 \
+            802-1x.identity "$identity" 802-1x.password "$password" 802-1x.password-flags 0 2>&1)
+        if [ $? -ne 0 ]; then
+            record FAIL "$(clean_message "$output" "Could not create a profile for $ssid")"
+            return 1
+        fi
+        target=$(printf '%s' "$output" | sed -n 's/.*(\([0-9a-fA-F-]\{36\}\)).*/\1/p' | head -n1)
+        [ -n "$target" ] || {
+            record FAIL "Could not create a profile for $ssid"
+            return 1
+        }
+        created=yes
+    fi
+
+    output=$(nmcli --wait "$ACTION_TIMEOUT" connection up uuid "$target" ifname "$device" 2>&1)
+    if [ $? -eq 0 ]; then
+        record OK "Connected to $ssid"
+        return 0
+    fi
+
+    [ "$created" = yes ] && nmcli connection delete uuid "$target" >/dev/null 2>&1
+    if needs_enterprise_credentials "$output"; then
+        record NEEDPASS "$ssid needs sign-in"
+    else
+        record FAIL "$(clean_message "$output" "Could not connect to $ssid")"
+    fi
+}
+
+cmd_connect() {
+    local with_password=no enterprise=no ssid identity="" password="" device uuids=() uuid target output status security
+
+    if [ "${1:-}" = --enterprise ]; then
+        enterprise=yes
+        shift
+    elif [ "${1:-}" = --password ]; then
         with_password=yes
         shift
     fi
 
     ssid="${1:-}"
     [ -n "$ssid" ] || die "No network selected"
-    [ "$with_password" = yes ] && password=$(read_password)
+    if [ "$enterprise" = yes ]; then
+        identity=$(read_password)
+        password=$(read_password)
+    elif [ "$with_password" = yes ]; then
+        password=$(read_password)
+    fi
 
     require_nm
     ensure_radio
     device=$(wifi_device)
 
     mapfile -t uuids < <(profiles_for_ssid "$ssid")
+
+    if [ "$enterprise" = yes ]; then
+        connect_enterprise "$ssid" "$identity" "$password" "$device" "${uuids[@]}"
+        return $?
+    fi
+
+    security=$(ap_security "$ssid")
+    if [[ "$security" == *802.1X* ]]; then
+        if [ "$with_password" = yes ]; then
+            record FAIL "$ssid needs a username — use enterprise sign-in"
+            return 0
+        elif [ "${#uuids[@]}" -eq 0 ]; then
+            record NEEDPASS "$ssid needs sign-in"
+            return 0
+        fi
+    fi
 
     target=""
     if [ "${#uuids[@]}" -gt 0 ]; then
@@ -375,7 +475,7 @@ cmd_connect() {
     fi
 
     # No agent is running to answer a secret request, so bounce it to the panel.
-    if needs_secret "$output"; then
+    if needs_secret "$output" || { [[ "$security" == *802.1X* ]] && needs_enterprise_credentials "$output"; }; then
         record NEEDPASS "$ssid needs a password"
         return 0
     fi

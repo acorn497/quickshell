@@ -46,6 +46,10 @@
 
 ## 확립된 컨벤션
 
+### UI 문자열 언어
+- 라벨, 툴팁, `Accessible.name`, `notify-send` 문구 등 사용자에게 보이는 문자열은 모두 영어로 쓴다.
+- 한국어는 기기 이름, 알림 본문, 가사처럼 사용자/외부 데이터에만 나타날 수 있다.
+
 ### 팝업 퇴장 = 컴포지터 주도 (2026-08-12 확정)
 - 팝업은 닫힐 때 즉시 unmap (`visible: open`). 페이드아웃은 Hyprland가 블러와 함께 처리:
   xdg 팝업(PopupWindow)은 `fadePopupsOut`(180ms, almostLinear, In은 의도적으로 비활성 — QML 입장 페이드와 중복 방지), 레이어 서피스(PanelWindow)는 기존 `layersOut`(150ms).
@@ -136,6 +140,12 @@
 - 커튼 전환: grim 스냅샷(→ `XDG_RUNTIME_DIR`, 잠금 해제 시 삭제)이 커튼 하단에 지오메트리 바인딩으로 종속. 애니메이션할 Item에 `anchors.fill`을 쓰면 y가 무시된다 — 명시적 width/height 사용.
 - 잠금은 grim 종료 후 `engageLock()`(멱등, 1초 폴백 타이머), 해제는 retract 애니메이션 `onFinished` → `finishUnlock()`(멱등, 1.6초 백스톱 타이머). **월클럭 타이머와 애니메이션을 경주시키지 말 것** — 완료 시그널로 구동한다.
 - 인증은 PamContext(config "hyprlock"), 응답은 `onPamMessage`에서만 `respond()` (공식 예제 패턴), 8초 PAM 타임아웃 안전장치 있음.
+- 잠금 UI는 `LockSurfaceContent.qml`에 있고 컨트롤러 객체(`lock`) 하나만 받는다(계약은 파일 상단 주석). 실제 잠금은 `LockScreen`, 프리뷰는 `LockPreview`(가짜 PAM: `fail` 입력 시 실패, 그 외 성공)가 컨트롤러다.
+- 프리뷰 상단 칩(Slow auth / Max tries / Low battery / Charging / Fake track / Slow motion)으로 재현하기 어려운 상태를 띄운다. `motionScale`은 시각 애니메이션에만 곱하고 로직 타이머(idle·PAM 타임아웃)에는 곱하지 않는다.
+- 멀티 모니터: 카드는 잠금 시점의 포커스 모니터(`primaryScreenName`)에만 뜬다. **모니터 1개면 `lockSurface.screen`을 읽지 않는다**(단락 평가). 주 모니터 판정이 불확실하면 모든 화면에 카드를 띄운다 — 카드 0개는 잠금 해제 불가다.
+- **pam_faillock이 PAM 스택에 있다** (`hyprlock` → login → … → `system-auth`, 기본값 deny 3 / fail_interval 900 / unlock_time 600). 잠긴 동안은 맞는 비밀번호도 실패한다. `LockScreen`은 `faillock --user`와 설정 파일로 `lockoutUntil`을 계산하고, 그 시각까지만 제출을 막는다. **파싱이 불확실하거나 영구 잠금(unlock_time 0)이면 절대 막지 말 것** — 판단은 PAM에 맡긴다. 실패 기록은 인증 성공 시 초기화된다.
+- **`quickshell:lock-preview`는 디스패치해도 안전하다** — 세션 잠금·PAM을 전혀 건드리지 않는 일반 오버레이 창이다. 단 키보드가 Exclusive라 열어둔 동안 사용자 키를 먹으므로 다른 팝업처럼 ~1.5초만 열 것. 닫기: 같은 디스패치 / Close 버튼 / welcome에서 Esc.
+- 프리뷰 창 안에서 `onFocusChanged`에 `forceActiveFocus()`를 걸면 창 생성 시 `RangeError: Maximum call stack size exceeded`가 난다(실측 2026-10-06). 필요 없다 — `focus: true` 바인딩만으로 창 활성화 시 activeFocus가 잡힌다.
 
 ### 코드 스타일
 - 주석은 영어, "코드가 표현 못 하는 제약"만 서술 (변경 이력·자명한 동작 설명 금지). 기존 파일들의 밀도를 따를 것.

@@ -1,9 +1,9 @@
 import QtQuick
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Services.Pam
-import Qt5Compat.GraphicalEffects
 
 // Native session lock screen (ext-session-lock-v1 via WlSessionLock + PAM via
 // PamContext, config "hyprlock" — reuses the already-vetted PAM stack rather
@@ -24,43 +24,225 @@ import Qt5Compat.GraphicalEffects
 Scope {
     id: lockScreen
 
+    // Reloadable children are restored in declaration order in Quickshell
+    // 0.3.1. Keep this BEFORE sessionLock: its locked binding must have the
+    // restored target before WlSessionLock adopts the old lock manager.
+    PersistentProperties {
+        id: lockPersistence
+        reloadableId: "quickshell-session-lock-state"
+
+        property bool lockHeld: false
+        property real lockedAt: 0
+        property int failedAttempts: 0
+        property real lockoutUntil: 0
+        property bool lockoutPermanent: false
+        property int recentFailures: 0
+        property bool faillockTallyKnown: false
+        property bool pamLockoutReported: false
+        property string lockReason: "shortcut"
+        property string primaryScreenName: ""
+        // Retain the path for display/cleanup, but never capture again on
+        // restore. The opaque surface also works if the file disappeared.
+        property string desktopSnapshotPath: ""
+
+        // loaded runs after all properties are copied (also on first load).
+        onLoaded: lockScreen.restoreLockState()
+    }
+
     // Same convention as Settings/CenterBar: shell.qml forwards this to
     // root.setQuickshellInputFocused() so the password field always types in
     // English regardless of the active input method.
     signal englishInputFocusChanged(bool focused)
+    signal authFailed()
+    signal unlockedAfterFailures(int count, real lockedAt)
 
-    // ---- reusable UI atoms ----
-    // Circular initial-letter avatar, shared between welcomeColumn and
-    // passwordColumn so the exact same visual (size, position, styling)
-    // anchors both states — only the content below it should appear to
-    // change on the welcome -> password transition, not the avatar itself.
-    // Inline components can't see ids from the enclosing document, so every
-    // themed value comes in as an explicit property instead of reaching for
-    // lockScreen.* directly.
-    component Avatar: Rectangle {
-        id: avatarRoot
+    property alias failedAttempts: lockPersistence.failedAttempts
+    property alias lockReason: lockPersistence.lockReason
+    property alias lockedAt: lockPersistence.lockedAt
+    property alias primaryScreenName: lockPersistence.primaryScreenName
+    readonly property bool primaryScreenPresent: {
+        if (primaryScreenName === "")
+            return false;
+        const screens = Quickshell.screens;
+        for (let i = 0; i < screens.length; i++) {
+            if (screens[i].name === primaryScreenName)
+                return true;
+        }
+        return false;
+    }
+    onAuthFailed: {
+        failedAttempts++;
+        refreshFaillock();
+    }
 
-        property color accentColor
-        property color accentTintColor
-        property string username: ""
-        property string fontFamily
+    property alias lockoutUntil: lockPersistence.lockoutUntil
+    property alias lockoutPermanent: lockPersistence.lockoutPermanent
+    property int failDeny: 3
+    property alias recentFailures: lockPersistence.recentFailures
+    property int failInterval: 900
+    property int failUnlockTime: 600
+    property alias faillockTallyKnown: lockPersistence.faillockTallyKnown
+    property bool faillockRefreshQueued: false
+    property int faillockGeneration: 0
+    property alias pamLockoutReported: lockPersistence.pamLockoutReported
 
-        width: Tokens.tileMedium
-        height: Tokens.tileMedium
-        radius: width / 2
-        color: Qt.rgba(accentTintColor.r, accentTintColor.g, accentTintColor.b, 0.18)
-        border.color: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, 0.4)
-        border.width: Tokens.borderThin
+    function parseFaillockConfig(output) {
+        let options = { deny: 3, fail_interval: 900, unlock_time: 600 };
+        const overrides = {};
+        const lines = output.split(/\r?\n/);
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i].replace(/#.*/, "").trim();
+            if (/\bpam_faillock\.so\b/.test(line)) {
+                const args = line.match(/\b(?:deny|fail_interval|unlock_time)=\S+/g) || [];
+                for (let j = 0; j < args.length; j++) {
+                    const pair = args[j].split("=");
+                    overrides[pair[0]] = pair[1];
+                }
+            } else {
+                const pair = line.match(/^(deny|fail_interval|unlock_time)\s*=\s*(\S+)\s*$/);
+                if (pair)
+                    options[pair[1]] = pair[2];
+            }
+        }
+        for (const key in overrides)
+            options[key] = overrides[key];
+        for (const key in options) {
+            const value = String(options[key]);
+            if (key === "unlock_time" && value.toLowerCase() === "never")
+                options[key] = 0;
+            else if (/^\d+$/.test(value) && Number(value) <= 2147483647)
+                options[key] = Number(value);
+            else
+                options[key] = key === "deny" ? 3 : key === "fail_interval" ? 900 : 600;
+        }
+        failDeny = options.deny;
+        failInterval = options.fail_interval;
+        failUnlockTime = options.unlock_time;
+    }
 
-        Text {
-            anchors.centerIn: parent
-            text: avatarRoot.username.length > 0 ? avatarRoot.username[0].toUpperCase() : "?"
-            color: avatarRoot.accentColor
-            font.family: avatarRoot.fontFamily
-            font.pixelSize: Tokens.textTitle
-            font.weight: Tokens.weightTitle
+    function refreshFaillock() {
+        if (username.length === 0)
+            return;
+        if (faillockProcess.running) {
+            faillockRefreshQueued = true;
+            return;
+        }
+        faillockProcess.generation = faillockGeneration;
+        faillockProcess.exec(["faillock", "--user", username]);
+    }
+
+    function applyFaillock(output, succeeded) {
+        const now = Date.now();
+        let count = 0;
+        let latest = 0;
+        let valid = succeeded;
+        let sawUser = false;
+        const lines = output.split(/\r?\n/);
+        for (let i = 0; i < lines.length && valid; i++) {
+            const line = lines[i].trim();
+            if (line.length === 0 || /^When\s+Type\s+Source\s+Valid$/.test(line))
+                continue;
+            if (line === username + ":") {
+                sawUser = true;
+                continue;
+            }
+            const entry = line.match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2}):(\d{2})\s+\S+\s+(.+)$/);
+            if (!entry) {
+                valid = false;
+                break;
+            }
+            const date = new Date(Number(entry[1]), Number(entry[2]) - 1, Number(entry[3]),
+                Number(entry[4]), Number(entry[5]), Number(entry[6]));
+            const time = date.getTime();
+            // Reject normalized dates and future records; never invent a blocking deadline.
+            if (!isFinite(time) || time > now
+                || Qt.formatDateTime(date, "yyyy-MM-dd HH:mm:ss") !== entry.slice(1, 4).join("-") + " " + entry.slice(4, 7).join(":")) {
+                valid = false;
+                break;
+            }
+            // Invalid entries have a blank Valid column; only a final V counts.
+            if (/(^|\s)V$/.test(entry[7]) && time >= now - failInterval * 1000) {
+                count++;
+                latest = Math.max(latest, time);
+            }
+        }
+        valid = valid && sawUser;
+        recentFailures = valid ? count : 0;
+        faillockTallyKnown = valid && failDeny > 0 && count >= failDeny;
+        lockoutPermanent = faillockTallyKnown && failUnlockTime === 0;
+        const deadline = latest + failUnlockTime * 1000;
+        lockoutUntil = faillockTallyKnown && !lockoutPermanent && deadline > now ? deadline : 0;
+        if (lockoutPermanent || lockoutUntil > now)
+            errorMessage = "Account locked";
+        else if (errorMessage === "Account locked" && !pamLockoutReported)
+            errorMessage = "";
+    }
+
+    function notePamLockout(message) {
+        // This stack also sends preauth notices as informational messages (isError=false).
+        if (/account is locked/i.test(message)) {
+            pamLockoutReported = true;
+            errorMessage = "Account locked";
+            if (failDeny > 0)
+                recentFailures = Math.max(recentFailures, failDeny);
+            if (failUnlockTime === 0)
+                lockoutPermanent = true;
+        }
+        const minutes = message.match(/\((\d+) minutes? left to unlock\)/i);
+        if (pamLockoutReported && minutes && !faillockTallyKnown && !lockoutPermanent) {
+            const remaining = Number(minutes[1]);
+            if (isFinite(remaining) && remaining > 0 && remaining <= 2147483647)
+                lockoutUntil = Date.now() + remaining * 60000;
         }
     }
+
+    Timer {
+        interval: 1000
+        repeat: true
+        running: lockScreen.lockoutUntil > 0 && !lockScreen.lockoutPermanent
+        onTriggered: {
+            if (Date.now() >= lockScreen.lockoutUntil) {
+                // Clear finite-lockout notices before exposing the password prompt.
+                if (lockScreen.errorMessage === "Account locked" || lockScreen.errorMessage === "Too many attempts")
+                    lockScreen.errorMessage = "";
+                lockScreen.pamLockoutReported = false;
+                lockScreen.lockoutUntil = 0;
+                lockScreen.refreshFaillock();
+            }
+        }
+    }
+
+    Process {
+        id: faillockConfigProcess
+        command: ["/usr/bin/cat", "/etc/security/faillock.conf", "/etc/pam.d/system-auth"]
+        running: true
+        stdout: StdioCollector { id: faillockConfigOutput }
+        onExited: function(exitCode) {
+            lockScreen.parseFaillockConfig(exitCode === 0 ? faillockConfigOutput.text : "");
+            if (lockScreen.lockState === "locked-password")
+                lockScreen.refreshFaillock();
+        }
+    }
+
+    Process {
+        id: faillockProcess
+        property int generation: 0
+        stdout: StdioCollector { id: faillockOutput }
+        onExited: function(exitCode) {
+            if (generation === lockScreen.faillockGeneration)
+                lockScreen.applyFaillock(faillockOutput.text, exitCode === 0);
+            if (lockScreen.faillockRefreshQueued) {
+                lockScreen.faillockRefreshQueued = false;
+                lockScreen.refreshFaillock();
+            }
+        }
+    }
+
+    function setPrimaryScreen(name) {
+        primaryScreenName = name;
+    }
+
+    function dismissWelcome() {}
 
     // ---- theme (bound from shell.qml, same convention as PowerConfirmation/PowerLaunchpad) ----
     property color backgroundColor: "#92333F36"
@@ -74,6 +256,8 @@ Scope {
     property string textFamily: "SF Pro Text"
     property string titleFamily: "Google Sans"
     property string lastWallpaperPath: ""
+    readonly property var mediaPlayer: PlayerTargetService.player
+    readonly property real motionScale: 1
 
     // ---- battery (sourced from shell.qml's UPower-backed root.systemBattery*, same convention as CenterBar) ----
     property real batteryPercentage: -1
@@ -82,8 +266,26 @@ Scope {
     property string batteryTimeText: ""
 
     // ---- state machine: idle -> locked-welcome -> locked-password (<-> locked-password-faded) -> authenticating -> unlocking -> idle ----
+    readonly property int idleTimeoutMs: idleTimer.interval
+    property real idleRestartedAt: 0
+    readonly property int authTimeoutMs: pamTimeoutTimer.interval
+    onLockStateChanged: {
+        if (lockState === "locked-password") {
+            idleRestartedAt = Date.now();
+            // Drive this timer explicitly; restart()/stop() would break a running binding.
+            idleTimer.restart();
+            refreshFaillock();
+        } else {
+            idleTimer.stop();
+        }
+    }
+
     property string lockState: "idle"
     property string username: ""
+    onUsernameChanged: {
+        if (lockState === "locked-password")
+            refreshFaillock();
+    }
     property string errorMessage: ""
     property bool curtainRevealed: false
     // Captured at submit time and consumed reactively from PamContext's
@@ -92,12 +294,13 @@ Scope {
     // inside onPamMessage once responseRequired is actually true, instead of
     // racing a synchronous check against a pre-started PAM session.
     property string pendingResponse: ""
+    property bool authAttemptPending: false
     // Snapshot of the desktop as it looked right before locking — the
     // "user's working screen" layer that gets pushed down and off the
     // bottom as the blurred lock background slides down from the top.
     // Cleared while a fresh capture is pending so a stale frame never shows.
-    property string desktopSnapshotPath: ""
-    // Guards sessionLock.locked = true from firing twice in one lock cycle —
+    property alias desktopSnapshotPath: lockPersistence.desktopSnapshotPath
+    // Guards engageLock() from firing twice in one lock cycle —
     // it can be reached from either snapshotProcess.onExited or
     // lockEngageSafetyTimer, whichever gets there first. Reset at the top of
     // every engage().
@@ -107,11 +310,41 @@ Scope {
     // unlockTimer backstop can both reach it).
     property bool lockReleasedThisCycle: false
 
-    function engage() {
+    function restoreLockState() {
+        if (!lockPersistence.lockHeld)
+            return;
+
+        // A PAM conversation/password and an authenticated unlock animation
+        // belong to the old generation. Require fresh authentication, even
+        // if the reload interrupted "authenticating" or "unlocking".
+        lockEngageSafetyTimer.stop();
+        unlockTimer.stop();
+        pamTimeoutTimer.stop();
+        idleTimer.stop();
+        authAttemptPending = false;
+        pendingResponse = "";
+        lockState = "locked-welcome";
+        lockEngagedThisCycle = true;
+        lockReleasedThisCycle = false;
+        errorMessage = lockoutPermanent || lockoutUntil > Date.now() || pamLockoutReported
+            ? "Account locked" : "";
+        // New surfaces start with the curtain covering the snapshot, rather
+        // than replaying the pre-lock desktop/reveal animation.
+        curtainRevealed = true;
+    }
+
+    function engage(reason) {
+        idleTimer.stop();
         console.log("[LockScreen] engage() lockState=" + lockState);
         if (lockState !== "idle")
             return;
 
+        authAttemptPending = false;
+        failedAttempts = 0;
+        lockReason = reason || "shortcut";
+        lockedAt = Date.now();
+        const focusedMonitor = Hyprland.focusedMonitor;
+        primaryScreenName = focusedMonitor ? focusedMonitor.name : "";
         errorMessage = "";
         curtainRevealed = false;
         lockEngagedThisCycle = false;
@@ -158,12 +391,14 @@ Scope {
     // lockEngageSafetyTimer (grim hung or is missing — locking must never
     // silently fail to happen just because the snapshot did).
     function engageLock() {
-        if (lockEngagedThisCycle)
+        if (lockEngagedThisCycle || lockState === "idle" || lockState === "unlocking")
             return;
 
-        lockEngagedThisCycle = true;
         lockEngageSafetyTimer.stop();
-        sessionLock.locked = true;
+        // Only engageLock()/finishUnlock() write the persisted target during
+        // normal operation. Keep sessionLock's declarative binding intact.
+        lockPersistence.lockHeld = true;
+        lockEngagedThisCycle = true;
     }
 
     // Single idempotent path to actually releasing the Wayland session lock,
@@ -173,19 +408,24 @@ Scope {
     // surface torn down early, animation object gone, etc.). Whichever gets
     // there first wins.
     function finishUnlock() {
-        if (lockReleasedThisCycle)
+        if (lockReleasedThisCycle || lockState !== "unlocking")
             return;
 
+        const notifyFailures = lockState === "unlocking" && failedAttempts > 0;
         lockReleasedThisCycle = true;
         unlockTimer.stop();
+        lockEngageSafetyTimer.stop();
+        idleTimer.stop();
         console.log("[LockScreen] finishUnlock()");
         // Release the lock and settle the state machine FIRST — only then
         // touch the snapshot. Clearing desktopSnapshotPath flips
         // desktopSnapshot's source to "", which would blank the image while
         // it's still the thing on screen if done before the surface is torn
         // down.
-        sessionLock.locked = false;
+        lockPersistence.lockHeld = false;
         lockState = "idle";
+        if (notifyFailures)
+            unlockedAfterFailures(failedAttempts, lockedAt);
         cleanupSnapshot(desktopSnapshotPath);
         desktopSnapshotPath = "";
     }
@@ -211,6 +451,7 @@ Scope {
 
     function cancelPasswordForm() {
         console.log("[LockScreen] cancelPasswordForm() lockState=" + lockState);
+        authAttemptPending = false;
         pamTimeoutTimer.stop();
         pam.abort();
         errorMessage = "";
@@ -222,6 +463,11 @@ Scope {
         if (lockState !== "locked-password")
             return;
 
+        if (!lockoutPermanent && lockoutUntil > Date.now())
+            return;
+
+        pamLockoutReported = false;
+        authAttemptPending = true;
         lockState = "authenticating";
         pendingResponse = text;
         pam.user = username;
@@ -249,6 +495,10 @@ Scope {
 
         onExited: function (exitCode) {
             console.log("[LockScreen] grim snapshot exited=" + exitCode);
+            if (lockScreen.lockState === "idle" || lockScreen.lockState === "unlocking") {
+                lockScreen.cleanupSnapshot(targetPath);
+                return;
+            }
             if (exitCode === 0)
                 lockScreen.desktopSnapshotPath = targetPath;
             // Lock either way — a failed/missing grim must not block the
@@ -284,28 +534,44 @@ Scope {
 
         onPamMessage: {
             console.log("[LockScreen] onPamMessage message=\"" + message + "\" isError=" + messageIsError + " responseRequired=" + responseRequired + " responseVisible=" + responseVisible);
+            lockScreen.notePamLockout(message);
             if (responseRequired)
                 respond(lockScreen.pendingResponse);
         }
 
         onCompleted: function (result) {
             console.log("[LockScreen] pam.onCompleted result=" + result);
+            if (!lockScreen.authAttemptPending || lockScreen.lockState !== "authenticating")
+                return;
+            lockScreen.authAttemptPending = false;
             pamTimeoutTimer.stop();
             if (result === PamResult.Success) {
+                lockScreen.faillockGeneration++;
+                lockScreen.faillockRefreshQueued = false;
+                lockScreen.lockoutUntil = 0;
+                lockScreen.lockoutPermanent = false;
+                lockScreen.recentFailures = 0;
+                lockScreen.faillockTallyKnown = false;
                 lockScreen.lockState = "unlocking";
                 unlockTimer.start();
             } else {
-                lockScreen.errorMessage = result === PamResult.MaxTries ? "Too many attempts" : "Incorrect password";
+                lockScreen.errorMessage = lockScreen.pamLockoutReported ? "Account locked"
+                    : result === PamResult.MaxTries ? "Too many attempts" : "Incorrect password";
                 lockScreen.lockState = "locked-password";
+                lockScreen.authFailed();
             }
             lockScreen.pendingResponse = "";
         }
 
         onError: function (error) {
             console.log("[LockScreen] pam.onError error=" + error);
+            if (!lockScreen.authAttemptPending || lockScreen.lockState !== "authenticating")
+                return;
+            lockScreen.authAttemptPending = false;
             pamTimeoutTimer.stop();
-            lockScreen.errorMessage = "Authentication error, try again";
+            lockScreen.errorMessage = lockScreen.pamLockoutReported ? "Account locked" : "Authentication error, try again";
             lockScreen.lockState = "locked-password";
+            lockScreen.authFailed();
             lockScreen.pendingResponse = "";
         }
     }
@@ -320,9 +586,14 @@ Scope {
         interval: 8000
         onTriggered: {
             console.log("[LockScreen] PAM timeout — no response after 8s, aborting");
+            if (!lockScreen.authAttemptPending || lockScreen.lockState !== "authenticating")
+                return;
+            // Abort can emit callbacks; retire the attempt before calling it.
+            lockScreen.authAttemptPending = false;
             pam.abort();
-            lockScreen.errorMessage = "Authentication timed out, try again";
+            lockScreen.errorMessage = lockScreen.pamLockoutReported ? "Account locked" : "Authentication timed out, try again";
             lockScreen.lockState = "locked-password";
+            lockScreen.authFailed();
             lockScreen.pendingResponse = "";
         }
     }
@@ -358,14 +629,17 @@ Scope {
         id: idleTimer
 
         interval: 10000
-        running: lockScreen.lockState === "locked-password"
-        onTriggered: lockScreen.lockState = "locked-password-faded"
+        onTriggered: {
+            if (lockScreen.lockState === "locked-password")
+                lockScreen.lockState = "locked-password-faded";
+        }
     }
 
     WlSessionLock {
         id: sessionLock
 
-        locked: false
+        reloadableId: "quickshell-session-lock"
+        locked: lockPersistence.lockHeld
 
         WlSessionLockSurface {
             id: lockSurface
@@ -378,679 +652,14 @@ Scope {
             // own compiled code, not our QML). That crash was specific to
             // WlSessionLockSurface.visible; watching Image.status below is a
             // different, ordinary QML property and is fine.
-            //
-            // tryReveal() is the single idempotent gate: it's called from a
-            // min-delay timer, a max-fallback timer, and both images'
-            // onStatusChanged, and only ever fires the reveal once
-            // (revealFired guard). minDelayTimer avoids a jarring instant-pop
-            // reveal when both images happen to already be cached/ready;
-            // maxFallbackTimer guarantees the lock UI never hangs even if
-            // grim fails or the wallpaper file is missing/corrupt.
-            property bool revealFired: false
-
-            function tryReveal() {
-                if (revealFired)
-                    return;
-
-                // Empty source (wallpaper unset, or snapshot not written by
-                // grim yet) counts as "ready" — we never block the reveal
-                // waiting on the desktop snapshot specifically, since it
-                // arrives asynchronously and may still be empty at this
-                // point. Error also counts as ready-enough: a failed decode
-                // shouldn't hang the lock UI either, that's what
-                // maxFallbackTimer is a backstop for anyway.
-                function settled(img) {
-                    return img.source.toString().length === 0 || img.status === Image.Ready || img.status === Image.Error;
-                }
-
-                const readyNow = minDelayTimer.elapsed && settled(wallpaperSource) && settled(desktopSnapshot);
-                if (!readyNow && !maxFallbackTimer.elapsed)
-                    return;
-
-                revealFired = true;
-                curtain.armed = true;
-                curtain.y = 0;
-                lockScreen.curtainRevealed = true;
-            }
-
-            Timer {
-                id: minDelayTimer
-                property bool elapsed: false
-                interval: 120
-                running: true
-                onTriggered: {
-                    elapsed = true;
-                    lockSurface.tryReveal();
-                }
-            }
-
-            Timer {
-                id: maxFallbackTimer
-                property bool elapsed: false
-                interval: 600
-                running: true
-                onTriggered: {
-                    elapsed = true;
-                    lockSurface.tryReveal();
-                }
-            }
-
-            // ---- curtain: blurred wallpaper sliding down once the lock is confirmed ----
-            Item {
-                id: curtain
-
-                property bool armed: false
-
-                // NOT anchors.fill: parent — anchors take precedence over an
-                // explicit `y` binding in QML, so with anchors.fill the `y:
-                // -height` below (and tryReveal's imperative `curtain.y = 0`)
-                // would be silently overridden and the curtain would sit
-                // permanently at y=0. Explicit geometry instead; children
-                // below still use anchors.fill: parent relative to curtain,
-                // which is unaffected since width/height are set here.
-                x: 0
-                width: parent.width
-                height: parent.height
-                clip: true
-
-                Image {
-                    id: wallpaperSource
-
-                    anchors.fill: parent
-                    source: lockScreen.lastWallpaperPath.length > 0 ? "file://" + lockScreen.lastWallpaperPath : ""
-                    fillMode: Image.PreserveAspectCrop
-                    asynchronous: true
-                    visible: false
-                    // Wallpapers can be huge (e.g. 8000x4500) — decoding at
-                    // full resolution just to blur it away was slow enough
-                    // that the reveal animation finished before any image
-                    // content ever appeared. Cap decode size to the surface.
-                    sourceSize.width: curtain.width
-                    sourceSize.height: curtain.height
-                    onStatusChanged: lockSurface.tryReveal()
-                }
-
-                FastBlur {
-                    anchors.fill: wallpaperSource
-                    source: wallpaperSource
-                    radius: 64
-                }
-
-                Rectangle {
-                    anchors.fill: parent
-                    color: "#40000000"
-                }
-
-                // Plain initial value — not tied to curtainRevealed. Flipped
-                // to 0 imperatively by tryReveal() above, which is what
-                // actually drives the animation now.
-                y: -height
-
-                Behavior on y {
-                    enabled: curtain.armed
-                    NumberAnimation {
-                        duration: 720
-                        easing.type: Tokens.easeInOut
-                    }
-                }
-            }
-
-            // Explicit animation (not the Behavior above) for the retract,
-            // specifically so it has a real completion signal to release the
-            // lock from — see the comment on unlockTimer in the outer Scope
-            // for why a wall-clock timer alone was wrong here. `finished`
-            // (not `stopped`) is used deliberately: `stopped` also fires on
-            // interruption, `finished` only fires when the animation
-            // actually ran to completion.
-            NumberAnimation {
-                id: retractAnim
-
-                target: curtain
-                property: "y"
-                to: -curtain.height
-                duration: 720
-                easing.type: Tokens.easeInOut
-                onFinished: {
-                    console.log("[LockScreen] retractAnim finished, releasing lock");
-                    lockScreen.finishUnlock();
-                }
-            }
-
-            // Reverse of the entry slide, on successful auth. Connections on
-            // lockScreen itself (not lockSurface.visible!) is safe —
-            // lockScreen's id is reachable from inside the surface; it's
-            // specifically WlSessionLockSurface.visible that segfaults.
-            Connections {
-                target: lockScreen
-                function onLockStateChanged() {
-                    if (lockScreen.lockState !== "unlocking")
-                        return;
-
-                    console.log("[LockScreen] starting curtain retract");
-                    lockScreen.curtainRevealed = false;
-                    // A Behavior and a direct Animation targeting the same
-                    // property fight each other, so disarm the entry
-                    // Behavior before driving y explicitly. If the entry
-                    // slide is still mid-flight, retractAnim just starts
-                    // from whatever y it's currently at — no special-casing
-                    // needed.
-                    curtain.armed = false;
-                    retractAnim.start();
-                }
-            }
-
-            // ---- desktop snapshot: the screen as it looked right before locking.
-            // Pinned to curtain's bottom edge (y: curtain.y + curtain.height) so
-            // it's pushed down and off the bottom in lockstep with the curtain
-            // sliding in from the top — no gap or overlap between the two at any
-            // point in the animation, since it just rides curtain's own motion
-            // instead of running a separate synchronized animation. ----
-            Image {
-                id: desktopSnapshot
-
-                anchors.left: parent.left
-                anchors.right: parent.right
-                height: parent.height
-                y: curtain.y + curtain.height
-                source: lockScreen.desktopSnapshotPath.length > 0 ? "file://" + lockScreen.desktopSnapshotPath : ""
-                fillMode: Image.PreserveAspectCrop
-                // Synchronous on purpose: the lock now only engages (see
-                // engageLock()) after desktopSnapshotPath is already set, so
-                // this decode happens during surface creation, before
-                // anything is composited. A blocking decode of one
-                // screen-sized ppm is cheap insurance
-                // that the very first composited frame already shows the
-                // desktop image at y=0 (indistinguishable from the real
-                // desktop) instead of a blank/loading frame. wallpaperSource
-                // stays async since it's offscreen behind the curtain until
-                // the reveal, which already gates on its status.
-                asynchronous: false
-                cache: false
-                sourceSize.width: width
-                sourceSize.height: height
-                onStatusChanged: lockSurface.tryReveal()
-            }
-
-            // background click/hover catcher for the idle-fade wake, sitting
-            // BELOW the card in z-order (declared before it) so clicks on the
-            // card still reach the card's own buttons first.
-            MouseArea {
+            LockSurfaceContent {
                 anchors.fill: parent
-                hoverEnabled: true
-                propagateComposedEvents: true
-                onPositionChanged: {
-                    lockScreen.idleTimerRestart();
-                    // Waking from the faded state goes back to the welcome
-                    // card, not straight into the password form — the user
-                    // has to press Unlock again, same as a fresh engage().
-                    if (lockScreen.lockState === "locked-password-faded")
-                        lockScreen.cancelPasswordForm();
-                }
-                onPressed: function (mouse) {
-                    lockScreen.idleTimerRestart();
-                    if (lockScreen.lockState === "locked-password-faded")
-                        lockScreen.cancelPasswordForm();
-
-                    mouse.accepted = false;
-                }
-            }
-
-            // ---- clock + date, top left ----
-            Column {
-                anchors.top: parent.top
-                anchors.left: parent.left
-                anchors.margins: Tokens.space6
-                spacing: Tokens.space1
-                opacity: lockScreen.curtainRevealed ? 1 : 0
-
-                Behavior on opacity {
-                    NumberAnimation {
-                        duration: Tokens.durSlow
-                        easing.type: Tokens.easeStandard
-                    }
-                }
-
-                Clock {
-                    format: "hh:mm"
-                    textColor: lockScreen.textColor
-                    textFamily: lockScreen.titleFamily
-                    textSize: Tokens.textDisplay
-                }
-
-                DateText {
-                    format: "dddd, MMMM d"
-                    textColor: lockScreen.mutedTextColor
-                    textFamily: lockScreen.textFamily
-                    textSize: Tokens.textBodyLarge
-                }
-            }
-
-            // ---- battery status, bottom left. Same BatteryPill used in the
-            // collapsed bar header, not the dashboard's BatteryGauge chip -
-            // BatteryPill self-anchors anchors.verticalCenter to its parent,
-            // so that has to be cleared before anchors.bottom is set here or
-            // the two anchor lines fight (same trap as SvgIcon). ----
-            BatteryPill {
-                id: lockBattery
-
-                anchors.left: parent.left
-                anchors.bottom: parent.bottom
-                anchors.margins: Tokens.space6
-                anchors.verticalCenter: undefined
-                opacity: lockScreen.curtainRevealed ? 1 : 0
-                percentage: lockScreen.batteryPercentage
-                present: lockScreen.batteryPresent
-                charging: lockScreen.batteryCharging
-                textColor: lockScreen.textColor
-                mutedTextColor: lockScreen.mutedTextColor
-                warningColor: lockScreen.warningColor
-                textFamily: lockScreen.textFamily
-
-                Behavior on opacity {
-                    NumberAnimation {
-                        duration: Tokens.durSlow
-                        easing.type: Tokens.easeStandard
-                    }
-                }
-            }
-
-            // ---- now playing, bottom center. Gated on an actual track
-            // (rather than always showing MediaLpPanel's own "Your next
-            // record" empty state, which reads fine parked in the control
-            // center but is clutter on a glance-first lock screen) ----
-            MediaLpPanel {
-                id: lockMediaPanel
-
-                readonly property bool hasTrack: !!PlayerTargetService.player && !!PlayerTargetService.player.trackTitle
-
-                anchors.horizontalCenter: parent.horizontalCenter
-                anchors.bottom: parent.bottom
-                anchors.bottomMargin: Tokens.space6
-                width: 380
-                visible: hasTrack
-                opacity: lockScreen.curtainRevealed ? 1 : 0
-                player: PlayerTargetService.player
-                active: lockScreen.curtainRevealed
-                textColor: lockScreen.textColor
-                mutedTextColor: lockScreen.mutedTextColor
-                accentColor: lockScreen.accentColor
-                accentTintColor: lockScreen.accentTintColor
-                softBorderColor: lockScreen.softBorderColor
-                cardColor: lockScreen.backgroundColor
-                textFamily: lockScreen.textFamily
-
-                Behavior on opacity {
-                    NumberAnimation {
-                        duration: Tokens.durSlow
-                        easing.type: Tokens.easeStandard
-                    }
-                }
-            }
-
-            // ---- unlock card, right side ----
-            Rectangle {
-                id: card
-
-                width: 320
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.rightMargin: Tokens.space6
-                // Both columns compute implicitHeight even while invisible
-                // (visible: false only hides painting, not layout), so this
-                // stays constant across every lockState instead of resizing
-                // the card as the user moves welcome -> password -> auth.
-                height: Math.max(welcomeColumn.implicitHeight, passwordColumn.implicitHeight) + Tokens.padPanel * 2
-                radius: Tokens.radiusCard
-                color: lockScreen.backgroundColor
-                border.color: lockScreen.borderColor
-                border.width: Tokens.borderThick
-                opacity: lockScreen.curtainRevealed && lockScreen.lockState !== "locked-password-faded" ? 1 : 0
-                scale: lockScreen.curtainRevealed ? 1 : 0.96
-                // Disabled while faded so clicks land on the background catcher
-                // (just wakes the card) instead of hitting invisible buttons.
-                enabled: opacity > 0.05
-
-                // Shake feedback on a failed attempt. A `transform` offset,
-                // not `card.x` directly - card's x is a continuous binding
-                // from anchors.right/rightMargin above, and animating x would
-                // silently sever that binding the instant the animation's
-                // first frame writes to it (same class of trap as the
-                // curtain's anchors-vs-y note above). transform applies
-                // after layout and never touches x, so it can't conflict.
-                transform: Translate {
-                    id: cardShakeOffset
-                }
-
-                SequentialAnimation {
-                    id: cardShakeAnim
-                    NumberAnimation { target: cardShakeOffset; property: "x"; to: -10; duration: 60; easing.type: Tokens.easeStandard }
-                    NumberAnimation { target: cardShakeOffset; property: "x"; to: 10; duration: 60; easing.type: Tokens.easeStandard }
-                    NumberAnimation { target: cardShakeOffset; property: "x"; to: -6; duration: 60; easing.type: Tokens.easeStandard }
-                    NumberAnimation { target: cardShakeOffset; property: "x"; to: 6; duration: 60; easing.type: Tokens.easeStandard }
-                    NumberAnimation { target: cardShakeOffset; property: "x"; to: 0; duration: 60; easing.type: Tokens.easeStandard }
-                }
-
-                Connections {
-                    target: lockScreen
-                    function onErrorMessageChanged() {
-                        if (lockScreen.errorMessage.length > 0)
-                            cardShakeAnim.restart();
-                    }
-                }
-
-                Behavior on opacity {
-                    NumberAnimation {
-                        duration: Tokens.durSlow
-                        easing.type: Tokens.easeExit
-                    }
-                }
-
-                Behavior on scale {
-                    NumberAnimation {
-                        duration: Tokens.durMedium
-                        easing.type: Tokens.easeStandard
-                    }
-                }
-
-                Behavior on height {
-                    NumberAnimation {
-                        duration: Tokens.durMedium
-                        easing.type: Tokens.easeStandard
-                    }
-                }
-
-                Column {
-                    id: welcomeColumn
-
-                    // Both columns hang from the card's top edge rather than
-                    // centering: the card is sized to the taller one, so
-                    // centering would drop the shorter column's avatar lower
-                    // and make it jump on the welcome -> password transition.
-                    anchors.top: parent.top
-                    anchors.topMargin: Tokens.padPanel
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: parent.width - Tokens.padPanel * 2
-                    spacing: Tokens.space3
-                    visible: lockScreen.lockState === "locked-welcome"
-
-                    Avatar {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        accentColor: lockScreen.accentColor
-                        accentTintColor: lockScreen.accentTintColor
-                        username: lockScreen.username
-                        fontFamily: lockScreen.titleFamily
-                    }
-
-                    Text {
-                        width: parent.width
-                        text: "Welcome back" + (lockScreen.username.length > 0 ? ", " + lockScreen.username + "!" : "!")
-                        color: lockScreen.textColor
-                        font.family: lockScreen.titleFamily
-                        font.pixelSize: Tokens.textTitle
-                        font.weight: Tokens.weightTitle
-                        horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.WordWrap
-                    }
-
-                    Text {
-                        width: parent.width
-                        text: "Enter your password to unlock this desktop session."
-                        color: lockScreen.mutedTextColor
-                        font.family: lockScreen.textFamily
-                        font.pixelSize: Tokens.textSmall
-                        horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.WordWrap
-                    }
-
-                    Rectangle {
-                        width: parent.width
-                        height: Tokens.controlLarge
-                        radius: Tokens.radiusRow
-                        color: Qt.rgba(lockScreen.accentTintColor.r, lockScreen.accentTintColor.g, lockScreen.accentTintColor.b, unlockMouse.containsMouse ? 0.28 : 0.18)
-                        border.color: lockScreen.accentColor
-                        border.width: Tokens.borderThin
-
-                        Behavior on color {
-                            ColorAnimation {
-                                duration: Tokens.durFast
-                            }
-                        }
-
-                        Row {
-                            anchors.centerIn: parent
-                            spacing: Tokens.space1
-
-                            SvgIcon {
-                                iconName: "lock"
-                                iconSize: Tokens.iconSmall
-                                iconColor: lockScreen.accentColor
-                            }
-
-                            Text {
-                                text: "Unlock"
-                                color: lockScreen.accentColor
-                                font.family: lockScreen.textFamily
-                                font.pixelSize: Tokens.textBody
-                                font.weight: Tokens.weightEmphasis
-                            }
-                        }
-
-                        MouseArea {
-                            id: unlockMouse
-
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: lockScreen.requestUnlockForm()
-                        }
-                    }
-                }
-
-                Column {
-                    id: passwordColumn
-
-                    anchors.top: parent.top
-                    anchors.topMargin: Tokens.padPanel
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: parent.width - Tokens.padPanel * 2
-                    spacing: Tokens.space2
-                    visible: lockScreen.lockState === "locked-password" || lockScreen.lockState === "authenticating"
-
-                    Avatar {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        accentColor: lockScreen.accentColor
-                        accentTintColor: lockScreen.accentTintColor
-                        username: lockScreen.username
-                        fontFamily: lockScreen.titleFamily
-                    }
-
-                    Row {
-                        id: passwordLabelRow
-
-                        width: parent.width
-                        spacing: Tokens.space1
-
-                        SvgIcon {
-                            id: passwordLabelIcon
-
-                            iconName: "lock"
-                            iconSize: Tokens.iconSmall
-                            iconColor: lockScreen.mutedTextColor
-                            anchors.verticalCenter: parent.verticalCenter
-                            // Hidden (not faded) during errors, matching the no-exit-fade
-                            // convention: the error message fully replaces icon + username.
-                            visible: lockScreen.errorMessage.length === 0
-                        }
-
-                        Text {
-                            width: passwordLabelRow.width - (passwordLabelIcon.visible ? passwordLabelIcon.width + passwordLabelRow.spacing : 0)
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: lockScreen.errorMessage.length > 0
-                                ? lockScreen.errorMessage
-                                : (lockScreen.username.length > 0 ? "Password for " + lockScreen.username : "Password")
-                            color: lockScreen.errorMessage.length > 0 ? lockScreen.warningColor : lockScreen.mutedTextColor
-                            font.family: lockScreen.textFamily
-                            font.pixelSize: Tokens.textCaption
-                            font.weight: Tokens.weightBody
-
-                            Behavior on color {
-                                ColorAnimation {
-                                    duration: Tokens.durFast
-                                }
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        width: parent.width
-                        height: Tokens.controlMedium
-                        radius: Tokens.radiusTile
-                        color: lockScreen.softBorderColor
-                        border.color: passwordField.activeFocus ? lockScreen.accentColor : lockScreen.softBorderColor
-                        border.width: Tokens.borderThin
-
-                        TextInput {
-                            id: passwordField
-
-                            anchors.fill: parent
-                            anchors.leftMargin: Tokens.padRow
-                            anchors.rightMargin: Tokens.padRow
-                            verticalAlignment: TextInput.AlignVCenter
-                            echoMode: TextInput.Password
-                            color: lockScreen.textColor
-                            selectionColor: lockScreen.accentColor
-                            selectedTextColor: lockScreen.textColor
-                            font.family: lockScreen.textFamily
-                            font.pixelSize: Tokens.textBody
-                            clip: true
-                            selectByMouse: true
-                            enabled: lockScreen.lockState === "locked-password"
-                            focus: lockScreen.lockState === "locked-password"
-                            onTextChanged: lockScreen.idleTimerRestart()
-                            onAccepted: lockScreen.submitPassword(text)
-                            onActiveFocusChanged: lockScreen.englishInputFocusChanged(activeFocus)
-                            Keys.onEscapePressed: lockScreen.cancelPasswordForm()
-
-                            // Clear on every (re-)entry into locked-password, which
-                            // covers both the initial welcome->password transition
-                            // and returning here after a failed PAM attempt.
-                            Connections {
-                                target: lockScreen
-                                function onLockStateChanged() {
-                                    if (lockScreen.lockState === "locked-password")
-                                        passwordField.text = "";
-                                }
-                            }
-
-                            Text {
-                                anchors.fill: parent
-                                text: "Password"
-                                color: lockScreen.mutedTextColor
-                                font.family: lockScreen.textFamily
-                                font.pixelSize: Tokens.textBody
-                                verticalAlignment: Text.AlignVCenter
-                                opacity: parent.text.length === 0 ? 0.58 : 0
-                                visible: opacity > 0
-                            }
-                        }
-                    }
-
-                    Row {
-                        width: parent.width
-                        height: Tokens.controlMedium
-                        spacing: Tokens.space2
-
-                        Rectangle {
-                            width: (parent.width - parent.spacing) / 2
-                            height: parent.height
-                            radius: Tokens.radiusRow
-                            color: cancelMouse.containsMouse ? lockScreen.softBorderColor : "transparent"
-                            border.color: lockScreen.softBorderColor
-                            border.width: Tokens.borderThin
-
-                            Behavior on color {
-                                ColorAnimation {
-                                    duration: Tokens.durFast
-                                }
-                            }
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: "Cancel"
-                                color: lockScreen.textColor
-                                font.family: lockScreen.textFamily
-                                font.pixelSize: Tokens.textBody
-                                font.weight: Tokens.weightEmphasis
-                            }
-
-                            MouseArea {
-                                id: cancelMouse
-
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: lockScreen.cancelPasswordForm()
-                            }
-                        }
-
-                        Rectangle {
-                            width: (parent.width - parent.spacing) / 2
-                            height: parent.height
-                            radius: Tokens.radiusRow
-                            color: Qt.rgba(lockScreen.accentTintColor.r, lockScreen.accentTintColor.g, lockScreen.accentTintColor.b, unlockSubmitMouse.containsMouse ? 0.28 : 0.18)
-                            border.color: lockScreen.accentColor
-                            border.width: Tokens.borderThin
-
-                            Behavior on color {
-                                ColorAnimation {
-                                    duration: Tokens.durFast
-                                }
-                            }
-
-                            Row {
-                                anchors.centerIn: parent
-                                spacing: Tokens.space1
-
-                                // Only real motion in the whole authenticating
-                                // state otherwise - the PAM round trip is a
-                                // couple hundred ms of an otherwise frozen
-                                // screen without this.
-                                SvgIcon {
-                                    iconName: "refresh-cw"
-                                    iconSize: Tokens.iconSmall
-                                    iconColor: lockScreen.accentColor
-                                    visible: lockScreen.lockState === "authenticating"
-
-                                    RotationAnimation on rotation {
-                                        running: lockScreen.lockState === "authenticating"
-                                        loops: Animation.Infinite
-                                        from: 0
-                                        to: 360
-                                        duration: 900
-                                    }
-                                }
-
-                                Text {
-                                    text: lockScreen.lockState === "authenticating" ? "Unlocking" : "Unlock →"
-                                    color: lockScreen.accentColor
-                                    font.family: lockScreen.textFamily
-                                    font.pixelSize: Tokens.textBody
-                                    font.weight: Tokens.weightEmphasis
-                                }
-                            }
-
-                            MouseArea {
-                                id: unlockSubmitMouse
-
-                                anchors.fill: parent
-                                enabled: lockScreen.lockState === "locked-password"
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: lockScreen.submitPassword(passwordField.text)
-                            }
-                        }
-                    }
-                }
+                lock: lockScreen
+                // Single-screen short-circuit MUST avoid reading lockSurface.screen:
+                // lock-surface properties have caused native crashes here.
+                // When in doubt every surface shows the card; two cards beat zero.
+                isPrimarySurface: Quickshell.screens.length <= 1 || !lockScreen.primaryScreenPresent || screenName === "" || screenName === lockScreen.primaryScreenName
+                screenName: Quickshell.screens.length <= 1 ? "" : (lockSurface.screen ? lockSurface.screen.name : "")
             }
         }
     }
@@ -1060,6 +669,8 @@ Scope {
     // the top-of-file note. Routing through a lockScreen-level function
     // works because lockScreen's own id IS reachable there.
     function idleTimerRestart() {
-        idleTimer.restart();
+        idleRestartedAt = Date.now();
+        if (lockState === "locked-password")
+            idleTimer.restart();
     }
 }

@@ -5,6 +5,9 @@ Item {
 
     property bool active: false
     property string iconName: ""
+    property string labelText: ""
+    property string labelFamily: tooltipTextFamily
+    property int labelSize: Tokens.textCaption
     property int iconSize: Tokens.iconSmall
     property real slotWidth: 20
     property real iconOpacity: 0.9
@@ -20,7 +23,7 @@ Item {
     property color tooltipTextColor: "#F4FAEE"
     property string tooltipTextFamily: "SF Pro Text"
 
-    width: spaceReserved ? slotWidth : 0
+    width: spaceReserved ? slotWidth + (labelText.length > 0 ? Tokens.space1 + statusLabel.implicitWidth : 0) : 0
     height: Tokens.controlSmall
     visible: spaceReserved || iconVisual.opacity > 0.001
 
@@ -50,12 +53,12 @@ Item {
             show();
     }
 
-    Item {
+    Row {
         id: iconVisual
 
         anchors.centerIn: parent
-        width: statusIcon.iconSize
-        height: statusIcon.iconSize
+        height: Math.max(statusIcon.iconSize, statusLabel.visible ? statusLabel.implicitHeight : 0)
+        spacing: Tokens.space1
         opacity: 0
 
         transform: Translate {
@@ -64,10 +67,22 @@ Item {
         }
 
         SvgIcon {
-            anchors.centerIn: parent
             iconName: statusIcon.iconName
             iconSize: statusIcon.iconSize
             iconColor: statusIcon.iconColor
+        }
+
+        Text {
+            id: statusLabel
+
+            anchors.verticalCenter: parent.verticalCenter
+            visible: statusIcon.labelText.length > 0
+            text: statusIcon.labelText
+            color: statusIcon.iconColor
+            font.family: statusIcon.labelFamily
+            font.pixelSize: statusIcon.labelSize
+            font.weight: Tokens.weightEmphasis
+            font.features: { "tnum": 1 }
         }
     }
 
