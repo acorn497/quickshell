@@ -909,7 +909,7 @@ PanelWindow {
                 return;
             try {
                 const entries = JSON.parse(pluginDetectStdout.text);
-                camera.pluginAvailable = Array.isArray(entries) && entries.some(entry => entry && entry.name === "qscamera");
+                camera.pluginAvailable = Array.isArray(entries) && entries.some(entry => entry && entry.name === "qscamera" && !String(entry.description || "").startsWith("DISABLED"));
             } catch (error) {
                 camera.pluginAvailable = false;
             }
