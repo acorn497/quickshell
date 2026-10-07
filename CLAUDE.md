@@ -42,7 +42,7 @@
 
 1. **세션 잠금을 프로그램적으로 트리거하지 말 것** (`lock-screen` 디스패치 등). 사용자의 실제 세션이 잠긴다. 잠금 라이브 테스트는 항상 사용자 몫.
 2. `WlSessionLockSurface.visible`을 읽거나 구독(바인딩/Connections/폴링)하면 **quickshell 자체가 세그폴트** (coredumpctl로 확인됨). `Image.status` 등 다른 프로퍼티 구독은 안전.
-3. 잠금 해제는 `sessionLock.locked = false`만 사용. `.unlock()` 호출은 런타임 "not a function" 에러.
+3. 잠금 해제는 `finishUnlock()`의 `lockPersistence.lockHeld = false`만 사용(`sessionLock.locked` 바인딩 유지). `.unlock()` 호출은 런타임 "not a function" 에러.
 4. `LockScreen.qml`의 루트는 `Scope`이며 `WlSessionLock`의 직계 자식 id는 `WlSessionLockSurface` 내부에서 접근 불가 — 구조를 재편하지 말 것 (파일 상단 주석 참조).
 5. **`quickshell:power-launchpad` / `power-confirmation`을 디스패치하지 말 것** (2026-09-01, 실제로 사용자 세션이 잠김). PowerLaunchpad는 열릴 때 `selectedPowerIndex`가 0으로 리셋되고 `powerItems[0]`은 `requiresConfirmation: false`인 **Lock**이다. `Keys.onPressed`가 Enter/Return/**Space**로 선택 항목을 즉시 실행하고, 숫자 1~5도 바로 실행하며(1=Lock, 2=Sleep — 둘 다 확인 없음), 마우스 `onEntered`가 선택을 바꾼다. 포커스 그랩 때문에 사용자의 무심한 키 한 번이 그대로 잠금/절전으로 간다. **파워 메뉴 검증은 코드 리뷰로만.**
 
@@ -140,8 +140,13 @@
 - 그래서 `look-and-feel.lua`의 `col.active_border`/`inactive_border`는 **폴백일 뿐**이고 `hyprctl getoption` 값이 파일과 다른 게 정상이다 (해당 파일에 주석으로 명시됨).
 
 ### 잠금화면 (LockScreen.qml)
-- 커튼 전환: grim 스냅샷(→ `XDG_RUNTIME_DIR`, 잠금 해제 시 삭제)이 커튼 하단에 지오메트리 바인딩으로 종속. 애니메이션할 Item에 `anchors.fill`을 쓰면 y가 무시된다 — 명시적 width/height 사용.
-- 잠금은 grim 종료 후 `engageLock()`(멱등, 1초 폴백 타이머), 해제는 retract 애니메이션 `onFinished` → `finishUnlock()`(멱등, 1.6초 백스톱 타이머). **월클럭 타이머와 애니메이션을 경주시키지 말 것** — 완료 시그널로 구동한다.
+- **라이브 전환(P3, 2026-10-07)**: `WorkspaceCamera.pluginAvailable` 검출을 공유한다(`DISABLED` 제외). `shortcut` / `power-menu`만 잠금 전에 `quickshell-lock-curtain` 레이어(Overlay, Exclusive 입력)를 매핑하고, 벽지 준비 + 최소 32ms 또는 최대 120ms 뒤 `slide_lock(720 * motionScale)`을 보낸다. `locking` ACK 150ms, `covered` → 이미 덮인 잠금 서피스 생성 → `WlSessionLock.secure`에서 레이어 unmap / `slide_end`. 카드·시계는 다음 tick에 페이드인한다. `LockBackdrop.qml`은 두 커튼의 벽지 / FastBlur(64) / `#40000000`을 공유하며 레이어는 기존 정지 배경까지 포함해 불투명하다.
+- 라이브 잠금 실패 / 무응답은 레이어를 내리고 기존 grim 경로로 돌아간다. **1초 `lockEngageSafetyTimer`는 engage 시작 때 켜고 폴백에서 연장하지 않는다.** 슬라이드 도중 lid 요청이 들어와도 바로 grim 경로로 전환한다. `lid` / 절전 / 알 수 없는 사유는 처음부터 기존 경로이며 `lock-suspend` 배선은 그대로다.
+- 라이브 해제: 인증 성공 후 기존 500ms beat → 잠긴 상태에서 `slide_unlock(duration)`으로 잠금 이미지를 플러그인 자체 FB에 복사·arm → `armed`에서 `finishUnlock()` → 첫 해제 프레임 p=1부터 컴포지터가 실제 화면을 올린다. 실패 / 150ms 무응답은 기존 `retractAnim`으로 복귀하고, **인증 성공 시 시작하는 1.6초 `unlockTimer`를 유지**한다. 프리뷰는 라이브 API를 사용하지 않는다.
+- 플러그인은 잠금 중 데스크톱을 합성하지 않는다. lock 이벤트는 잠금 방향 슬라이드를 종료하며, unlock arm/covered 홀드는 2초에 자동 해제한다. `qsslide` 이벤트는 카메라 이벤트와 별개이며 `Hyprland.rawEvent`의 `event.name` / `event.data`로 읽는다. 새 빌드는 사용자 재로드 전까지 현재 컴포지터에 적용되지 않는다. **검증 중 hyprctl·잠금·파워 UI 디스패치를 실행하지 않는다.**
+- 리로드 복구: 이미 held인 잠금은 기존처럼 재인증을 요구하고 커튼을 덮은 채 복구한다. 프리락 중 리로드는 `lockPending`을 복원해 즉시 잠근다. 플러그인 검출이 늦게 도착해도 이전 unlock arm은 `slide_end`로 정리한다. `WlSessionLockSurface.visible` 구독 금지, 해제는 `finishUnlock()`의 `lockPersistence.lockHeld = false` 한 곳뿐이다.
+- 폴백/프리뷰 커튼 전환: grim 스냅샷(→ `XDG_RUNTIME_DIR`, 잠금 해제 시 삭제)이 커튼 하단에 지오메트리 바인딩으로 종속. 애니메이션할 Item에 `anchors.fill`을 쓰면 y가 무시된다 — 명시적 width/height 사용.
+- 폴백 잠금은 grim 종료 후 `engageLock()`(멱등, 1초 폴백 타이머), 해제는 retract 애니메이션 `onFinished` → `finishUnlock()`(멱등, 1.6초 백스톱 타이머). **월클럭 타이머와 애니메이션을 경주시키지 말 것** — 완료 시그널로 구동한다.
 - 인증은 PamContext(config "hyprlock"), 응답은 `onPamMessage`에서만 `respond()` (공식 예제 패턴), 8초 PAM 타임아웃 안전장치 있음.
 - 잠금 UI는 `LockSurfaceContent.qml`에 있고 컨트롤러 객체(`lock`) 하나만 받는다(계약은 파일 상단 주석). 실제 잠금은 `LockScreen`, 프리뷰는 `LockPreview`(가짜 PAM: `fail` 입력 시 실패, 그 외 성공)가 컨트롤러다.
 - 프리뷰 상단 칩(Slow auth / Max tries / Low battery / Charging / Fake track / Slow motion)으로 재현하기 어려운 상태를 띄운다. `motionScale`은 시각 애니메이션에만 곱하고 로직 타이머(idle·PAM 타임아웃)에는 곱하지 않는다.

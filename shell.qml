@@ -1903,6 +1903,7 @@ Scope {
 
     LockScreen {
         id: lockScreen
+        pluginAvailable: workspaceCamera.pluginAvailable
 
         backgroundColor: theme.backgroundLevelAColor
         borderColor: theme.borderColor

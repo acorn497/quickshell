@@ -21,6 +21,17 @@ inline double ease(double progress) noexcept {
     return t < 0.5 ? 4.0 * t * t * t : 1.0 - std::pow(-2.0 * t + 2.0, 3.0) * 0.5;
 }
 
+struct SlideGeometry {
+    Transform desktop;
+    double curtainY;
+};
+
+inline SlideGeometry slideGeometry(double progress, double width, double height) noexcept {
+    const double p = std::isfinite(progress) ? std::clamp(progress, 0.0, 1.0) : 1.0;
+    const double scale = 0.96 + 0.04 * (1.0 - p);
+    return {{scale, width * (1.0 - scale) * 0.5, p * height + height * (1.0 - scale) * 0.5}, (p - 1.0) * height};
+}
+
 struct Animation {
     Transform from, target, current;
     double startMs = 0.0;

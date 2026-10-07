@@ -12,6 +12,9 @@ import Qt5Compat.GraphicalEffects
 // accentColor, accentTintColor, warningColor, textFamily, titleFamily;
 // batteryPercentage, batteryPresent, batteryCharging; mediaPlayer (MPRIS-compatible),
 // motionScale (visual durations only; logic deadlines remain in real time).
+// fadeCoveredEntry (covered entry UI fades on the next tick); requestLiveUnlock()
+// returns true while the compositor unlock handshake owns the transition;
+// unlockRetractRequested() signals all surfaces to run the original retract.
 // Functions: requestUnlockForm(), cancelPasswordForm(), submitPassword(text),
 // finishUnlock(), idleTimerRestart(), dismissWelcome(), setPrimaryScreen(name).
 // Signals: englishInputFocusChanged(bool focused), authFailed() (once per failure).
@@ -303,6 +306,13 @@ Item {
     // maxFallbackTimer guarantees the lock UI never hangs even if
     // grim fails or the wallpaper file is missing/corrupt.
     property bool revealFired: false
+    property bool coveredElementsReady: false
+    readonly property bool elementsRevealed: lock.curtainRevealed
+        && (!lock.fadeCoveredEntry || coveredElementsReady)
+    Component.onCompleted: {
+        if (lock.fadeCoveredEntry)
+            Qt.callLater(function() { surfaceContent.coveredElementsReady = true; });
+    }
 
     function tryReveal() {
         if (revealFired)
@@ -319,7 +329,7 @@ Item {
             return img.source.toString().length === 0 || img.status === Image.Ready || img.status === Image.Error;
         }
 
-        const readyNow = minDelayTimer.elapsed && settled(wallpaperSource) && settled(desktopSnapshot);
+        const readyNow = minDelayTimer.elapsed && settled(curtainBackdrop.image) && settled(desktopSnapshot);
         if (!readyNow && !maxFallbackTimer.elapsed)
             return;
 
@@ -359,7 +369,7 @@ Item {
 
     FastBlur {
         anchors.fill: parent
-        source: wallpaperSource
+        source: curtainBackdrop.image
         radius: 64
     }
     Rectangle {
@@ -385,32 +395,11 @@ Item {
         height: parent.height
         clip: true
 
-        Image {
-            id: wallpaperSource
-
+        LockBackdrop {
+            id: curtainBackdrop
             anchors.fill: parent
-            source: lock.lastWallpaperPath.length > 0 ? "file://" + lock.lastWallpaperPath : ""
-            fillMode: Image.PreserveAspectCrop
-            asynchronous: true
-            visible: false
-            // Wallpapers can be huge (e.g. 8000x4500) — decoding at
-            // full resolution just to blur it away was slow enough
-            // that the reveal animation finished before any image
-            // content ever appeared. Cap decode size to the surface.
-            sourceSize.width: curtain.width
-            sourceSize.height: curtain.height
-            onStatusChanged: surfaceContent.tryReveal()
-        }
-
-        FastBlur {
-            anchors.fill: wallpaperSource
-            source: wallpaperSource
-            radius: 64
-        }
-
-        Rectangle {
-            anchors.fill: parent
-            color: "#40000000"
+            wallpaperPath: lock.lastWallpaperPath
+            onReadyChanged: surfaceContent.tryReveal()
         }
 
         // Fresh locks start offscreen; restored surfaces start fully
@@ -466,17 +455,25 @@ Item {
             if (lock.lockState !== "unlocking")
                 return;
 
-            console.log("[LockScreen] starting curtain retract");
-            lock.curtainRevealed = false;
-            // A Behavior and a direct Animation targeting the same
-            // property fight each other, so disarm the entry
-            // Behavior before driving y explicitly. If the entry
-            // slide is still mid-flight, retractAnim just starts
-            // from whatever y it's currently at — no special-casing
-            // needed.
-            curtain.armed = false;
-            retractAnim.start();
+            if (lock.requestLiveUnlock())
+                return;
+            surfaceContent.startRetract();
         }
+    }
+
+    function startRetract() {
+        if (lock.lockState !== "unlocking" || retractAnim.running)
+            return;
+        console.log("[LockScreen] starting curtain retract");
+        lock.curtainRevealed = false;
+        // A Behavior and a direct Animation targeting the same
+        // property fight each other, so disarm the entry
+        // Behavior before driving y explicitly. If the entry
+        // slide is still mid-flight, retractAnim just starts
+        // from whatever y it's currently at — no special-casing
+        // needed.
+        curtain.armed = false;
+        retractAnim.start();
     }
 
     // Reverse of the entry slide, on successful auth. Connections on the
@@ -484,6 +481,7 @@ Item {
     // specifically WlSessionLockSurface.visible that segfaults.
     Connections {
         target: lock
+        function onUnlockRetractRequested() { surfaceContent.startRetract(); }
         function onLockStateChanged() {
             if (lock.lockState !== "unlocking")
                 return;
@@ -578,7 +576,7 @@ Item {
         anchors.margins: Tokens.space6
         spacing: Tokens.space1
         transform: Translate { y: lock.lockState === "unlocking" ? curtain.y : 0 }
-        opacity: lock.lockState === "unlocking" || lock.curtainRevealed ? 1 : 0
+        opacity: lock.lockState === "unlocking" || surfaceContent.elementsRevealed ? 1 : 0
 
         Behavior on opacity {
             enabled: lock.lockState !== "unlocking"
@@ -624,7 +622,7 @@ Item {
         anchors.margins: Tokens.space6
         anchors.verticalCenter: undefined
         transform: Translate { y: lock.lockState === "unlocking" ? curtain.y : 0 }
-        opacity: lock.lockState === "unlocking" || lock.curtainRevealed ? 1 : 0
+        opacity: lock.lockState === "unlocking" || surfaceContent.elementsRevealed ? 1 : 0
         percentage: lock.batteryPercentage
         present: lock.batteryPresent
         charging: lock.batteryCharging
@@ -655,9 +653,9 @@ Item {
         width: 380
         visible: surfaceContent.isPrimarySurface && hasTrack
         transform: Translate { y: lock.lockState === "unlocking" ? curtain.y : 0 }
-        opacity: lock.lockState === "unlocking" || lock.curtainRevealed ? 1 : 0
+        opacity: lock.lockState === "unlocking" || surfaceContent.elementsRevealed ? 1 : 0
         player: lock.mediaPlayer
-        active: lock.curtainRevealed || lock.lockState === "unlocking"
+        active: surfaceContent.elementsRevealed || lock.lockState === "unlocking"
         lyricsEnabled: true
         textColor: lock.textColor
         mutedTextColor: lock.mutedTextColor
@@ -687,7 +685,7 @@ Item {
             && lock.lockState !== "locked-password-faded" && lock.lockState !== "idle"
         readonly property bool showCountdown: showCancel && surfaceContent.finiteLockout
         transform: Translate { y: lock.lockState === "unlocking" ? curtain.y : 0 }
-        opacity: (lock.lockState === "unlocking" || (lock.curtainRevealed
+        opacity: (lock.lockState === "unlocking" || (surfaceContent.elementsRevealed
             && lock.lockState !== "locked-password-faded") ? 1 : 0)
             * (lock.lockState === "authenticating" ? Tokens.disabledControlOpacity : 1)
         enabled: opacity > 0.05 && lock.lockState !== "unlocking"
@@ -807,8 +805,8 @@ Item {
         color: lock.backgroundColor
         border.color: lock.borderColor
         border.width: Tokens.borderThick
-        opacity: lock.lockState === "unlocking" || (lock.curtainRevealed && lock.lockState !== "locked-password-faded") ? 1 : 0
-        scale: lock.lockState === "unlocking" || lock.curtainRevealed ? 1 : Tokens.scaleModalEnter
+        opacity: lock.lockState === "unlocking" || (surfaceContent.elementsRevealed && lock.lockState !== "locked-password-faded") ? 1 : 0
+        scale: lock.lockState === "unlocking" || surfaceContent.elementsRevealed ? 1 : Tokens.scaleModalEnter
         // Disabled while faded so clicks land on the background catcher
         // (just wakes the card) instead of hitting invisible buttons.
         enabled: opacity > 0.05

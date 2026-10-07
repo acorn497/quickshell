@@ -118,6 +118,7 @@ installed headers. It has no load, install or lock target.
 
 `make check` runs a standalone test of alignment, overview centring, edge
 culling, cubic easing, landing during opening, instant calls and reopen origins.
+It also checks slide endpoints, centre scaling, coverage geometry and clamping.
 It does not start or connect to a compositor.
 
 Hyprland's headers expand the entry-point macros to `pluginInit`, `pluginExit`
@@ -178,6 +179,69 @@ They return a dispatch error for invalid input. Example:
 ```sh
 hyprctl dispatch qscamera:open '2 210'
 ```
+
+## Live lock curtain slides
+
+The slide API shares the camera plugin but has its own `qsslide` socket2 event.
+The camera and slide are mutually exclusive. A successful slide call closes the
+camera; camera `open()` ends a slide. Only one focused monitor is controlled.
+No slide function initiates a session lock or releases one.
+
+| Lua function / matching `qscamera:` dispatcher | Behaviour |
+| --- | --- |
+| `slide_lock(durationMs)` | Requires an unlocked, supported focused output and a mapped buffered `quickshell-lock-curtain` layer there. Animate p=0→1; hold covered until session lock, `slide_end`, or a 2-second hold timeout. |
+| `slide_unlock(durationMs)` | Requires a locked output. Request a render-hook copy of its lock surface into a plugin-owned FB, then emit `armed`. Start p=1→0 only after the session unlocks. |
+| `slide_capture()` | Same copy-and-arm request with the default 720ms unlock duration. |
+| `slide_end()` | Stop immediately, free both slide FBs and restore native rendering. |
+
+Duration defaults to 720ms and must be an integer 0..60000. Dispatchers accept
+one optional duration for lock/unlock and no arguments for capture/end. Lua
+returns true for an accepted request; `armed` confirms the copy actually
+completed. Failed calls or frame validation emit `failed` with a short reason.
+Requests without a capture frame and armed copies without an unlock expire via
+an event-loop timer after 2 seconds. The timer does not depend on monitor frames.
+
+For logical monitor size W×H, `slideGeometry(p,W,H)` clamps p to [0,1], uses
+cubic in-out easing and computes:
+
+```text
+s = 0.96 + 0.04*(1-p)
+desktop = ((1-s)*W/2, p*H+(1-s)*H/2, s*W, s*H)
+curtain = (0, (p-1)*H, W, H)
+```
+
+Every unlocked frame captures the active monitor composition through the native
+workspace renderer into a full-resolution FB, including background/bottom,
+windows, top/overlay layers, layer popups and fadeouts. The layer hook always
+excludes `quickshell-lock-curtain` and `quickshell-workspace-strip`. The slide
+pass clears opaque black, draws the scaled live desktop, then the curtain.
+Lock slides use the layer's current texture and forward presentation/frame
+feedback to its surface tree and the captured clients once per output frame.
+
+Unlock capture renders only the current mapped session-lock surface into its
+own opaque FB through a full fake render, with feedback blocked. The client
+surface/texture references and capture pass are released before `armed`;
+subsequent unlock frames use only the copied FB. The first unlocked output frame
+keeps p=1; animation time starts after that frame, including zero-duration calls.
+
+Session-lock events immediately end any rendering slide, and every capture,
+workspace hook and draw checks the current lock state independently. Capture
+and armed states leave the native lock renderer alone and never render desktop
+content. Monitor removal, geometry/scale/DPMS changes, unavailable resources or
+caught failures end the slide. Full output damage and scanout blocking apply
+only while composing an unlocked slide; normal rendering is restored on end.
+
+```text
+qsslide>>state,p,monitorName[,reason]
+```
+
+States: `locking`, `covered`, `armed`, `unlocking`, `done`, `failed`. Events are
+transition notifications, separate from camera transforms. `done` is emitted on
+completion or termination. IPC is best-effort; QML must retain independent lock
+and unlock deadlines. This build has not been loaded or exercised against a
+real lock; the user must reload it and perform visual verification themselves.
+A fatal native/GPU crash can terminate the compositor and cannot be recovered
+by a QML timer.
 
 ## Configuration
 

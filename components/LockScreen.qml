@@ -32,6 +32,7 @@ Scope {
         reloadableId: "quickshell-session-lock-state"
 
         property bool lockHeld: false
+        property bool lockPending: false
         property real lockedAt: 0
         property int failedAttempts: 0
         property real lockoutUntil: 0
@@ -310,9 +311,218 @@ Scope {
     // unlockTimer backstop can both reach it).
     property bool lockReleasedThisCycle: false
 
+    property bool pluginAvailable: false
+    property bool restoredLockNeedsSlideEnd: false
+    onPluginAvailableChanged: {
+        if (pluginAvailable && restoredLockNeedsSlideEnd) {
+            restoredLockNeedsSlideEnd = false;
+            endLiveSlide();
+        }
+    }
+    property bool fadeCoveredEntry: false
+    property bool curtainBackdropReady: false
+    property string slidePhase: "idle"
+    property string slideMonitorName: ""
+    property bool unlockSlideAttempted: false
+    property bool unlockSlidePending: false
+    property bool unlockSlideFallback: false
+    signal unlockRetractRequested()
+
+    readonly property bool preLockSlide: slidePhase === "preparing" || slidePhase === "await-locking"
+        || slidePhase === "locking" || slidePhase === "holding"
+    readonly property var curtainScreen: {
+        const screens = Quickshell.screens;
+        for (let i = 0; i < screens.length; i++) {
+            if (screens[i].name === primaryScreenName)
+                return screens[i];
+        }
+        return screens.length > 0 ? screens[0] : null;
+    }
+
+    function interactiveReason(reason) {
+        // Unknown/idle/suspend reasons always take the existing immediate path.
+        return reason === "shortcut" || reason === "power-menu";
+    }
+
+    function sendSlideCommand(name) {
+        console.log("[LockScreen] command " + name + " phase=" + slidePhase);
+        slideCommandProcess.exec(["hyprctl", "eval", "hl.plugin.qscamera." + name
+            + "(" + Math.round(720 * motionScale) + ")"]);
+    }
+
+    function endLiveSlide() {
+        if (slideCommandProcess.running)
+            slideCommandProcess.running = false;
+        if (slideEndProcess.running)
+            slideEndProcess.running = false;
+        slideEndProcess.exec(["hyprctl", "eval", "hl.plugin.qscamera.slide_end()"]);
+    }
+
+    function startLockSlide() {
+        if (slidePhase !== "preparing" || lockEngagedThisCycle
+            || (!curtainMapTimer.elapsed && !curtainReadyTimer.elapsed))
+            return;
+        curtainReadyTimer.stop();
+        curtainMapTimer.stop();
+        slidePhase = "await-locking";
+        slideAckTimer.restart();
+        sendSlideCommand("slide_lock");
+    }
+
+    function fallbackLockSlide(reason) {
+        if (!preLockSlide || lockEngagedThisCycle)
+            return;
+        console.log("[LockScreen] slide lock fallback: " + reason);
+        curtainReadyTimer.stop();
+        curtainMapTimer.stop();
+        slideAckTimer.stop();
+        slidePhase = "idle";
+        fadeCoveredEntry = false;
+        endLiveSlide();
+        // Keep the original engage deadline; a fallback must never buy time.
+        beginSnapshot();
+    }
+
+    function requestLiveUnlock() {
+        if (unlockSlideAttempted)
+            return !unlockSlideFallback;
+        if (!pluginAvailable || lockState !== "unlocking")
+            return false;
+        unlockSlideAttempted = true;
+        unlockSlidePending = true;
+        const monitor = Hyprland.focusedMonitor;
+        slideMonitorName = monitor ? monitor.name : primaryScreenName;
+        slidePhase = "await-armed";
+        slideAckTimer.restart();
+        sendSlideCommand("slide_unlock");
+        return true;
+    }
+
+    function fallbackUnlockSlide(reason) {
+        if (!unlockSlidePending || lockState !== "unlocking")
+            return;
+        console.log("[LockScreen] slide unlock fallback: " + reason);
+        unlockSlidePending = false;
+        unlockSlideFallback = true;
+        slidePhase = "idle";
+        slideAckTimer.stop();
+        endLiveSlide();
+        unlockRetractRequested();
+    }
+
+    function handleSlideEvent(event) {
+        if (!event || event.name !== "qsslide")
+            return;
+        const fields = String(event.data || "").split(",");
+        if (fields.length < 3 || !Number.isFinite(Number(fields[1])))
+            return;
+        const state = fields[0];
+        if (fields[2] !== "" && slideMonitorName !== "" && fields[2] !== slideMonitorName)
+            return;
+        console.log("[LockScreen] qsslide " + fields.join(",") + " phase=" + slidePhase);
+        if (state === "failed") {
+            if (unlockSlidePending)
+                fallbackUnlockSlide(fields[3] || "failed");
+            else
+                fallbackLockSlide(fields[3] || "failed");
+        } else if (state === "locking" && slidePhase === "await-locking") {
+            slideAckTimer.stop();
+            slidePhase = "locking";
+        } else if (state === "covered" && (slidePhase === "locking" || slidePhase === "await-locking")) {
+            slideAckTimer.stop();
+            curtainRevealed = true;
+            fadeCoveredEntry = true;
+            engageLock();
+        } else if (state === "armed" && unlockSlidePending && lockState === "unlocking") {
+            slideAckTimer.stop();
+            unlockSlidePending = false;
+            slidePhase = "unlocking";
+            finishUnlock();
+        } else if (state === "done") {
+            if (slidePhase === "locking")
+                fallbackLockSlide("ended-before-covered");
+            else if (unlockSlidePending)
+                fallbackUnlockSlide("ended-before-armed");
+            else if (slidePhase === "unlocking")
+                slidePhase = "idle";
+        }
+    }
+
+    Timer {
+        id: curtainMapTimer
+        property bool elapsed: false
+        interval: 32
+        onTriggered: {
+            elapsed = true;
+            if (lockScreen.curtainBackdropReady)
+                lockScreen.startLockSlide();
+        }
+    }
+    Timer {
+        id: curtainReadyTimer
+        property bool elapsed: false
+        interval: 120
+        onTriggered: {
+            elapsed = true;
+            console.log("[LockScreen] curtain ready deadline");
+            lockScreen.startLockSlide();
+        }
+    }
+    Timer {
+        id: slideAckTimer
+        interval: 150
+        onTriggered: {
+            if (lockScreen.unlockSlidePending)
+                lockScreen.fallbackUnlockSlide("armed-timeout");
+            else
+                lockScreen.fallbackLockSlide("locking-timeout");
+        }
+    }
+    Process { id: slideCommandProcess }
+    Process { id: slideEndProcess }
+    Connections {
+        target: Hyprland
+        function onRawEvent(event) { lockScreen.handleSlideEvent(event); }
+    }
+    LazyLoader {
+        active: lockScreen.preLockSlide
+        LockCurtainLayer {
+            id: preLockCurtain
+            screen: lockScreen.curtainScreen
+            wallpaperPath: lockScreen.lastWallpaperPath
+            // Give the mapped surface a tick to commit a buffer even on a cache hit.
+            onBackdropReadyChanged: {
+                lockScreen.curtainBackdropReady = preLockCurtain.backdropReady;
+                if (preLockCurtain.backdropReady)
+                    Qt.callLater(lockScreen.startLockSlide);
+            }
+            Component.onCompleted: {
+                lockScreen.curtainBackdropReady = preLockCurtain.backdropReady;
+                if (preLockCurtain.backdropReady)
+                    Qt.callLater(lockScreen.startLockSlide);
+            }
+        }
+    }
+
     function restoreLockState() {
+        // A reload during the pre-lock interval must also fail closed.
+        if (lockPersistence.lockPending) {
+            lockPersistence.lockHeld = true;
+            lockPersistence.lockPending = false;
+        }
         if (!lockPersistence.lockHeld)
             return;
+
+        console.log("[LockScreen] restore held lock");
+        curtainReadyTimer.stop();
+        curtainMapTimer.stop();
+        slideAckTimer.stop();
+        slidePhase = "idle";
+        fadeCoveredEntry = false;
+        // An old unlock arm must not survive fresh authentication on reload.
+        restoredLockNeedsSlideEnd = !pluginAvailable;
+        if (pluginAvailable)
+            endLiveSlide();
 
         // A PAM conversation/password and an authenticated unlock animation
         // belong to the old generation. Require fresh authentication, even
@@ -336,9 +546,16 @@ Scope {
     function engage(reason) {
         idleTimer.stop();
         console.log("[LockScreen] engage() lockState=" + lockState);
-        if (lockState !== "idle")
+        if (lockState !== "idle") {
+            if (!interactiveReason(reason) && preLockSlide && !lockEngagedThisCycle) {
+                lockReason = reason || "shortcut";
+                fallbackLockSlide("immediate-lock-reason");
+            }
             return;
+        }
 
+        // The deadline includes surface preparation, IPC and animation.
+        lockEngageSafetyTimer.restart();
         authAttemptPending = false;
         failedAttempts = 0;
         lockReason = reason || "shortcut";
@@ -349,12 +566,32 @@ Scope {
         curtainRevealed = false;
         lockEngagedThisCycle = false;
         lockReleasedThisCycle = false;
+        fadeCoveredEntry = false;
+        unlockSlideAttempted = unlockSlidePending = unlockSlideFallback = false;
+        slidePhase = "idle";
         // A previous lock cycle may have ended (unlockTimer) without ever
         // clearing its file if the app quit mid-lock, or a stale path could
         // still be sitting here from a race — belt-and-suspenders cleanup
         // before we overwrite the property with a fresh one below.
         cleanupSnapshot(desktopSnapshotPath);
         desktopSnapshotPath = "";
+        lockState = "locked-welcome";
+        if (pluginAvailable && interactiveReason(lockReason) && curtainScreen) {
+            lockPersistence.lockPending = true;
+            curtainBackdropReady = false;
+            curtainMapTimer.elapsed = false;
+            curtainReadyTimer.elapsed = false;
+            curtainMapTimer.restart();
+            console.log("[LockScreen] preparing live lock slide reason=" + lockReason);
+            slideMonitorName = primaryScreenName;
+            slidePhase = "preparing";
+            curtainReadyTimer.restart();
+        } else {
+            beginSnapshot();
+        }
+    }
+
+    function beginSnapshot() {
         // Captured before `locked` flips, while the real desktop is still
         // the thing being composited. A fresh timestamped path every time —
         // reusing one path would keep the same Image `source` string across
@@ -382,8 +619,6 @@ Scope {
         // flash between click and content. Deferring to onExited (with this
         // timer as a backstop) means the surface isn't shown at all until
         // there's something other than black to show on its first frame.
-        lockEngageSafetyTimer.restart();
-        lockState = "locked-welcome";
     }
 
     // Single idempotent path to actually engaging the Wayland session lock,
@@ -395,10 +630,21 @@ Scope {
             return;
 
         lockEngageSafetyTimer.stop();
+        curtainReadyTimer.stop();
+        curtainMapTimer.stop();
+        slideAckTimer.stop();
+        if (preLockSlide) {
+            console.log("[LockScreen] engaging covered lock phase=" + slidePhase);
+            curtainRevealed = true;
+            fadeCoveredEntry = true;
+            slidePhase = "holding";
+        }
         // Only engageLock()/finishUnlock() write the persisted target during
         // normal operation. Keep sessionLock's declarative binding intact.
         lockPersistence.lockHeld = true;
+        lockPersistence.lockPending = false;
         lockEngagedThisCycle = true;
+        console.log("[LockScreen] session lock requested");
     }
 
     // Single idempotent path to actually releasing the Wayland session lock,
@@ -413,6 +659,12 @@ Scope {
 
         const notifyFailures = lockState === "unlocking" && failedAttempts > 0;
         lockReleasedThisCycle = true;
+        slideAckTimer.stop();
+        if (unlockSlidePending) {
+            unlockSlidePending = false;
+            slidePhase = "idle";
+            endLiveSlide();
+        }
         unlockTimer.stop();
         lockEngageSafetyTimer.stop();
         idleTimer.stop();
@@ -517,7 +769,10 @@ Scope {
         id: lockEngageSafetyTimer
 
         interval: 1000
-        onTriggered: lockScreen.engageLock()
+        onTriggered: {
+            console.log("[LockScreen] lockEngageSafetyTimer backstop phase=" + lockScreen.slidePhase);
+            lockScreen.engageLock();
+        }
     }
 
     // Reused for every deletion — cleanupSnapshot() calls are never
@@ -640,6 +895,13 @@ Scope {
 
         reloadableId: "quickshell-session-lock"
         locked: lockPersistence.lockHeld
+        onSecureStateChanged: {
+            if (sessionLock.secure && lockScreen.slidePhase === "holding") {
+                console.log("[LockScreen] session lock secure; unmapping curtain layer");
+                lockScreen.slidePhase = "idle";
+                lockScreen.endLiveSlide();
+            }
+        }
 
         WlSessionLockSurface {
             id: lockSurface

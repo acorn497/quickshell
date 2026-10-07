@@ -9,6 +9,9 @@ Scope {
     property var source
     signal englishInputFocusChanged(bool focused)
     signal authFailed()
+    signal unlockRetractRequested()
+    readonly property bool fadeCoveredEntry: false
+    function requestLiveUnlock() { return false; }
 
     property int failedAttempts: 0
     property string lockReason: "preview"

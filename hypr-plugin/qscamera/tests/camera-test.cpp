@@ -24,6 +24,20 @@ int main() {
     assert(near(ease(0.5), 0.5));
     assert(near(ease(0.75), 0.9375));
     assert(ease(-1.0) == 0.0 && ease(2.0) == 1.0);
+    for (double p : {0.0, 0.0625, 0.5, 0.9375, 1.0}) {
+        const auto slide = slideGeometry(p, width, height);
+        const auto d = slide.desktop;
+        assert(near(d.tx + width * d.scale / 2, width / 2));
+        assert(near(d.ty + height * d.scale / 2, p * height + height / 2));
+        assert(near(slide.curtainY + height, p * height));
+        assert(d.ty >= slide.curtainY + height);
+        assert(d.scale >= 0.96 && d.scale <= 1.0);
+    }
+    const auto start = slideGeometry(-1, width, height);
+    const auto end = slideGeometry(2, width, height);
+    assert(start.desktop.scale == 1 && start.desktop.tx == 0 && start.desktop.ty == 0 && start.curtainY == -height);
+    assert(end.desktop.scale == 0.96 && end.desktop.ty >= height && end.curtainY == 0);
+    assert(slideGeometry(NAN, width, height).curtainY == 0);
     Animation animation;
     animation.current = aligned(2, width, gap);
     animation.retarget(overview(2, width, height, gap, 0.36), 210, 1000.0);
@@ -51,5 +65,5 @@ int main() {
     animation.retarget(overview(7, width, height, gap, 0.36), 200, 2000.0);
     assert(animation.current.scale == 1.0 && animation.current.tx == aligned(7, width, gap).tx);
     std::puts("PASS: alignment, centering, culling, easing, retargeting, instant "
-              "calls, reopen");
+              "calls, reopen, slide geometry");
 }
