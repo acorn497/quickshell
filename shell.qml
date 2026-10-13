@@ -157,9 +157,7 @@ Scope {
     }
 
     function closePowerUi() {
-        powerLaunchpad.cancelPendingPowerAction();
-        powerLaunchpad.closeLaunchpad();
-        powerConfirmation.closeConfirmation();
+        centerBar.closePowerMenu();
     }
 
     // Shared by the "lock-screen" GlobalShortcut and the lid-close
@@ -196,17 +194,12 @@ Scope {
         if (keep !== "workspace-camera" && workspaceCamera.open)
             workspaceCamera.closeToOriginal();
 
-        // "power" tears down only the confirmation dialog and leaves the
-        // launchpad itself standing, so that toggling the launchpad closed
-        // does not immediately reopen it.
-        if (keep === "power") {
-            if (powerLaunchpad.confirmationOpen || powerConfirmation.open)
-                closePowerUi();
-        } else if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open) {
-            closePowerUi();
-        }
+        if (keep !== "power" && centerBar.powerMenuOpen)
+            centerBar.closePowerMenu();
 
-        if (keep !== "control-center" && centerBar.controlCenterOpen)
+        // The power menu and the control center are two states of the same bar;
+        // CenterBar hands one over to the other itself, in a single resize.
+        if (keep !== "control-center" && keep !== "power" && centerBar.controlCenterOpen)
             centerBar.closeControlCenter();
     }
 
@@ -227,7 +220,7 @@ Scope {
 
     function togglePowerLaunchpad() {
         closeOverlaysExcept("power");
-        powerLaunchpad.toggle();
+        centerBar.togglePowerMenu();
     }
 
     function toggleClipboardTab() {
@@ -1407,7 +1400,7 @@ Scope {
     GlobalShortcut {
         appid: "quickshell"
         name: "power-launchpad"
-        description: "Toggle power launchpad"
+        description: "Toggle power menu"
         onPressed: root.togglePowerLaunchpad()
     }
 
@@ -1602,8 +1595,10 @@ Scope {
         // OnDemand only hands over the keyboard on a click, which is enough
         // for the Wi-Fi password field but leaves a shortcut-opened Launch
         // tab with a focused search field and no keys reaching it - so that
-        // tab alone takes the keyboard outright.
-        WlrLayershell.keyboardFocus: !centerBar.controlCenterOpen ? WlrKeyboardFocus.None
+        // tab alone takes the keyboard outright. The power strip also takes
+        // it exclusively because its selection and confirmation use keys.
+        WlrLayershell.keyboardFocus: centerBar.powerMenuOpen ? WlrKeyboardFocus.Exclusive
+            : !centerBar.controlCenterOpen ? WlrKeyboardFocus.None
             : centerBar.activeTab === "launch" ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
         color: "transparent"
         mask: Region {
@@ -1642,6 +1637,7 @@ Scope {
             textColor: theme.textColor
             mutedTextColor: theme.mutedTextColor
             accentColor: theme.accentColor
+            accentAltColor: theme.accentAltColor
             accentTintColor: theme.accentTintColor
             segmentColor: theme.segmentColor
             textFamily: theme.fontFamily
@@ -1688,6 +1684,11 @@ Scope {
             onWifiToggleRequested: ConnectivityService.toggleWifi()
             onBluetoothToggleRequested: BluetoothService.toggleRadio()
             onPowerRequested: root.togglePowerLaunchpad()
+            onPowerLockRequested: root.requestLock("power-menu")
+            onPowerSleepRequested: {
+                root.requestLock("sleep");
+                root.runAfterLock("suspend");
+            }
             onNotificationsRequested: {
                 root.closeOverlaysExcept("control-center");
                 centerBar.openControlCenterTab("notifications", "");
@@ -1698,13 +1699,44 @@ Scope {
                     settings.closeSettings();
                 if (workspaceCamera.open)
                     workspaceCamera.closeToOriginal();
-                if (powerLaunchpad.open || powerLaunchpad.confirmationOpen || powerConfirmation.open)
+                if (centerBar.powerMenuOpen)
                     root.closePowerUi();
 
                 centerBar.toggleControlCenter();
             }
         }
 
+        // The strip holds the keyboard exclusively, so a click anywhere else
+        // has to dismiss it - otherwise the pointer lands in a window that
+        // cannot be typed into. The grab cannot start with the menu, though:
+        // Hyprland clears one that arrives in the same turn as this layer's
+        // switch to exclusive keyboard (measured: cleared after 3ms, which
+        // closed the menu before it drew). It is armed once the surface
+        // really has the keyboard, and a beat after that.
+        readonly property bool powerMenuFocused: centerBar.powerMenuOpen && centerBar.Window.active
+        property bool powerGrabArmed: false
+
+        onPowerMenuFocusedChanged: {
+            if (powerMenuFocused) {
+                powerGrabTimer.restart();
+            } else {
+                powerGrabTimer.stop();
+                powerGrabArmed = false;
+            }
+        }
+
+        Timer {
+            id: powerGrabTimer
+
+            interval: 50
+            onTriggered: center.powerGrabArmed = true
+        }
+
+        HyprlandFocusGrab {
+            active: center.powerGrabArmed
+            windows: [center]
+            onCleared: centerBar.closePowerMenu()
+        }
     }
 
     Settings {
@@ -2082,61 +2114,6 @@ Scope {
         titleFamily: theme.titleFamily
         textSize: theme.textSize
         barRadius: theme.barRadius
-    }
-
-    PowerLaunchpad {
-        id: powerLaunchpad
-
-        anchorWindow: center
-        backgroundColor: theme.backgroundLevelAColor
-        backgroundColorAlt: theme.backgroundLevelBColor
-        borderColor: theme.borderColor
-        softBorderColor: theme.softBorderColor
-        textColor: theme.textColor
-        mutedTextColor: theme.mutedTextColor
-        accentColor: theme.accentColor
-        accentAltColor: theme.accentAltColor
-        secondaryAccentColor: theme.secondaryAccentColor
-        tertiaryAccentColor: theme.tertiaryAccentColor
-        cardColor: theme.cardColor
-        mutedCardColor: theme.mutedCardColor
-        activeFillColor: theme.activeFillColor
-        dangerColor: theme.warningColor
-        textFamily: theme.fontFamily
-        titleFamily: theme.titleFamily
-        textSize: theme.textSize
-        barRadius: theme.barRadius
-        onConfirmationRequested: function(item) {
-            powerConfirmation.showConfirmation(item);
-        }
-        onLockRequested: root.requestLock("power-menu")
-        onSleepRequested: {
-            root.requestLock("sleep");
-            root.runAfterLock("suspend");
-        }
-    }
-
-    PowerConfirmation {
-        id: powerConfirmation
-
-        screen: center.screen
-        anchorWindow: center
-        backgroundColor: theme.backgroundLevelAColor
-        backgroundColorAlt: theme.backgroundLevelBColor
-        borderColor: theme.borderColor
-        softBorderColor: theme.softBorderColor
-        mutedCardColor: theme.mutedCardColor
-        textColor: theme.textColor
-        mutedTextColor: theme.mutedTextColor
-        dangerColor: theme.warningColor
-        textFamily: theme.fontFamily
-        titleFamily: theme.titleFamily
-        textSize: theme.textSize
-        barRadius: theme.barRadius
-        onConfirmed: function(item) {
-            powerLaunchpad.runPowerAction(item);
-        }
-        onCancelled: powerLaunchpad.cancelPendingPowerAction()
     }
 
     WorkspaceController {

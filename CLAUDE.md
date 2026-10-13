@@ -12,7 +12,8 @@
   - `CenterBar.qml` / `ControlCenter.qml` — 상단 바 + 그 확장형 컨트롤 센터. 대시보드(Overview)와 알림/Wi-Fi/블루투스/볼륨 4개 탭을 한 팝업 안에서 전환한다 (2026-09-17, 아래 "컨트롤 센터 탭 통합" 참조). 탭 콘텐츠는 `components/controlcenter/`.
   - `WorkspaceCamera.qml` — 전체 화면 워크스페이스 오버뷰와 창 운반 UI.
   - `WorkspaceController.qml` — 워크스페이스/창 데이터, 드롭 계획, 이동·스왑 실행을 소유한다.
-  - `PowerLaunchpad.qml`, `Settings.qml`, `PowerConfirmation.qml` — 팝업/패널류.
+  - `PowerStrip.qml` — 전원 메뉴. 별도 오버레이가 아니라 `CenterBar`가 변형되는 상태 중 하나다 (2026-10-13, 아래 "전원 메뉴 = 바 변형" 참조).
+  - `Settings.qml` — 팝업/패널류.
   - `LiveWindowPreview.qml` — 창 미리보기 타일 (드래그 지원). 수정 전 사용처 grep.
 - `splash/shell.qml` — 로그인 스플래시. 본 셸과 **별개의 Quickshell 설정**이라 `components/`를 import하지 않는다(빨리 떠야 함). `~/.config/hypr/configuration/autostart.lua`의 `hyprland.start`에서만 실행되고, 본 셸의 `releaseSplash()`(시작 시 배경화면 적용 직후)가 `quickshell ipc -p <shellDir>/splash call splash finish`로 내린다. 신호가 없어도 `maxCoverTime` 뒤 스스로 종료. `backdropColor`는 Hyprland `misc.background_color`와 같아야 하고, 네임스페이스 `quickshell-splash`에는 `window-rules.lua`의 `no_anim` 규칙이 걸려 있다. 미리보기: Settings → System → Startup → Preview (`previewSplash()`).
 - Hyprland 설정: `~/.config/hypr/hyprland.lua` + `~/.config/hypr/configuration/*.lua`. **네이티브 Lua 파서** 사용 (전역 `hl`). 블러 레이어룰은 `window-rules.lua`, 애니메이션은 `look-and-feel.lua`.
@@ -27,7 +28,7 @@
   `hyprctl eval 'hl.dispatch(hl.dsp.global("quickshell:workspace-manager"))'`
   (`settings`, `control-center` 등도 동일 패턴. `shell.qml`에서 이름 확인.)
   팝업이 열려 있는 동안은 `HyprlandFocusGrab`이 키보드를 독점해 **사용자가 자기 터미널에 치는 키까지 팝업이 먹는다.** 한 번에 ~1.5초만 열고 즉시 닫을 것 — 수 초짜리 캡처 루프 금지.
-  ⚠️ **`power-launchpad` / `power-confirmation`은 이 목록에서 제외** — 아래 "위험 구역" 5번 참조.
+  ⚠️ **`power-launchpad`는 이 목록에서 제외** — 아래 "위험 구역" 5번 참조.
 - 포인터 드래그/키 타이핑은 자동화 수단이 없음 — 해당 플로우는 코드 리뷰로 검증하고 사용자 육안 확인으로 넘길 것.
 - **팝업 스크린샷은 "열기 → sleep → grim → 닫기"를 반드시 한 번의 Bash 호출로 묶을 것.** 권한 프롬프트를 승인하려면 터미널에 포커스해야 하고, 그 순간 팝업이 닫혀 빈 화면이 찍힌다. 명령을 쪼개면 캡처는 반드시 실패한다. 여러 프레임 버스트도 같은 호출 안에서:
   `hyprctl eval 'hl.dispatch(hl.dsp.global("quickshell:control-center"))' >/dev/null; sleep 2; grim -g "600,0 720x420" out.png; hyprctl eval 'hl.dispatch(hl.dsp.global("quickshell:control-center"))' >/dev/null`
@@ -45,7 +46,7 @@
 2. `WlSessionLockSurface.visible`을 읽거나 구독(바인딩/Connections/폴링)하면 **quickshell 자체가 세그폴트** (coredumpctl로 확인됨). `Image.status` 등 다른 프로퍼티 구독은 안전.
 3. 잠금 해제는 `finishUnlock()`의 `lockPersistence.lockHeld = false`만 사용(`sessionLock.locked` 바인딩 유지). `.unlock()` 호출은 런타임 "not a function" 에러.
 4. `LockScreen.qml`의 루트는 `Scope`이며 `WlSessionLock`의 직계 자식 id는 `WlSessionLockSurface` 내부에서 접근 불가 — 구조를 재편하지 말 것 (파일 상단 주석 참조).
-5. **`quickshell:power-launchpad` / `power-confirmation`을 디스패치하지 말 것** (2026-09-01, 실제로 사용자 세션이 잠김). PowerLaunchpad는 열릴 때 `selectedPowerIndex`가 0으로 리셋되고 `powerItems[0]`은 `requiresConfirmation: false`인 **Lock**이다. `Keys.onPressed`가 Enter/Return/**Space**로 선택 항목을 즉시 실행하고, 숫자 1~5도 바로 실행하며(1=Lock, 2=Sleep — 둘 다 확인 없음), 마우스 `onEntered`가 선택을 바꾼다. 포커스 그랩 때문에 사용자의 무심한 키 한 번이 그대로 잠금/절전으로 간다. **파워 메뉴 검증은 코드 리뷰로만.**
+5. **`quickshell:power-launchpad`를 디스패치하지 말 것** (2026-09-01, 실제로 사용자 세션이 잠김). 전원 메뉴(`PowerStrip`)는 열려 있는 동안 상단바 레이어가 키보드를 Exclusive로 쥐고, **숫자 1~5가 항목을 바로 실행한다(1=Lock, 2=Sleep — 둘 다 확인 없음).** 사용자의 무심한 키 한 번이 그대로 잠금/절전으로 간다. 2026-10-13 개편으로 열릴 때 선택이 없고(Enter/Space는 선택이 있을 때만 동작), hover가 선택을 바꾸지 않으며, 확인 화면은 Enter만 받지만 숫자 경로는 그대로다. **파워 메뉴 검증은 코드 리뷰로만.**
 6. `shell.qml`의 `LockScreen`은 루트의 첫 번째 객체여야 하고 그 위에 어떤 객체도 선언하지 말 것; `LockScreen.qml` 안에서도 `lockPersistence`와 `sessionLock` 앞에 객체를 추가하지 말 것 (리로드 시 이전 인스턴스를 형제 순번으로 찾는다 — 2026-10-12 실측, `reloadableId`로는 구제되지 않음; 어기면 잠긴 상태에서의 다음 리로드가 잠금 화면을 죽이고 Hyprland의 "lockscreen app died" 화면이 뜬다); 잠겨 있는 동안에는 설정 파일을 저장(리로드)하지 말 것.
 7. **`quickshell ipc call lock engage`, `scripts/session-lock.sh <사유>`, `scripts/lid-closed.sh`, `loginctl lock-session`을 실행하지 말 것** (2026-10-13) — 전부 실제로 세션을 잠근다. 읽기 전용인 것은 `quickshell ipc call lock status`와 `session-lock.sh recover`(잠금 의도가 없으면 즉시 종료)뿐이다. **QML을 저장하기 전에 `quickshell ipc call lock status`가 `unlocked`인지 확인할 것** — 로그를 뒤지는 것보다 확실하다.
 8. **잠금 요청 뒤 2~3초 안에 쉘이 `secure`를 내지 못하면 브로커가 쉘을 SIGKILL하고 hyprlock을 띄운다.** `engage()` ~ `secure` 경로에 메인 스레드를 막는 일을 넣지 말 것. `$XDG_RUNTIME_DIR/quickshell-lock/`의 파일은 **지우지 말고 비울 것**(아래 "잠금 경로" 참조).
@@ -60,7 +61,6 @@
 - 팝업은 닫힐 때 즉시 unmap (`visible: open`). 페이드아웃은 Hyprland가 블러와 함께 처리:
   xdg 팝업(PopupWindow)은 `fadePopupsOut`(180ms, almostLinear, In은 의도적으로 비활성 — QML 입장 페이드와 중복 방지), 레이어 서피스(PanelWindow)는 기존 `layersOut`(150ms).
 - **QML 퇴장 페이드(`closing` 플래그 + closeTimer로 서피스 유지) 패턴을 재도입하지 말 것.** 블러가 이진 알파 마스크(ignore_alpha)라 페이드 끝에 뿅 사라지는 문제 때문에 제거했다.
-- 단 `PowerLaunchpad`/`PowerConfirmation`의 `closing`류 타이머는 시각용이 아니라 확인 다이얼로그 핸드오프용 — 남아 있는 게 정상.
 - ~~예외: `SidePanel.qml`은 슬라이드 퇴장~~ (2026-09-09 폐기) — 사이드패널도 이제 `visible: open`으로 다른 팝업과 동일하게 동작한다. 슬라이드가 없어졌으므로 창을 패널 폭보다 400px 넓게 잡던 것도 제거했다(그 투명 영역이 포커스 그랩으로 닫히지 않고 클릭을 먹고 있었다). `visibleMask`/`blurRegion`은 이제 고정 지오메트리.
 - **예외: `WorkspaceCamera.qml`은 착지/닫기 줌인 애니메이션을 허용한다** (2026-10-07). 카메라는 불투명하고 100%에서 실제 화면과 정확히 겹친 뒤 unmap되므로 반투명 페이드의 블러 팝이 생기지 않는다. 서피스 크기는 고정하고 명시적 애니메이션 완료 시 unmap한다.
 
@@ -68,10 +68,10 @@
 - 모든 팝업은 **fade + `scale: Tokens.scaleModalEnter`(0.96) → 1**, `Tokens.durModalEnter`, `Tokens.easeEmphasis` + `easing.overshoot: Tokens.overshootModal`. 상단바 컨트롤 센터 본문과 같은 성격이다.
 - **오버슈트 값은 `overshootBar`와 같이 쓸 수 없다.** OutBack의 오버슈트는 *이동량의 비율*이라, 바의 272px 성장에서 0.75는 5.5px지만 scale 0.04 변화에서는 0.0008px로 안 보인다. 그래서 팝업은 별도로 `overshootModal = 3.0`(이동량의 25%, 즉 scale ~1.010)을 쓴다.
 - **scale이 1을 넘으므로 패널이 자기 Wayland 서피스 밖으로 나간다.** 서피스 밖은 잘려서 그 프레임 동안 둥근 모서리가 각지게 된다. 대응은 두 가지고, 팝업 구조에 따라 갈린다:
-  - 패널이 창을 꽉 채우는 팝업(Settings/PowerConfirmation)은 `anchors.margins: overshootRoom`으로 패널을 안쪽으로 밀어 여유를 만든다.
+  - 패널이 창을 꽉 채우는 팝업(Settings)은 `anchors.margins: overshootRoom`으로 패널을 안쪽으로 밀어 여유를 만든다.
   - `visibleMask`/`blurRegion`을 패널 지오메트리로 만드는 팝업(SidePanel이 유일)은 **그 Region들도 `overshootRoom`만큼 부풀려야 한다.** `scale`은 `panel.width/height`를 바꾸지 않으므로 마스크는 자동으로 따라오지 않고, 보더가 마스크 경계에서 잘린다.
   - 두 경우 모두 여유 크기는 `Tokens.modalOvershootRoom`에서 계산한다(`overshootModalPeak * (1 - scaleModalEnter)`).
-- **`PopupWindow`(xdg 팝업)에서는 `OpacityAnimator`/`ScaleAnimator`가 보간하지 않고 스냅한다** (실측 2026-09-01, 서피스 map 시점에 렌더 스레드 노드가 준비되지 않음). 등장 애니메이션은 `NumberAnimation`을 쓸 것. `PanelWindow`(레이어 서피스)에서는 Animator가 정상 동작하며 `PowerLaunchpad`가 유일한 사용처다.
+- **`PopupWindow`(xdg 팝업)에서는 `OpacityAnimator`/`ScaleAnimator`가 보간하지 않고 스냅한다** (실측 2026-09-01, 서피스 map 시점에 렌더 스레드 노드가 준비되지 않음). 등장 애니메이션은 `NumberAnimation`을 쓸 것. `PanelWindow`(레이어 서피스)에서는 Animator가 정상 동작한다(예전 `PowerLaunchpad`가 유일한 사용처였고 현재는 없다).
 
 ### 블러
 - 레이어룰 `blur-quickshell` (`window-rules.lua`): namespace `^quickshell$`, `blur_popups = true`, `ignore_alpha = 0.01`.
@@ -84,7 +84,7 @@
 - **미디어 패널(`MediaLpPanel`)은 남는 높이를 받아도 안전하다** — 내부가 위에서부터 쌓이는 구조가 아니라 뷰포트 상/하단에 각각 앵커돼 있어서, 높이가 늘면 가운데 LP 밴드가 덜 잘릴 뿐이다. `viewportHeight: 128`은 하한값.
 - `SystemMetrics.active`는 컨트롤 센터가 열려 있을 때만 true다. **그래프용 히스토리(`diskHistory`/`netHistory`)만은 예외로 항상 수집한다** — 열 때마다 빈 축에서 48초를 기다리게 할 수는 없다. 순간값 readout을 추가할 때는 `active` 게이트를 따르고, 히스토리성 데이터만 상시 타이머에 얹을 것.
 - 텍스트 위계는 **3단**이다: `textColor`(값) > `mutedTextColor`(라벨·상태) > `faintTextColor`(맥락 — uptime, 데스크톱 이름, 지역명, 그래프의 보조 수치, 배터리 잔여시간). 2단만 쓰면 값과 그 값을 수식하는 정보가 같은 무게로 읽혀 모든 카드가 동등하게 중요해 보인다.
-- 오버레이 상호배제는 `shell.qml`의 `closeOverlaysExcept(keep)` 하나로 처리한다. GlobalShortcut과 컨트롤 센터 퀵 액션이 같은 함수를 쓴다 — 복사본을 두면 오버레이가 추가될 때 갈라진다. **`keep === "power"`만 예외**로 확인 다이얼로그만 닫고 런치패드는 남긴다(안 그러면 토글로 닫자마자 다시 열린다).
+- 오버레이 상호배제는 `shell.qml`의 `closeOverlaysExcept(keep)` 하나로 처리한다. GlobalShortcut과 컨트롤 센터 퀵 액션이 같은 함수를 쓴다 — 복사본을 두면 오버레이가 추가될 때 갈라진다. **`keep === "power"`는 컨트롤 센터도 닫지 않는다** — 전원 메뉴와 컨트롤 센터는 같은 바의 두 상태라 `CenterBar.setPowerMenuOpen()`이 한 번의 리사이즈로 직접 넘겨받는다.
 - 퀵 액션에 Wi-Fi/Bluetooth를 넣지 말 것 — 우측 컬럼에 이미 토글 행이 있고, 같은 상태에 컨트롤이 둘이면 패널이 자기모순을 일으킨다. 현재 4칸은 **DND / 야간 조명 / 잠금 / 전원**이다. 앞 둘은 모드, 뒤 둘은 일회성 액션.
 - **모드 타일은 각자 `activeColor`를 갖는다** (ToggleRow처럼 `stateColor` 공유가 아님). 라벨 없는 타일 둘이 같은 색으로 켜지면 "모드 하나가 켜졌다"는 알겠는데 어느 쪽인지는 모른다. DND는 `warningColor`, 야간 조명은 셰이더의 곱셈값(`NightLightService.tint()`)을 텍스트 색에 적용한 것 — 화면이 어떻게 변할지를 타일이 미리 보여준다.
 - `Tokens.controlCenterHeight`는 **content + 28**이다 (`padPanel` 2×14). **`barHeight`를 빼지 말 것** — 본문은 y 0에 놓이고 헤더 행은 열릴 때 페이드아웃하며 자기 44px를 넘겨준다. 한 번 더 빼면 그만큼이 *바닥*에 아무것도 그리지 않는 구멍으로 남는다(실측: 뷰포트 466 / 본문 422 / 구멍 44).
@@ -117,7 +117,16 @@
 - 토글 판정은 "클립보드냐 아니냐"만 본다 — `SUPER+O`는 Apps/Files에서 닫고 Clipboard에서는 Apps로 전환, `SUPER+V`는 그 반대.
 - **`ListView`의 `model`과 `delegate`를 모드에 따라 같이 바꾸면 순서가 보장되지 않는다.** 전환 순간 클립보드 델리게이트가 앱 객체를 받는다(실측: `Unable to assign [undefined]` 경고 24줄). 델리게이트는 `modelData`의 필드를 직접 바인딩하지 말고 강제 변환한 자체 프로퍼티(`isImage`/`previewText`/`metaText`)를 거칠 것.
 - 클립보드 내용은 신뢰할 수 없는 입력이다 — 표시하는 `Text`는 전부 `textFormat: Text.PlainText`.
-- 상단바 레이어의 키보드 포커스는 `focusable`이 아니라 `WlrLayershell.keyboardFocus` 3단(None / OnDemand / **Launch 탭만 Exclusive**)이다. OnDemand는 클릭·호버 때만 키보드를 넘겨서, 단축키로 연 탭은 키를 못 받는다. 실제 포커스 확인은 `Window.active`로 — `activeFocus`는 포커스가 없어도 true다.
+- 상단바 레이어의 키보드 포커스는 `focusable`이 아니라 `WlrLayershell.keyboardFocus` 3단(None / OnDemand / **Launch 탭과 전원 메뉴만 Exclusive**)이다. OnDemand는 클릭·호버 때만 키보드를 넘겨서, 단축키로 연 탭은 키를 못 받는다. 실제 포커스 확인은 `Window.active`로 — `activeFocus`는 포커스가 없어도 true다.
+
+### 전원 메뉴 = 바 변형 (2026-10-13)
+- **`PowerLaunchpad.qml` / `PowerConfirmation.qml`은 삭제되었다.** 전원 메뉴는 `CenterBar`가 372×84 스트립으로 변형되는 상태(`powerMenuOpen`)이고 내용은 `PowerStrip.qml`이다. 다섯 동작은 60px 정사각 타일이다(inset = gap = 12, 반경은 바 반경 − inset으로 동심; 76px → 68px는 사용자가 차례로 과하다고 봤다, 2026-10-13). 확인(Logout/Reboot/Shutdown)도 같은 스트립 안에서 뷰만 바뀐다. 글로벌 이름 `power-launchpad`와 `shell.qml`의 `togglePowerLaunchpad()`는 Hyprland 바인드 때문에 이름을 그대로 뒀다.
+- 크기 우선순위는 **지문 프롬프트 > 전원 메뉴 > 컨트롤 센터 > 접힌 바**다. 지문 요청이 오면 메뉴를 닫고(`closeForFingerprintRequest`), 메뉴가 열려 있는 동안 프롬프트는 `blocked`다.
+- **`powerMenuEntering`은 `expanding`과 같은 이유로 `powerMenuOpen`보다 먼저 대입한다** (Behavior는 시작 시점에 duration을 읽는다). 컨트롤 센터에서 넘어올 때는 `powerMenuOpen`을 먼저 켠 뒤 컨트롤 센터를 닫아야 폭/높이가 접힌 크기를 거치지 않는다.
+- 스트립이 키보드를 Exclusive로 쥐므로 바깥 클릭으로 닫히게 `center` 창 안에 `HyprlandFocusGrab`이 있다. 루트가 아니라 `center` 안에 둔 것은 위험 구역 6번(루트 형제 순번) 때문이다.
+- **이미 매핑된 레이어에서 `keyboardFocus`를 Exclusive로 바꾸는 것과 같은 턴에 `HyprlandFocusGrab`을 켜면 Hyprland가 그랩을 즉시 해제한다** (실측 2026-10-13, 버리는 설정으로 측정: 동시 활성화 → 3ms 뒤 `cleared`, 1ms만 늦춰도 유지). `onCleared`가 메뉴를 닫으므로 증상은 "단축키를 눌러도 반응 없음"이다. 그래서 그랩은 `powerMenuOpen`이 아니라 `powerGrabArmed`에 묶여 있고, 이 값은 `centerBar.Window.active`가 참이 된 뒤 50ms 타이머가 켠다. 열 때 매핑되는 창(Settings 등)은 해당 없음.
+- **타일 넓어짐 (2026-10-13):** hover되거나 키보드로 선택된 타일은 60 → 120px로 넓어지며 아이콘 옆에 이름이 나오고, 스트립 폭도 타일당 60px 늘어난다(372 / 432 / 492). 확인 화면은 항상 432px(넓어진 타일 하나 분)이라 타일 ↔ 확인 전환에서 바가 움직이지 않는다. 타일은 `reveal`(0..1) 하나로 폭·아이콘 위치·이름 투명도를 몰고, 바는 자기 `Behavior on width`로 `stripWidth` 목표값을 따라간다 — **두 애니메이션의 duration/easing이 같아야**(`durBarCollapse`/`easeStandard`) 타일 줄과 바가 프레임마다 맞는다. 그래서 `expandedCount`는 바인딩이 아니라 `syncExpansion()`이 대입하고, 그 직전에 `resizeRequested()`를 보내 `CenterBar`가 `expanding = false`로 내리게 한다(열릴 때 쓴 overshoot 곡선을 물려받지 않도록). `expandedCount`를 바인딩으로 바꾸거나 타일 쪽 곡선만 바꾸지 말 것. `hoveredIndex`는 타일에 들어갈 때만 대입되고 루트 `HoverHandler`가 "포인터가 바를 떠남"일 때만 지운다 — 타일 사이 틈에서 지우면 바가 줄면서 다른 타일이 포인터 밑으로 밀려와 진동한다. hover는 여전히 `selectedIndex`를 건드리지 않는다.
+- 안전 규칙(되돌리지 말 것): 열릴 때 `selectedIndex = -1`, hover는 시각 강조만, 확인 화면은 Enter만 실행(Space·숫자는 삼킨다). 숫자 1~5 즉시 실행은 의도된 빠른 경로다.
 
 ### settings.json 저장 (2026-10-08)
 - **`savePreferences()`에 키를 추가하는 것만으로는 저장되지 않는다.** 루트에 `on<Prop>Changed: queueSavePreferences()`가 있어야 그 값의 변경이 저장을 예약한다. 없으면 다른 설정이 우연히 저장될 때만 디스크에 반영된다 — 야간모드를 꺼도 리로드마다 다시 켜지던 원인이 이것이었다(`nightLightEnabled`, `doNotDisturb`, `playerTargetMode`, `recentWallpapers`, `wallpaperCollections` 다섯 개가 빠져 있었다).

@@ -296,9 +296,9 @@ Item {
         // panel's own rail (tabs up top, launchpad button pinned to the
         // bottom, see components/sidepanel history). Power lives here
         // rather than in the QuickAction row now: it isn't a mode/session
-        // toggle like the four tiles down there, it opens an entirely
-        // different overlay (PowerLaunchpad), so it reads more like "leaving
-        // this panel" than "a setting inside it".
+        // toggle like the four tiles down there; it morphs the bar into the
+        // power strip, so it reads more like "leaving this panel" than "a
+        // setting inside it".
         Item {
             id: tabRail
 

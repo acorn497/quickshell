@@ -8,6 +8,8 @@ Rectangle {
     signal wifiToggleRequested()
     signal bluetoothToggleRequested()
     signal powerRequested()
+    signal powerLockRequested()
+    signal powerSleepRequested()
     signal englishInputRequested()
     // Passed straight through from ControlCenter's Wi-Fi password field, the
     // same way Settings/WallpaperPicker/LockScreen's identically-named
@@ -17,6 +19,11 @@ Rectangle {
     // Expanded state and geometry. Callers close other popups and flip
     // this before/after calling toggleControlCenter() (see shell.qml).
     property bool controlCenterOpen: false
+    property bool powerMenuOpen: false
+    // Published before powerMenuOpen flips, for the same reason as expanding.
+    property bool powerMenuEntering: false
+    property int powerMenuEnterDelay: 0
+    property int powerMenuEnterDuration: 0
     property int launcherDefaultTab: 0
     // Which control-center tab is showing, and which half of "connectivity"
     // if that's the one. Owned here (like controlCenterOpen) rather than in
@@ -39,6 +46,7 @@ Rectangle {
     property color textColor: "#E7ECD8"
     property color mutedTextColor: "#A7B49F"
     property color accentColor: "#8FEA63"
+    property color accentAltColor: "#78E6B0"
     property color accentTintColor: "#8FEA63"
     property string textFamily: "SF Pro Text"
     property string titleFamily: "Google Sans"
@@ -125,6 +133,8 @@ Rectangle {
         function closeForFingerprintRequest() {
             if (FingerprintPromptService.phase !== "idle" && centerBar.controlCenterOpen)
                 centerBar.closeControlCenter();
+            if (FingerprintPromptService.phase !== "idle" && centerBar.powerMenuOpen)
+                centerBar.closePowerMenu();
         }
 
         function onPhaseChanged() {
@@ -146,11 +156,44 @@ Rectangle {
     readonly property int headerReturnDelay: Math.round(Tokens.durBarCollapse * 0.55)
     readonly property int headerReturnDuration: Math.round(Tokens.durBarCollapse * 0.6)
 
+    function setPowerMenuOpen(open) {
+        if (open && (promptActive || FingerprintPromptService.phase !== "idle"))
+            return;
+        if (open === powerMenuOpen)
+            return;
+
+        promptTransition = false;
+        if (open) {
+            const fromControlCenter = controlCenterOpen;
+            // Wait for whatever currently occupies the band to clear: the
+            // control-center body when shrinking down from it, the header row
+            // when growing out of the collapsed bar.
+            powerMenuEnterDelay = fromControlCenter ? bodyExitDuration : headerExitDuration;
+            powerMenuEnterDuration = Math.max(1, (fromControlCenter ? Tokens.durBarCollapse : Tokens.durBarExpand) - powerMenuEnterDelay);
+            expanding = !fromControlCenter;
+            powerMenuEntering = true;
+            powerMenuOpen = true;
+            if (fromControlCenter)
+                setControlCenterOpen(false);
+        } else {
+            promptBlockTimer.restart();
+            expanding = false;
+            powerMenuEntering = false;
+            powerMenuOpen = false;
+        }
+    }
+    function togglePowerMenu() { setPowerMenuOpen(!powerMenuOpen); }
+    function closePowerMenu() { setPowerMenuOpen(false); }
+
     function setControlCenterOpen(open) {
         if (open && (promptActive || FingerprintPromptService.phase !== "idle"))
             return;
         if (open === controlCenterOpen)
             return;
+        if (open && powerMenuOpen) {
+            powerMenuEntering = false;
+            powerMenuOpen = false;
+        }
 
         promptTransition = false;
         if (!open)
@@ -232,10 +275,10 @@ Rectangle {
     anchors.horizontalCenter: parent.horizontalCenter
     width: promptShape === "window" ? fingerprintPrompt.windowWidth
         : promptShape === "capsule" ? fingerprintPrompt.capsuleWidth
-        : controlCenterOpen ? expandedWidth : Math.ceil(contentRow.implicitWidth + contentLeftPadding + contentRightPadding)
+        : powerMenuOpen ? powerStrip.stripWidth : controlCenterOpen ? expandedWidth : Math.ceil(contentRow.implicitWidth + contentLeftPadding + contentRightPadding)
     height: promptShape === "window" ? fingerprintPrompt.windowHeight
         : promptShape === "capsule" ? Tokens.barHeight
-        : controlCenterOpen ? expandedHeight : Tokens.barHeight
+        : powerMenuOpen ? powerStrip.stripHeight : controlCenterOpen ? expandedHeight : Tokens.barHeight
     radius: promptShape === "window" ? fingerprintPrompt.windowRadius : barRadius
     color: backgroundColor
     border.width: Tokens.borderThin + 0.5
@@ -280,7 +323,7 @@ Rectangle {
     // expanded placeholder area below) toggles the control center.
     MouseArea {
         anchors.fill: parent
-        enabled: !centerBar.promptActive
+        enabled: !centerBar.promptActive && !centerBar.powerMenuOpen
         onClicked: centerBar.controlCenterRequested()
     }
 
@@ -299,8 +342,8 @@ Rectangle {
         // collapsed-only controls (notifications, clock, media disc,
         // battery) fade out and stop accepting input rather than sitting
         // underneath/behind the control center content.
-        opacity: centerBar.controlCenterOpen || centerBar.promptActive ? 0 : 1
-        enabled: !centerBar.controlCenterOpen && !centerBar.promptActive
+        opacity: centerBar.controlCenterOpen || centerBar.promptActive || centerBar.powerMenuOpen ? 0 : 1
+        enabled: !centerBar.controlCenterOpen && !centerBar.promptActive && !centerBar.powerMenuOpen
 
         // Staged against the bar's resize rather than sharing its duration:
         // on open the header clears out well before the body arrives, on
@@ -605,12 +648,49 @@ Rectangle {
         }
     }
 
+    PowerStrip {
+        id: powerStrip
+
+        anchors.fill: parent
+        shown: centerBar.powerMenuOpen
+        entering: centerBar.powerMenuEntering
+        enterDelay: centerBar.powerMenuEnterDelay
+        enterDuration: centerBar.powerMenuEnterDuration
+        exitDuration: centerBar.bodyExitDuration
+        textColor: centerBar.textColor
+        mutedTextColor: centerBar.mutedTextColor
+        accentColor: centerBar.accentColor
+        accentAltColor: centerBar.accentAltColor
+        secondaryAccentColor: centerBar.secondaryAccentColor
+        tertiaryAccentColor: centerBar.tertiaryAccentColor
+        dangerColor: centerBar.warningColor
+        borderColor: centerBar.borderColor
+        softBorderColor: centerBar.softBorderColor
+        hoverFillColor: centerBar.cardColor
+        activeFillColor: centerBar.activeFillColor
+        pressedFillColor: centerBar.offFillColor
+        textFamily: centerBar.textFamily
+        titleFamily: centerBar.titleFamily
+        onCloseRequested: centerBar.closePowerMenu()
+        onLockRequested: centerBar.powerLockRequested()
+        onSleepRequested: centerBar.powerSleepRequested()
+        // A tile widening must not inherit the overshoot curve the bar opened
+        // with: the tiles animate on durBarCollapse / easeStandard, and the
+        // bar's width Behavior has to pick the same pair to stay flush with
+        // them. Emitted before stripWidth moves, like every other flag a
+        // Behavior reads at its start.
+        onResizeRequested: {
+            if (centerBar.powerMenuOpen)
+                centerBar.expanding = false;
+        }
+    }
+
     FingerprintPrompt {
         id: fingerprintPrompt
 
         anchors.fill: parent
         clip: true
-        blocked: centerBar.controlCenterOpen || promptBlockTimer.running
+        blocked: centerBar.controlCenterOpen || centerBar.powerMenuOpen || promptBlockTimer.running
         headerExitDuration: centerBar.headerExitDuration
         textColor: centerBar.textColor
         mutedTextColor: centerBar.mutedTextColor
