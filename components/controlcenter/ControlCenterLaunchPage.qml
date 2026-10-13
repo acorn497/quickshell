@@ -212,11 +212,31 @@ Item {
         return index > 0 ? value.substring(0, index) : value;
     }
 
+    // Everything launched from here gets its own systemd scope. Left in
+    // quickshell.service's cgroup it would be killed with every shell
+    // restart or crash (the unit's KillMode is the default control-group).
+    function runInOwnScope(command, name, workingDirectory) {
+        const unit = "app-quickshell-" + String(name || "app").replace(/[^A-Za-z0-9_.]/g, "_")
+            + "-" + Date.now().toString(36) + ".scope";
+        const args = ["/usr/bin/systemd-run", "--user", "--scope", "--collect", "--quiet",
+            "--slice=app.slice", "--unit=" + unit, "--"];
+        // DesktopEntry.command is a sequence, which concat() would not spread.
+        for (let i = 0; i < command.length; i++)
+            args.push(String(command[i]));
+        const context = { "command": args };
+        if (workingDirectory && workingDirectory.length > 0)
+            context.workingDirectory = workingDirectory;
+        Quickshell.execDetached(context);
+    }
+
     function launchApp(app) {
         if (!app)
             return ;
 
-        app.execute();
+        if (app.command && app.command.length > 0)
+            runInOwnScope(app.command, app.id, app.workingDirectory);
+        else
+            app.execute();
         host.closeRequested();
     }
 
@@ -224,7 +244,7 @@ Item {
         if (!path || path.length === 0)
             return;
 
-        openFileProcess.exec(["xdg-open", path]);
+        runInOwnScope(["xdg-open", path], "xdg-open", "");
         host.closeRequested();
     }
 
@@ -412,10 +432,6 @@ Item {
             id: fileSearchStdout
             waitForEnd: true
         }
-    }
-
-    Process {
-        id: openFileProcess
     }
 
     ControlCenterPageHeader {

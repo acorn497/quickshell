@@ -866,7 +866,9 @@ Scope {
         const transitionType = wallpaperTransitionType.length > 0 ? wallpaperTransitionType : "fade";
         const transitionDuration = Math.max(0, Math.min(5, Number(wallpaperTransitionDuration) || 0.7));
         const transitionFps = Math.max(15, Math.min(240, Number(wallpaperTransitionFps) || 60));
-        lastWallpaperProcess.exec(["/usr/bin/bash", "-lc", "[ -f \"$1\" ] || exit 0; awww img --transition-type \"$2\" --transition-duration \"$3\" --transition-fps \"$4\" \"$1\" || (awww-daemon >/dev/null 2>&1 & sleep 0.3; awww img --transition-type \"$2\" --transition-duration \"$3\" --transition-fps \"$4\" \"$1\")", "_", lastWallpaperPath, transitionType, String(transitionDuration), String(transitionFps)]);
+        // awww-daemon outlives the shell, so it gets its own scope: the unit's
+        // KillMode would otherwise take the wallpaper down with every restart.
+        lastWallpaperProcess.exec(["/usr/bin/bash", "-lc", "[ -f \"$1\" ] || exit 0; awww img --transition-type \"$2\" --transition-duration \"$3\" --transition-fps \"$4\" \"$1\" || (systemd-run --user --scope --collect --quiet --slice=app.slice awww-daemon >/dev/null 2>&1 & sleep 0.3; awww img --transition-type \"$2\" --transition-duration \"$3\" --transition-fps \"$4\" \"$1\")", "_", lastWallpaperPath, transitionType, String(transitionDuration), String(transitionFps)]);
     }
 
     function handleDynamicAccentOutput(exitCode, rawText) {

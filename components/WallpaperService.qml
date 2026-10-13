@@ -337,7 +337,9 @@ Singleton {
         const type = transitionType.length > 0 ? transitionType : "fade";
         const duration = Math.max(0, Math.min(5, Number(transitionDuration) || 0.7));
         const fps = Math.max(15, Math.min(240, Number(transitionFps) || 60));
-        applyProcess.exec(["/usr/bin/bash", "-lc", "awww img --transition-type \"$2\" --transition-duration \"$3\" --transition-fps \"$4\" \"$1\" || (awww-daemon >/dev/null 2>&1 & sleep 0.3; awww img --transition-type \"$2\" --transition-duration \"$3\" --transition-fps \"$4\" \"$1\")", "_", path, type, String(duration), String(fps)]);
+        // Same scope as shell.qml's applyLastWallpaper(): the daemon must not
+        // sit in quickshell.service's cgroup.
+        applyProcess.exec(["/usr/bin/bash", "-lc", "awww img --transition-type \"$2\" --transition-duration \"$3\" --transition-fps \"$4\" \"$1\" || (systemd-run --user --scope --collect --quiet --slice=app.slice awww-daemon >/dev/null 2>&1 & sleep 0.3; awww img --transition-type \"$2\" --transition-duration \"$3\" --transition-fps \"$4\" \"$1\")", "_", path, type, String(duration), String(fps)]);
     }
 
     Process {
