@@ -149,6 +149,112 @@ Item {
 
         SettingsCard {
             width: parent.width
+            height: autoLockContent.implicitHeight + Tokens.space3 * 4
+            fillColor: settings.cardColor
+
+            Column {
+                id: autoLockContent
+
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 18
+                anchors.rightMargin: 18
+                spacing: Tokens.space3
+
+                Row {
+                    width: parent.width
+                    height: 30
+                    spacing: Tokens.space2
+
+                    SvgIcon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        iconName: "timer"
+                        iconSize: Tokens.iconSmall
+                        opacity: 0.74
+                    }
+
+                    Column {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - Tokens.iconSmall - Tokens.space2 - autoLockSwitch.width - Tokens.space2
+                        spacing: Tokens.space0
+
+                        Text {
+                            text: "Auto Lock"
+                            color: settings.textColor
+                            font.family: settings.titleFamily
+                            font.weight: Tokens.weightEmphasis
+                            font.pixelSize: Tokens.textBodyLarge
+                        }
+
+                        Text {
+                            text: {
+                                if (!settings.autoLockEnabled)
+                                    return "Off · the session still locks before sleep";
+                                const seconds = settings.autoLockTimeout;
+                                const amount = seconds % 3600 === 0 ? seconds / 3600 : seconds / 60;
+                                const unit = seconds % 3600 === 0 ? "hour" : "minute";
+                                return "Locks after " + amount + " " + unit + (amount === 1 ? "" : "s") + " without input";
+                            }
+                            color: settings.mutedTextColor
+                            font.family: settings.textFamily
+                            font.weight: Tokens.weightBody
+                            font.pixelSize: Tokens.textSmall
+                            elide: Text.ElideRight
+                            width: parent.width
+                        }
+                    }
+
+                    ToggleSwitch {
+                        id: autoLockSwitch
+
+                        anchors.verticalCenter: parent.verticalCenter
+                        checked: settings.autoLockEnabled
+                        onColor: settings.activeFillColor
+                        offColor: settings.offFillColor
+                        knobColor: settings.textColor
+                        onToggled: function(checked) {
+                            settings.setAutoLockEnabled(checked);
+                        }
+                    }
+                }
+
+                Grid {
+                    id: autoLockTimeoutGrid
+
+                    width: parent.width
+                    // Two rows of pills; keep in sync with PillButton.implicitHeight.
+                    height: 28 * 2 + rowSpacing
+                    columns: 4
+                    columnSpacing: Tokens.space2
+                    rowSpacing: Tokens.space2
+                    visible: settings.autoLockEnabled
+
+                    Repeater {
+                        model: settings.autoLockTimeoutOptions
+
+                        PillButton {
+                            required property var modelData
+
+                            width: (autoLockTimeoutGrid.width - autoLockTimeoutGrid.columnSpacing * 3) / 4
+                            label: modelData.label
+                            selected: settings.autoLockTimeout === modelData.value
+                            interactive: true
+                            selectedColor: settings.activeFillColor
+                            backgroundColor: settings.mutedCardColor
+                            selectedTextColor: settings.textColor
+                            mutedTextColor: settings.mutedTextColor
+                            textFamily: settings.textFamily
+                            textSize: Tokens.textSmall
+                            onClicked: settings.setAutoLockTimeout(modelData.value)
+                        }
+                    }
+                }
+            }
+        }
+
+        SettingsCard {
+            width: parent.width
             height: 138
             fillColor: settings.cardColor
 

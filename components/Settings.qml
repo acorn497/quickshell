@@ -25,6 +25,8 @@ PopupWindow {
     signal barResizeDurationSelected(int duration)
     signal modalEnterDurationSelected(int duration)
     signal hyprlandCursorNoWarpsSelected(bool enabled)
+    signal autoLockEnabledSelected(bool enabled)
+    signal autoLockTimeoutSelected(int seconds)
     signal lidCloseActionSelected(string action)
     signal presenceLockEnabledSelected(bool enabled)
     signal presenceLockDeviceSelected(string address)
@@ -97,6 +99,8 @@ PopupWindow {
     property int modalEnterDuration: 0
     property int pendingModalEnterDuration: modalEnterDuration
     property bool hyprlandCursorNoWarps: true
+    property bool autoLockEnabled: true
+    property int autoLockTimeout: 300
     property string lidCloseAction: "lock-suspend"
     property bool presenceLockEnabled: false
     property string presenceLockDevice: ""
@@ -216,6 +220,20 @@ PopupWindow {
             "value": "fast",
             "width": 54
         }
+    ]
+    // Seconds. Each value needs a listener with the same timeout in
+    // ~/.config/hypr/hypridle.conf; scripts/idle-lock.sh locks at 300s
+    // for a value that has none. Keep in sync with validAutoLockTimeout()
+    // in shell.qml.
+    readonly property var autoLockTimeoutOptions: [
+        { "label": "1 min", "value": 60 },
+        { "label": "2 min", "value": 120 },
+        { "label": "3 min", "value": 180 },
+        { "label": "5 min", "value": 300 },
+        { "label": "10 min", "value": 600 },
+        { "label": "15 min", "value": 900 },
+        { "label": "30 min", "value": 1800 },
+        { "label": "1 hour", "value": 3600 }
     ]
     readonly property var lidCloseActionOptions: [
         {
@@ -594,6 +612,14 @@ PopupWindow {
 
     function setLidCloseAction(action) {
         lidCloseActionSelected(action);
+    }
+
+    function setAutoLockEnabled(enabled) {
+        autoLockEnabledSelected(enabled);
+    }
+
+    function setAutoLockTimeout(seconds) {
+        autoLockTimeoutSelected(seconds);
     }
 
     function setPresenceLockEnabled(enabled) {

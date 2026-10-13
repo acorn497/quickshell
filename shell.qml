@@ -47,6 +47,10 @@ Scope {
     property int modalEnterDuration: 0
     property int fingerprintPromptDemoIndex: 0
     property bool hyprlandCursorNoWarps: true
+    // The idle lock itself belongs to hypridle (see scripts/idle-lock.sh);
+    // these only remember the choice and hand it over.
+    property bool autoLockEnabled: true
+    property int autoLockTimeout: 300
     property string lidCloseAction: "lock-suspend"
     // True once logind suspends on lid close by itself (HandleLidSwitch is
     // not "ignore"). The shell then must not ask for a second suspend.
@@ -326,6 +330,21 @@ Scope {
         return action === "lock-suspend" || action === "lock-display-off" || action === "lock" || action === "none";
     }
 
+    // One hypridle listener exists per value. Keep in sync with
+    // autoLockTimeoutOptions in Settings.qml.
+    function validAutoLockTimeout(seconds) {
+        return [60, 120, 180, 300, 600, 900, 1800, 3600].indexOf(seconds) >= 0;
+    }
+
+    // Records the choice where hypridle's listeners read it. Called on
+    // every change and once at startup, so the file cannot drift from
+    // settings.json; the script itself falls back to 300s for anything it
+    // cannot read.
+    function syncAutoLock() {
+        Quickshell.execDetached([Quickshell.shellDir + "/scripts/idle-lock.sh", "set",
+                                 autoLockEnabled ? String(autoLockTimeout) : "off"]);
+    }
+
     function migrateLidCloseAction(action) {
         if (action === "suspend")
             return "lock-suspend";
@@ -600,6 +619,11 @@ Scope {
             if (typeof data.hyprlandCursorNoWarps === "boolean")
                 hyprlandCursorNoWarps = data.hyprlandCursorNoWarps;
 
+            if (typeof data.autoLockEnabled === "boolean")
+                autoLockEnabled = data.autoLockEnabled;
+            if (typeof data.autoLockTimeout === "number" && validAutoLockTimeout(data.autoLockTimeout))
+                autoLockTimeout = data.autoLockTimeout;
+
             var restoredLidCloseAction = migrateLidCloseAction(data.lidCloseAction);
             if (validLidCloseAction(restoredLidCloseAction))
                 lidCloseAction = restoredLidCloseAction;
@@ -728,6 +752,8 @@ Scope {
             "barResizeDuration": barResizeDuration,
             "modalEnterDuration": modalEnterDuration,
             "hyprlandCursorNoWarps": hyprlandCursorNoWarps,
+            "autoLockEnabled": autoLockEnabled,
+            "autoLockTimeout": autoLockTimeout,
             "lidCloseAction": lidCloseAction,
             "presenceLockEnabled": presenceLockEnabled,
             "presenceLockDevice": presenceLockDevice,
@@ -804,6 +830,15 @@ Scope {
         queueSavePreferences();
     }
     onHyprlandCursorNoWarpsChanged: queueSavePreferences()
+    // callLater folds the two changes a restore can make into one write.
+    onAutoLockEnabledChanged: {
+        queueSavePreferences();
+        Qt.callLater(syncAutoLock);
+    }
+    onAutoLockTimeoutChanged: {
+        queueSavePreferences();
+        Qt.callLater(syncAutoLock);
+    }
     onLidCloseActionChanged: {
         queueSavePreferences();
         syncLidInhibitor();
@@ -827,6 +862,7 @@ Scope {
         loadPreferences(preferencesFile.text());
         loadingPreferences = false;
         syncLidInhibitor();
+        Qt.callLater(syncAutoLock);
         preferencesReady = true;
         savePreferences();
         Tokens.motionLevel = root.motionLevel;
@@ -1788,6 +1824,8 @@ Scope {
         barResizeDuration: root.barResizeDuration
         modalEnterDuration: root.modalEnterDuration
         hyprlandCursorNoWarps: root.hyprlandCursorNoWarps
+        autoLockEnabled: root.autoLockEnabled
+        autoLockTimeout: root.autoLockTimeout
         lidCloseAction: root.lidCloseAction
         presenceLockEnabled: root.presenceLockEnabled
         presenceLockDevice: root.presenceLockDevice
@@ -1849,6 +1887,13 @@ Scope {
         }
         onHyprlandCursorNoWarpsSelected: function(enabled) {
             root.hyprlandCursorNoWarps = enabled;
+        }
+        onAutoLockEnabledSelected: function(enabled) {
+            root.autoLockEnabled = enabled;
+        }
+        onAutoLockTimeoutSelected: function(seconds) {
+            if (root.validAutoLockTimeout(seconds))
+                root.autoLockTimeout = seconds;
         }
         onLidCloseActionSelected: function(action) {
             if (root.validLidCloseAction(action))
