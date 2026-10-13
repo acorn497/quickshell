@@ -165,6 +165,19 @@ Scope {
         lockScreen.engage(reason || "shortcut");
     }
 
+    // For lock requests that start inside the shell. Locks at once and also
+    // hands the request to the broker, which runs outside this unit's cgroup
+    // and so still falls back to hyprlock if the shell dies while locking.
+    function requestLock(reason) {
+        const alreadySecure = lockScreen.brokerState === "secure";
+        triggerLockScreen(reason);
+        if (alreadySecure)
+            return;
+        Quickshell.execDetached(["/usr/bin/systemd-run", "--user", "--collect", "--quiet",
+            "--unit=quickshell-lock-broker-" + Date.now().toString(36),
+            Quickshell.shellDir + "/scripts/session-lock.sh", reason || "shortcut"]);
+    }
+
     // Every overlay is mutually exclusive, so opening one means closing the
     // rest first. Shared by the GlobalShortcuts and the control center's quick
     // actions - two copies of this bookkeeping would drift the moment another
@@ -1351,7 +1364,24 @@ Scope {
         appid: "quickshell"
         name: "lock-screen"
         description: "Lock the session"
+        // Fast path only: keybindings.lua binds scripts/session-lock.sh to
+        // the same key, and that is what supervises the lock.
         onPressed: root.triggerLockScreen("shortcut")
+    }
+
+    // The way in for locking from outside the process. scripts/session-lock.sh
+    // calls engage until it reads "secure" and starts hyprlock if it never does.
+    IpcHandler {
+        target: "lock"
+
+        function engage(reason: string): string {
+            root.triggerLockScreen(/^[a-z-]{1,24}$/.test(reason) ? reason : "external");
+            return lockScreen.brokerState;
+        }
+
+        function status(): string {
+            return lockScreen.brokerState;
+        }
     }
 
     GlobalShortcut {
@@ -1375,14 +1405,14 @@ Scope {
             case "none":
                 break;
             case "lock":
-                root.triggerLockScreen("lid");
+                root.requestLock("lid");
                 break;
             case "lock-display-off":
-                root.triggerLockScreen("lid");
+                root.requestLock("lid");
                 root.runAfterLock("display-off");
                 break;
             case "lock-suspend":
-                root.triggerLockScreen("lid");
+                root.requestLock("lid");
                 root.runAfterLock("suspend");
                 break;
             }
@@ -1757,7 +1787,7 @@ Scope {
 
         function onAway(cause) {
             console.log("[PresenceLock] away cause=" + cause);
-            root.triggerLockScreen("presence");
+            root.requestLock("presence");
         }
     }
 
@@ -1954,9 +1984,9 @@ Scope {
         onConfirmationRequested: function(item) {
             powerConfirmation.showConfirmation(item);
         }
-        onLockRequested: root.triggerLockScreen("power-menu")
+        onLockRequested: root.requestLock("power-menu")
         onSleepRequested: {
-            root.triggerLockScreen("sleep");
+            root.requestLock("sleep");
             root.runAfterLock("suspend");
         }
     }

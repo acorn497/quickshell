@@ -325,6 +325,14 @@ Scope {
     // finishUnlock() from running twice (retractAnim.onFinished and the
     // unlockTimer backstop can both reach it).
     property bool lockReleasedThisCycle: false
+    // The compositor's confirmation that every screen is covered. Whatever
+    // must not happen on an unlocked session keys off this, not off the
+    // request (lockEngagedThisCycle).
+    readonly property bool lockSecure: sessionLock.secure
+    // What scripts/session-lock.sh reads over IPC.
+    readonly property string brokerState: lockState === "idle" ? "unlocked"
+        : lockState === "unlocking" ? "unlocking"
+        : lockEngagedThisCycle && lockSecure ? "secure" : "locking"
 
     function syncFingerprint() {
         if (fingerprintWanted) {
@@ -730,7 +738,33 @@ Scope {
         lockPersistence.lockHeld = true;
         lockPersistence.lockPending = false;
         lockEngagedThisCycle = true;
+        secureWatchdog.ticks = 0;
+        secureWatchdog.restart();
         console.log("[LockScreen] session lock requested");
+    }
+
+    // The compositor never confirmed the request: another locker (hyprlock)
+    // holds the session, or it was refused. Staying "locked" with no surface
+    // on screen would swallow every later lock request.
+    function abandonUnconfirmedLock() {
+        if (lockSecure || !lockEngagedThisCycle || lockState === "idle" || lockState === "unlocking")
+            return;
+
+        console.log("[LockScreen] lock never confirmed by the compositor; standing down");
+        lockEngageSafetyTimer.stop();
+        pamTimeoutTimer.stop();
+        idleTimer.stop();
+        authAttemptPending = false;
+        pendingResponse = "";
+        if (slidePhase !== "idle") {
+            slidePhase = "idle";
+            endLiveSlide();
+        }
+        lockPersistence.lockHeld = false;
+        lockPersistence.lockPending = false;
+        lockState = "idle";
+        cleanupSnapshot(desktopSnapshotPath);
+        desktopSnapshotPath = "";
     }
 
     // Single idempotent path to actually releasing the Wayland session lock,
@@ -1048,6 +1082,29 @@ Scope {
                 isPrimarySurface: Quickshell.screens.length <= 1 || !lockScreen.primaryScreenPresent || screenName === "" || screenName === lockScreen.primaryScreenName
                 screenName: Quickshell.screens.length <= 1 ? "" : (lockSurface.screen ? lockSurface.screen.name : "")
             }
+        }
+    }
+
+    // Hyprland confirms an accepted lock within 5s at the latest. Counted in
+    // short ticks instead of one 6s interval: a suspend in the middle then
+    // costs a single tick, so a lock confirmed right after resume is never
+    // taken for a refused one.
+    Timer {
+        id: secureWatchdog
+
+        property int ticks: 0
+
+        interval: 500
+        repeat: true
+        onTriggered: {
+            if (lockScreen.lockSecure || !lockScreen.lockEngagedThisCycle || lockScreen.lockState === "idle") {
+                stop();
+                return;
+            }
+            if (++ticks < 12)
+                return;
+            stop();
+            lockScreen.abandonUnconfirmedLock();
         }
     }
 
