@@ -58,6 +58,8 @@ Scope {
     // A suspend or display-off action requested after locking; consumed only
     // once the session lock has actually engaged (not just been requested).
     property string postLockAction: ""
+    // "on" / "off" still to be sent to the compositor; see setDpms().
+    property string wantedDpms: ""
     property int cursorSize: 24
     property bool weatherVideoEnabled: true
     property var weatherVideoModes: ({})
@@ -255,19 +257,38 @@ Scope {
             setDpms(false);
     }
 
-    // lockState changes before the Wayland session lock is actually held.
-    // lockEngagedThisCycle is the later, real signal, so it safely gates any
-    // action that must happen only after the lock has engaged.
+    // A suspend or display-off asked for together with a lock runs once the
+    // compositor has confirmed the lock, never on the request. Turning the
+    // display off earlier keeps the lock surface from drawing its first
+    // frame: Hyprland then confirms only on its 5s timer, and the broker
+    // takes the shell for hung in the meantime and starts hyprlock.
     function runAfterLock(action) {
-        if (lockScreen.lockEngagedThisCycle)
-            runPostLockAction(action);
-        else
-            postLockAction = action;
+        postLockAction = action;
+        consumePostLockAction();
     }
 
+    function consumePostLockAction() {
+        if (postLockAction === "" || lockScreen.brokerState !== "secure")
+            return;
+        const action = postLockAction;
+        postLockAction = "";
+        runPostLockAction(action);
+    }
+
+    // The last request wins and none is dropped: a lid-open that arrives
+    // while the display-off command is still running must still be sent.
     function setDpms(on) {
-        if (!lidActionProcess.running)
-            lidActionProcess.exec(["/usr/bin/hyprctl", "dispatch", "hl.dsp.dpms(\"" + (on ? "on" : "off") + "\")"]);
+        wantedDpms = on ? "on" : "off";
+        applyDpms();
+    }
+
+    function applyDpms() {
+        if (wantedDpms === "" || dpmsProcess.running)
+            return;
+        const state = wantedDpms;
+        wantedDpms = "";
+        console.log("[Lid] dpms " + state);
+        dpmsProcess.exec(["/usr/bin/timeout", "3", "/usr/bin/hyprctl", "dispatch", "hl.dsp.dpms(\"" + state + "\")"]);
     }
 
     function ensureEnglishInput() {
@@ -1150,6 +1171,12 @@ Scope {
         id: lidActionProcess
     }
 
+    Process {
+        id: dpmsProcess
+
+        onExited: root.applyDpms()
+    }
+
     // The inhibitor lasts only as long as this process, so a dead shell falls
     // back to logind suspending on lid close (and hypridle locking first).
     // setpriv takes the placeholder down with systemd-inhibit even on SIGKILL.
@@ -1449,6 +1476,7 @@ Scope {
         name: "lid-close"
         description: "React to the laptop lid closing per lidCloseAction"
         onPressed: {
+            console.log("[Lid] closed action=" + root.lidCloseAction + " lock=" + lockScreen.brokerState);
             switch (root.lidCloseAction) {
             case "none":
                 break;
@@ -1473,6 +1501,7 @@ Scope {
         name: "lid-open"
         description: "React to the laptop lid opening per lidCloseAction"
         onPressed: {
+            console.log("[Lid] opened action=" + root.lidCloseAction + " lock=" + lockScreen.brokerState + " pending=" + root.postLockAction);
             if (!logindLidProcess.running)
                 logindLidProcess.running = true;
             if (root.lidCloseAction === "lock-display-off") {
@@ -2121,12 +2150,8 @@ Scope {
             root.sendFailedUnlockNotification(count, lockedAt);
         }
 
-        function onLockEngagedThisCycleChanged() {
-            if (root.postLockAction !== "" && lockScreen.lockEngagedThisCycle) {
-                var action = root.postLockAction;
-                root.postLockAction = "";
-                root.runPostLockAction(action);
-            }
+        function onBrokerStateChanged() {
+            root.consumePostLockAction();
         }
     }
 
