@@ -173,11 +173,10 @@ Scope {
     // For lock requests that start inside the shell. Locks at once and also
     // hands the request to the broker, which runs outside this unit's cgroup
     // and so still falls back to hyprlock if the shell dies while locking.
+    // The broker is started even when this shell already reports a lock: it
+    // is the one that can tell a lock the compositor has since released.
     function requestLock(reason) {
-        const alreadySecure = lockScreen.brokerState === "secure";
         triggerLockScreen(reason);
-        if (alreadySecure)
-            return;
         Quickshell.execDetached(["/usr/bin/systemd-run", "--user", "--collect", "--quiet",
             "--unit=quickshell-lock-broker-" + Date.now().toString(36),
             Quickshell.shellDir + "/scripts/session-lock.sh", reason || "shortcut"]);

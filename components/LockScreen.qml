@@ -33,6 +33,9 @@ Scope {
 
         property bool lockHeld: false
         property bool lockPending: false
+        // The compositor confirmed the held lock at some point. Kept across a
+        // reload, where the new WlSessionLock may not report secure again.
+        property bool lockConfirmed: false
         property real lockedAt: 0
         property int failedAttempts: 0
         property real lockoutUntil: 0
@@ -328,11 +331,28 @@ Scope {
     // The compositor's confirmation that every screen is covered. Whatever
     // must not happen on an unlocked session keys off this, not off the
     // request (lockEngagedThisCycle).
-    readonly property bool lockSecure: sessionLock.secure
+    readonly property bool lockSecure: sessionLock.secure || lockPersistence.lockConfirmed
     // What scripts/session-lock.sh reads over IPC.
     readonly property string brokerState: lockState === "idle" ? "unlocked"
         : lockState === "unlocking" ? "unlocking"
         : lockEngagedThisCycle && lockSecure ? "secure" : "locking"
+
+    // State shared with scripts/session-lock.sh (see its header). The intent
+    // file is what lets a new process lock again after the old one died
+    // holding or requesting the lock; the fallback file says hyprlock has the
+    // session and this shell must not lock on top of it.
+    readonly property string lockRuntimeDir: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/quickshell-lock"
+    readonly property string instanceSignature: Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE") || "unknown"
+
+    function intentPending() {
+        intentFile.reload();
+        return intentFile.text().trim() === instanceSignature;
+    }
+
+    function fallbackHeld() {
+        fallbackFile.reload();
+        return fallbackFile.text().trim().length > 0;
+    }
 
     function syncFingerprint() {
         if (fingerprintWanted) {
@@ -600,10 +620,37 @@ Scope {
             lockPersistence.lockHeld = true;
             lockPersistence.lockPending = false;
         }
-        if (!lockPersistence.lockHeld)
+        if (!lockPersistence.lockHeld) {
+            // Deferred: on a first load this runs before the objects declared
+            // further down exist.
+            Qt.callLater(lockScreen.lockFromIntent);
             return;
+        }
 
         console.log("[LockScreen] restore held lock");
+        adoptHeldLock();
+    }
+
+    // Locks again after a previous instance died holding or requesting the
+    // lock. No snapshot and no reveal: the compositor is already showing its
+    // "lockscreen died" page, or is about to be covered for the first time.
+    function lockFromIntent() {
+        if (lockPersistence.lockHeld || lockState !== "idle" || !intentPending() || fallbackHeld())
+            return;
+
+        console.log("[LockScreen] lock intent left by a previous instance; locking");
+        failedAttempts = 0;
+        lockReason = "restore";
+        lockedAt = Date.now();
+        primaryScreenName = "";
+        lockPersistence.lockConfirmed = false;
+        lockPersistence.lockHeld = true;
+        adoptHeldLock();
+        secureWatchdog.ticks = 0;
+        secureWatchdog.restart();
+    }
+
+    function adoptHeldLock() {
         curtainReadyTimer.stop();
         curtainMapTimer.stop();
         slideAckTimer.stop();
@@ -649,6 +696,19 @@ Scope {
             }
             return;
         }
+
+        if (fallbackHeld()) {
+            console.log("[LockScreen] hyprlock holds the session; not locking");
+            return;
+        }
+        // The broker asking on behalf of a shell that stopped while locked.
+        if (reason === "restore") {
+            lockFromIntent();
+            return;
+        }
+        // Written before anything can go wrong, emptied only in finishUnlock().
+        intentFile.setText(instanceSignature);
+        lockPersistence.lockConfirmed = false;
 
         // The deadline includes surface preparation, IPC and animation.
         lockEngageSafetyTimer.restart();
@@ -770,6 +830,8 @@ Scope {
     // The compositor never confirmed the request: another locker (hyprlock)
     // holds the session, or it was refused. Staying "locked" with no surface
     // on screen would swallow every later lock request.
+    // The intent file is left alone: whoever does hold the session empties
+    // it on unlock, and until then a restart should still end up locked.
     function abandonUnconfirmedLock() {
         if (lockSecure || !lockEngagedThisCycle || lockState === "idle" || lockState === "unlocking")
             return;
@@ -819,7 +881,11 @@ Scope {
         // it's still the thing on screen if done before the surface is torn
         // down.
         lockPersistence.lockHeld = false;
+        lockPersistence.lockConfirmed = false;
         lockState = "idle";
+        // After the release, not before: dying in between must leave an
+        // unlocked session that locks again, not a locked one nobody restores.
+        intentFile.setText("");
         if (notifyFailures)
             unlockedAfterFailures(failedAttempts, lockedAt);
         cleanupSnapshot(desktopSnapshotPath);
@@ -1079,6 +1145,8 @@ Scope {
         reloadableId: "quickshell-session-lock"
         locked: lockPersistence.lockHeld
         onSecureStateChanged: {
+            if (sessionLock.secure)
+                lockPersistence.lockConfirmed = true;
             if (sessionLock.secure && lockScreen.slidePhase === "holding") {
                 console.log("[LockScreen] session lock secure; unmapping curtain layer");
                 lockScreen.slidePhase = "idle";
@@ -1107,6 +1175,26 @@ Scope {
                 screenName: Quickshell.screens.length <= 1 ? "" : (lockSurface.screen ? lockSurface.screen.name : "")
             }
         }
+    }
+
+    // Emptied, never deleted, by both sides: FileView keeps returning the old
+    // contents of a file that is gone (measured on 0.3.2), while an emptied or
+    // rewritten one reads correctly after reload().
+    FileView {
+        id: intentFile
+
+        path: lockScreen.lockRuntimeDir + "/intent"
+        blockLoading: true
+        blockWrites: true
+        printErrors: false
+    }
+
+    FileView {
+        id: fallbackFile
+
+        path: lockScreen.lockRuntimeDir + "/fallback"
+        blockLoading: true
+        printErrors: false
     }
 
     // Hyprland confirms an accepted lock within 5s at the latest. Counted in
