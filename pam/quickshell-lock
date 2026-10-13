@@ -1,0 +1,7 @@
+#%PAM-1.0
+# Password authentication for Quickshell's lock screen (components/LockScreen.qml).
+# Install as /etc/pam.d/quickshell-lock, owned by root, mode 0644. Until it is
+# installed the lock screen uses the hyprlock package's file, which is the
+# same single line.
+
+auth        include     login

@@ -6,8 +6,7 @@ import Quickshell.Wayland
 import Quickshell.Services.Pam
 
 // Native session lock screen (ext-session-lock-v1 via WlSessionLock + PAM via
-// PamContext, config "hyprlock" — reuses the already-vetted PAM stack rather
-// than defining a new service file). See
+// PamContext; the service file is chosen in passwordPamConfig()). See
 // /home/hyprhyunwoo/.claude/plans/8-12-memoized-lightning.md for the full
 // design/verification notes.
 //
@@ -343,6 +342,15 @@ Scope {
     // session and this shell must not lock on top of it.
     readonly property string lockRuntimeDir: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/quickshell-lock"
     readonly property string instanceSignature: Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE") || "unknown"
+
+    // The shell's own service file once it is installed (source:
+    // pam/quickshell-lock, root has to put it there), else the hyprlock
+    // package's, which is the same single line. A name that does not exist
+    // would not fail loudly: PAM falls back to "other", which denies.
+    function passwordPamConfig() {
+        pamServiceFile.reload();
+        return pamServiceFile.text().length > 0 ? "quickshell-lock" : "hyprlock";
+    }
 
     function intentPending() {
         intentFile.reload();
@@ -935,7 +943,8 @@ Scope {
         lockState = "authenticating";
         pendingResponse = text;
         pam.user = username;
-        console.log("[LockScreen] calling pam.start() for user=" + username);
+        pam.config = passwordPamConfig();
+        console.log("[LockScreen] calling pam.start() for user=" + username + " config=" + pam.config);
         const started = pam.start();
         console.log("[LockScreen] pam.start() returned " + started);
         pamTimeoutTimer.restart();
@@ -1193,6 +1202,14 @@ Scope {
         id: fallbackFile
 
         path: lockScreen.lockRuntimeDir + "/fallback"
+        blockLoading: true
+        printErrors: false
+    }
+
+    FileView {
+        id: pamServiceFile
+
+        path: "/etc/pam.d/quickshell-lock"
         blockLoading: true
         printErrors: false
     }

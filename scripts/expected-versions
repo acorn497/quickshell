@@ -1,0 +1,7 @@
+# Versions the lock, idle, lid and suspend path was last verified against.
+# scripts/check-versions.sh warns at shell start when an installed one differs.
+# Re-run the lock checks listed in CLAUDE.md before changing a line here.
+quickshell 0.3.2
+hyprland 0.56.2
+hypridle 0.1.8
+hyprlock 0.9.6

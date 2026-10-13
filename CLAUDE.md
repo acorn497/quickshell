@@ -46,6 +46,8 @@
 4. `LockScreen.qml`의 루트는 `Scope`이며 `WlSessionLock`의 직계 자식 id는 `WlSessionLockSurface` 내부에서 접근 불가 — 구조를 재편하지 말 것 (파일 상단 주석 참조).
 5. **`quickshell:power-launchpad` / `power-confirmation`을 디스패치하지 말 것** (2026-09-01, 실제로 사용자 세션이 잠김). PowerLaunchpad는 열릴 때 `selectedPowerIndex`가 0으로 리셋되고 `powerItems[0]`은 `requiresConfirmation: false`인 **Lock**이다. `Keys.onPressed`가 Enter/Return/**Space**로 선택 항목을 즉시 실행하고, 숫자 1~5도 바로 실행하며(1=Lock, 2=Sleep — 둘 다 확인 없음), 마우스 `onEntered`가 선택을 바꾼다. 포커스 그랩 때문에 사용자의 무심한 키 한 번이 그대로 잠금/절전으로 간다. **파워 메뉴 검증은 코드 리뷰로만.**
 6. `shell.qml`의 `LockScreen`은 루트의 첫 번째 객체여야 하고 그 위에 어떤 객체도 선언하지 말 것; `LockScreen.qml` 안에서도 `lockPersistence`와 `sessionLock` 앞에 객체를 추가하지 말 것 (리로드 시 이전 인스턴스를 형제 순번으로 찾는다 — 2026-10-12 실측, `reloadableId`로는 구제되지 않음; 어기면 잠긴 상태에서의 다음 리로드가 잠금 화면을 죽이고 Hyprland의 "lockscreen app died" 화면이 뜬다); 잠겨 있는 동안에는 설정 파일을 저장(리로드)하지 말 것.
+7. **`quickshell ipc call lock engage`, `scripts/session-lock.sh <사유>`, `scripts/lid-closed.sh`, `loginctl lock-session`을 실행하지 말 것** (2026-10-13) — 전부 실제로 세션을 잠근다. 읽기 전용인 것은 `quickshell ipc call lock status`와 `session-lock.sh recover`(잠금 의도가 없으면 즉시 종료)뿐이다. **QML을 저장하기 전에 `quickshell ipc call lock status`가 `unlocked`인지 확인할 것** — 로그를 뒤지는 것보다 확실하다.
+8. **잠금 요청 뒤 2~3초 안에 쉘이 `secure`를 내지 못하면 브로커가 쉘을 SIGKILL하고 hyprlock을 띄운다.** `engage()` ~ `secure` 경로에 메인 스레드를 막는 일을 넣지 말 것. `$XDG_RUNTIME_DIR/quickshell-lock/`의 파일은 **지우지 말고 비울 것**(아래 "잠금 경로" 참조).
 
 ## 확립된 컨벤션
 
@@ -151,6 +153,17 @@
 - **창 보더는 `hyprctl eval 'hl.config({...})'`로 런타임에 밀어넣는다** (`applyWindowBorderAccent` in `shell.qml`). `hyprctl keyword`는 Lua 파서에서 동작하지 않는다. 팔레트 갱신 시 + 설정 복원 후에 호출하고, 끌 때는 `hyprctl reload`로 원복.
 - 그래서 `look-and-feel.lua`의 `col.active_border`/`inactive_border`는 **폴백일 뿐**이고 `hyprctl getoption` 값이 파일과 다른 게 정상이다 (해당 파일에 주석으로 명시됨).
 
+### 잠금 경로: 쉘 밖의 브로커와 hyprlock 폴백 (2026-10-13)
+- **잠금 진입점은 `scripts/session-lock.sh <사유>` 하나다.** IPC `lock engage`(`shell.qml`의 `IpcHandler`)를 `secure`가 나올 때까지 부르고, 안 나오면 hyprlock을 띄운다. SUPER+L(글로벌 + 브로커, 바인드 2개), hypridle(유휴 5분 / 절전 전 / `loginctl lock-session`), 덮개(`scripts/lid-closed.sh`)가 모두 이걸 탄다. **쉘 안에서 잠금을 걸 때는 `root.requestLock(reason)`** — 즉시 잠그고 브로커를 `systemd-run`으로 쉘 cgroup 밖에 띄운다. `lockScreen.engage()`를 직접 부르면 쉘이 잠그다 죽었을 때 받아줄 것이 없다.
+- **기준은 요청이 아니라 `secure`다.** 절전·화면 끔(`runAfterLock`)은 `lockScreen.brokerState === "secure"`에서만 실행된다. 요청 직후 화면을 끄면 잠금 서피스가 첫 프레임을 못 그려서 Hyprland가 5초 타이머로만 확인해 주고, 그 사이 쉘이 IPC에 응답하지 못해 브로커가 hyprlock으로 넘어간다(실측 2026-10-13).
+- **덮개 절전은 logind 소유다** (`/etc/systemd/logind.conf.d/99-quickshell-lid.conf`, `HandleLidSwitch=suspend`). 잠금은 hypridle `inhibit_sleep = 3`이 보장한다 — Hyprland는 락 클라이언트에 `locked`를 보내는 같은 지점에서 lock-notify를 보내므로, 화면이 덮이기 전에는 절전이 풀리지 않는다. 쉘은 `lidCloseAction !== "lock-suspend"`일 때 `handle-lid-switch` inhibitor를 쥐어서 logind를 막고, 죽으면 inhibitor가 풀려 logind 절전으로 떨어진다. 쉘이 스스로 `systemctl suspend`를 부르는 것은 전원 메뉴 Sleep뿐이다.
+- **`misc:allow_session_lock_restore = true`는 살아 있는 락도 통지 없이 대체하게 한다** (0.56.2 `SessionLockManager.cpp`). 죽은 락을 이어받으려면 필요하지만, 쉘과 hyprlock의 경합을 컴포지터가 더는 막아주지 않는다. 그래서 브로커가 파일 셋으로 중재한다: `intent`(잠금을 원함 — 요청 전에 쓰고 인증 해제 뒤에만 비움, 새 프로세스가 이걸 보고 `lockFromIntent()`로 다시 잠근다), `fallback`(hyprlock이 떠 있음 — 쉘은 잠그지 않는다), `compositor-*-at`(hypridle이 찍는 컴포지터의 실제 잠금/해제 시각 — 쉘이 "secure"라는데 이것과 어긋나면 그 락은 대체당한 것이고 브로커가 쉘을 죽인다).
+- **`FileView`는 삭제된 파일에 대해 예전 내용을 계속 돌려준다** (0.3.2 실측: `rm` 뒤 `reload()` + `text()`가 그대로). 없는 파일은 빈 문자열, 비우거나 다시 쓴 파일은 `reload()` 뒤 정상이다. 쉘이 읽는 상태 파일은 양쪽 모두 `: > file` / `setText("")`로만 비운다.
+- **`quickshell ipc call`은 대상이 없어도 종료 코드 0이다** ("Target not found."만 출력). 스크립트는 출력 문자열로 판정할 것.
+- **`quickshell.service`는 `KillMode` 기본값(control-group)이다.** 쉘이 멈추거나 죽으면 `Process` 자식과 `execDetached`로 띄운 것까지 전부 죽는다. 쉘보다 오래 살아야 하는 것은 `systemd-run --user --scope`로 띄울 것(`ControlCenterLaunchPage.runInOwnScope()`, `awww-daemon`). 재시작 주체는 systemd 하나다 — Quickshell 자체 크래시 핸들러는 꺼 두었다(`QS_DISABLE_CRASH_HANDLER`). `PamContext`가 쉘을 fork한 자식에서 도는데 그 자식이 핸들러를 상속해서, 부모가 죽은 뒤 크래시하면 쉘을 통째로 하나 더 띄웠다(2026-10-12 중복 인스턴스의 원인).
+- 브로커 분기는 `scripts/test_session_lock.sh`로 돌린다(쉘·hyprlock·컴포지터를 스텁으로 대체, 아무것도 잠그지 않는다). 브로커를 고치면 반드시 돌릴 것.
+- **패키지 업그레이드 뒤 점검** (`scripts/check-versions.sh`가 `scripts/expected-versions`와 다르면 시작 시 알린다): 잠근 채 QML 저장 → 잠금 화면 유지 + `lock status`가 `secure` / 잠근 채 `pkill -SEGV -x quickshell` → 잠금 화면 복귀 / 쉘을 `kill -STOP` 한 채 덮개 닫기 → hyprlock / `systemctl suspend` → 잠긴 뒤 절전. 전부 사용자가 TTY를 열어 두고 수행한다.
+
 ### 잠금화면 (LockScreen.qml)
 - **라이브 전환(P3, 2026-10-07)**: `WorkspaceCamera.pluginAvailable` 검출을 공유한다(`DISABLED` 제외). `shortcut` / `power-menu`만 잠금 전에 `quickshell-lock-curtain` 레이어(Overlay, Exclusive 입력)를 매핑하고, 벽지 준비 + 최소 32ms 또는 최대 120ms 뒤 `slide_lock(720 * motionScale)`을 보낸다. `locking` ACK 150ms, `covered` → 이미 덮인 잠금 서피스 생성 → `WlSessionLock.secure`에서 레이어 unmap / `slide_end`. 카드·시계는 다음 tick에 페이드인한다. `LockBackdrop.qml`은 두 커튼의 벽지 / FastBlur(64) / `#40000000`을 공유하며 레이어는 기존 정지 배경까지 포함해 불투명하다.
 - 라이브 잠금 실패 / 무응답은 레이어를 내리고 기존 grim 경로로 돌아간다. **1초 `lockEngageSafetyTimer`는 engage 시작 때 켜고 폴백에서 연장하지 않는다.** 슬라이드 도중 lid 요청이 들어와도 바로 grim 경로로 전환한다. `lid` / 절전 / 알 수 없는 사유는 처음부터 기존 경로이며 `lock-suspend` 배선은 그대로다.
@@ -159,7 +172,7 @@
 - 리로드 복구: 이미 held인 잠금은 기존처럼 재인증을 요구하고 커튼을 덮은 채 복구한다. 프리락 중 리로드는 `lockPending`을 복원해 즉시 잠근다. 플러그인 검출이 늦게 도착해도 이전 unlock arm은 `slide_end`로 정리한다. `WlSessionLockSurface.visible` 구독 금지, 해제는 `finishUnlock()`의 `lockPersistence.lockHeld = false` 한 곳뿐이다.
 - 폴백/프리뷰 커튼 전환: grim 스냅샷(→ `XDG_RUNTIME_DIR`, 잠금 해제 시 삭제)이 커튼 하단에 지오메트리 바인딩으로 종속. 애니메이션할 Item에 `anchors.fill`을 쓰면 y가 무시된다 — 명시적 width/height 사용.
 - 폴백 잠금은 grim 종료 후 `engageLock()`(멱등, 1초 폴백 타이머), 해제는 retract 애니메이션 `onFinished` → `finishUnlock()`(멱등, 1.6초 백스톱 타이머). **월클럭 타이머와 애니메이션을 경주시키지 말 것** — 완료 시그널로 구동한다.
-- 인증은 PamContext(config "hyprlock"), 응답은 `onPamMessage`에서만 `respond()` (공식 예제 패턴), 8초 PAM 타임아웃 안전장치 있음.
+- 인증은 PamContext(서비스 파일은 `/etc/pam.d/quickshell-lock`이 있으면 그것, 없으면 `hyprlock` — `passwordPamConfig()`. 없는 이름을 주면 PAM이 조용히 `other`(거부)로 떨어진다), 응답은 `onPamMessage`에서만 `respond()` (공식 예제 패턴), 8초 PAM 타임아웃 안전장치 있음.
 - 잠금 UI는 `LockSurfaceContent.qml`에 있고 컨트롤러 객체(`lock`) 하나만 받는다(계약은 파일 상단 주석). 실제 잠금은 `LockScreen`, 프리뷰는 `LockPreview`(가짜 PAM: `fail` 입력 시 실패, 그 외 성공)가 컨트롤러다.
 - 프리뷰 상단 칩(Slow auth / Max tries / Low battery / Charging / Fake track / Slow motion)으로 재현하기 어려운 상태를 띄운다. `motionScale`은 시각 애니메이션에만 곱하고 로직 타이머(idle·PAM 타임아웃)에는 곱하지 않는다.
 - 멀티 모니터: 카드는 잠금 시점의 포커스 모니터(`primaryScreenName`)에만 뜬다. **모니터 1개면 `lockSurface.screen`을 읽지 않는다**(단락 평가). 주 모니터 판정이 불확실하면 모든 화면에 카드를 띄운다 — 카드 0개는 잠금 해제 불가다.
