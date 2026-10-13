@@ -48,6 +48,9 @@ Scope {
     property int fingerprintPromptDemoIndex: 0
     property bool hyprlandCursorNoWarps: true
     property string lidCloseAction: "lock-suspend"
+    // True once logind suspends on lid close by itself (HandleLidSwitch is
+    // not "ignore"). The shell then must not ask for a second suspend.
+    property bool logindSuspendsOnLid: false
     property bool presenceLockEnabled: false
     property string presenceLockDevice: ""
     property bool presenceLockBleEnabled: false
@@ -229,6 +232,15 @@ Scope {
     function toggleClipboardTab() {
         closeOverlaysExcept("control-center");
         centerBar.toggleControlCenterTab("launch", "clipboard");
+    }
+
+    // Any lid action other than suspend needs logind's own lid handling held
+    // off. Driven explicitly: a `running` binding breaks when the process
+    // exits on its own.
+    function syncLidInhibitor() {
+        const wanted = lidCloseAction !== "lock-suspend";
+        if (wanted !== lidInhibitProcess.running)
+            lidInhibitProcess.running = wanted;
     }
 
     function suspendSystem() {
@@ -776,7 +788,10 @@ Scope {
         queueSavePreferences();
     }
     onHyprlandCursorNoWarpsChanged: queueSavePreferences()
-    onLidCloseActionChanged: queueSavePreferences()
+    onLidCloseActionChanged: {
+        queueSavePreferences();
+        syncLidInhibitor();
+    }
     onPresenceLockEnabledChanged: queueSavePreferences()
     onPresenceLockDeviceChanged: queueSavePreferences()
     onPresenceLockBleEnabledChanged: queueSavePreferences()
@@ -795,6 +810,7 @@ Scope {
         loadingPreferences = true;
         loadPreferences(preferencesFile.text());
         loadingPreferences = false;
+        syncLidInhibitor();
         preferencesReady = true;
         savePreferences();
         Tokens.motionLevel = root.motionLevel;
@@ -1134,6 +1150,38 @@ Scope {
         id: lidActionProcess
     }
 
+    // The inhibitor lasts only as long as this process, so a dead shell falls
+    // back to logind suspending on lid close (and hypridle locking first).
+    // setpriv takes the placeholder down with systemd-inhibit even on SIGKILL.
+    Process {
+        id: lidInhibitProcess
+
+        command: ["/usr/bin/systemd-inhibit", "--what=handle-lid-switch", "--who=Quickshell",
+            "--why=Lid close is handled by the shell", "--mode=block",
+            "/usr/bin/setpriv", "--pdeathsig", "TERM", "/usr/bin/sleep", "infinity"]
+        onExited: lidInhibitRetryTimer.restart()
+    }
+
+    Timer {
+        id: lidInhibitRetryTimer
+
+        interval: 5000
+        onTriggered: root.syncLidInhibitor()
+    }
+
+    // Read again on every lid-open, so a changed logind.conf is picked up
+    // without restarting the shell.
+    Process {
+        id: logindLidProcess
+
+        command: ["/usr/bin/busctl", "get-property", "org.freedesktop.login1", "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager", "HandleLidSwitch", "HandleLidSwitchExternalPower"]
+        running: true
+        stdout: StdioCollector {
+            onStreamFinished: root.logindSuspendsOnLid = text.indexOf('"') !== -1 && text.indexOf('"ignore"') === -1
+        }
+    }
+
     Process {
         id: fcitxToggleProcess
 
@@ -1413,7 +1461,8 @@ Scope {
                 break;
             case "lock-suspend":
                 root.requestLock("lid");
-                root.runAfterLock("suspend");
+                if (!root.logindSuspendsOnLid)
+                    root.runAfterLock("suspend");
                 break;
             }
         }
@@ -1424,6 +1473,8 @@ Scope {
         name: "lid-open"
         description: "React to the laptop lid opening per lidCloseAction"
         onPressed: {
+            if (!logindLidProcess.running)
+                logindLidProcess.running = true;
             if (root.lidCloseAction === "lock-display-off") {
                 if (root.postLockAction === "display-off")
                     root.postLockAction = "";

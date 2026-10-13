@@ -29,6 +29,7 @@ run_case() {
         INTERACTIVE_BUDGET_MS=600
         IMMEDIATE_BUDGET_MS=400
         UNREACHABLE_GRACE_MS=200
+        LATE_CONFIRM_MS=800
         log() { :; }
         notify() { :; }
         fallback_running() { return 1; }
@@ -94,6 +95,14 @@ run_case "hyprlock keeps failing" 1 3 idle setup
 # hyprlock is refused because the shell got the lock in the meantime.
 setup() { answers ""; run_fallback() { echo x >> "$dir/fallbacks"; answers secure; return 1; }; }
 run_case "hyprlock refused, shell secure" 0 1 idle setup
+
+# Display went off right after the request: hyprlock is refused, and the
+# compositor confirms the shell's lock only after its own timeout.
+setup() { answers locking; run_fallback() { echo x >> "$dir/fallbacks"; return 1; }; sleep_orig="$(command -v sleep)"; ( "$sleep_orig" 1.6; answers secure ) & }
+run_case "shell confirms late" 0 3 idle setup
+
+setup() { answers locking; run_fallback() { echo x >> "$dir/fallbacks"; return 1; }; }
+run_case "shell never confirms, hyprlock fails" 1 3 idle setup
 
 setup() { answers secure; mkdir -p "$dir/quickshell-lock"; exec 8>"$dir/quickshell-lock/broker.lock"; flock -n 8; }
 run_case "second broker backs off" 0 0 - setup

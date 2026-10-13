@@ -22,6 +22,9 @@ IMMEDIATE_BUDGET_MS=2000
 # reload takes the IPC handler away for about half a second.
 UNREACHABLE_GRACE_MS=1000
 FALLBACK_ATTEMPTS=3
+# Hyprland confirms an accepted lock within 5s even when no frame could be
+# drawn (display already off).
+LATE_CONFIRM_MS=6000
 
 log() {
     printf 'session-lock: %s\n' "$*" >&2
@@ -101,9 +104,19 @@ main() {
     for (( attempt = 1; attempt <= FALLBACK_ATTEMPTS; attempt++ )); do
         run_fallback && exit 0
         # hyprlock is refused while the shell holds the lock after all.
-        [[ "$(shell_engage "$reason")" == "secure" ]] && exit 0
+        state="$(shell_engage "$reason")"
+        [[ "$state" == "secure" ]] && exit 0
         log "hyprlock exited with an error (attempt $attempt of $FALLBACK_ATTEMPTS)"
         sleep 0.3
+    done
+
+    # A shell still answering "locking" has most likely been granted the lock
+    # (which is what refused hyprlock) and is only waiting for confirmation.
+    deadline=$(( $(now_ms) + LATE_CONFIRM_MS ))
+    while [[ "$state" == "locking" ]] && (( $(now_ms) < deadline )); do
+        sleep 0.2
+        state="$(shell_engage "$reason")"
+        [[ "$state" == "secure" ]] && exit 0
     done
 
     log "neither the shell nor hyprlock locked the session"
