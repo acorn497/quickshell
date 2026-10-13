@@ -8,6 +8,7 @@ PanelWindow {
 
     signal confirmationRequested(var item)
     signal lockRequested()
+    signal sleepRequested()
 
     property bool open: false
     property bool closing: false
@@ -50,7 +51,7 @@ PanelWindow {
         "key": "2",
         "accent": powerLaunchpad.accentAltColor,
         "icon": "moon",
-        "command": "systemctl suspend",
+        "action": "lock-sleep",
         "danger": false,
         "requiresConfirmation": false
     }, {
@@ -121,6 +122,11 @@ PanelWindow {
 
         if (item.action === "lock-screen") {
             powerLaunchpad.lockRequested();
+            return;
+        }
+
+        if (item.action === "lock-sleep") {
+            powerLaunchpad.sleepRequested();
             return;
         }
 

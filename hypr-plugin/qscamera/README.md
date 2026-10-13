@@ -99,6 +99,30 @@ scale rather than stretching it to cover ten plates. Later workspace overlays
 or footer content can therefore be missing; there is no tiling/recovery path.
 If no valid texture arrives, plates still render and the strip is omitted.
 
+## Blurred wallpaper backdrop
+
+`WorkspaceCameraBackdrop.qml` supplies the opaque, click-through monitor-sized
+layer **`quickshell-workspace-backdrop`**. Its shared `WorkspaceBackdropContent`
+decodes the current wallpaper at quarter size, applies `FastBlur` radius 64,
+and tints it with the opaque shell background colour at 0.35 opacity. Missing
+or unloaded wallpaper leaves that same opaque colour; QML fallback mode uses
+the shared content above its existing opaque background rectangle.
+
+The camera pass keeps its opaque `bg_col` clear, draws the backdrop immediately
+after the clear and before the plates, then draws the strip. The backdrop box
+is the full monitor, scaled only by output scale; it does not follow the camera
+transform. Its alpha uses the strip ramp `clamp((1-s)/(1-0.36), 0, 1)` so a late
+texture does not pop at the aligned endpoint. Missing or invalid buffers/textures
+leave the clear colour visible. The normal layer helpers and `renderLayer`
+hook exclude both camera-owned namespaces, including captures and unmap
+snapshots. Both surfaces receive frame/presentation feedback after composition,
+even in aligned frames where alpha is zero.
+
+Version 0.2.2 appends a `backdrop` capability token to camera events. QML maps
+the backdrop only after receiving this token for the current camera session;
+the loaded 0.2.1 plugin cannot hide this namespace, so it must never map there.
+Version 0.2.2 has **not** undergone nested GPU or visual verification.
+
 ## Build
 
 Requires the existing Hyprland development headers and their dependencies, g++
@@ -132,6 +156,13 @@ After testing in a disposable nested compositor, the user can load this exact
 build into a matching compositor:
 
 ```sh
+hyprctl plugin load /home/hyprhyunwoo/.config/quickshell/hypr-plugin/qscamera/qscamera.so
+```
+
+To replace an already loaded build, the user runs these two commands:
+
+```sh
+hyprctl plugin unload /home/hyprhyunwoo/.config/quickshell/hypr-plugin/qscamera/qscamera.so
 hyprctl plugin load /home/hyprhyunwoo/.config/quickshell/hypr-plugin/qscamera/qscamera.so
 ```
 
@@ -213,7 +244,8 @@ curtain = (0, (p-1)*H, W, H)
 Every unlocked frame captures the active monitor composition through the native
 workspace renderer into a full-resolution FB, including background/bottom,
 windows, top/overlay layers, layer popups and fadeouts. The layer hook always
-excludes `quickshell-lock-curtain` and `quickshell-workspace-strip`. The slide
+excludes `quickshell-lock-curtain`, `quickshell-workspace-strip`, and
+`quickshell-workspace-backdrop`. The slide
 pass clears opaque black, draws the scaled live desktop, then the curtain.
 Lock slides use the layer's current texture and forward presentation/frame
 feedback to its surface tree and the captured clients once per output frame.
@@ -224,22 +256,29 @@ surface/texture references and capture pass are released before `armed`;
 subsequent unlock frames use only the copied FB. The first unlocked output frame
 keeps p=1; animation time starts after that frame, including zero-duration calls.
 
-Session-lock events immediately end any rendering slide, and every capture,
-workspace hook and draw checks the current lock state independently. Capture
+Session-lock events move a lock slide to a fully covered `handoff`: the desktop
+FB is released immediately, and only opaque lock UI (or black if unavailable)
+is drawn until the native lock renderer has a safe frame. Other rendering
+slides end on lock. Every desktop capture, workspace hook and draw checks the
+current lock state independently. Capture
 and armed states leave the native lock renderer alone and never render desktop
 content. Monitor removal, geometry/scale/DPMS changes, unavailable resources or
 caught failures end the slide. Full output damage and scanout blocking apply
-only while composing an unlocked slide; normal rendering is restored on end.
+while composing an unlocked slide or the opaque lock handoff; normal rendering
+is restored on end.
 
 ```text
 qsslide>>state,p,monitorName[,reason]
 ```
 
-States: `locking`, `covered`, `armed`, `unlocking`, `done`, `failed`. Events are
+States: `locking`, `covered`, `handoff`, `armed`, `unlocking`, `done`, `failed`. Events are
 transition notifications, separate from camera transforms. `done` is emitted on
 completion or termination. IPC is best-effort; QML must retain independent lock
-and unlock deadlines. This build has not been loaded or exercised against a
-real lock; the user must reload it and perform visual verification themselves.
+and unlock deadlines. Version 0.2.1 passed nested GPU camera/slide rendering,
+a mock session-lock protocol round trip, unlock UI pixel checks, and unload.
+That tested 0.2.1 binary is loaded in the real session; 0.2.2 has not undergone
+nested GPU verification. User visual confirmation of
+the final lock handoff and unlock UI corrections is pending.
 A fatal native/GPU crash can terminate the compositor and cannot be recovered
 by a QML timer.
 
@@ -261,7 +300,7 @@ hl.config({
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `plugin.qscamera.bg_col` | `rgb(101713)` | Gap/screen background. Alpha is forced to 1. Wallpaper retains Hyprland's normal background behaviour. |
+| `plugin.qscamera.bg_col` | `rgb(101713)` | Opaque camera clear/fallback behind the backdrop and plates. Plate wallpaper retains Hyprland's normal background behaviour. |
 | `plugin.qscamera.gap` | `66` | Must be 66 for the shared strip contract; `open()` rejects other values so QML can fall back. |
 | `plugin.qscamera.overview_scale` | `0.36` | Overview scale; clamped to 0.05..1, non-finite values fall back to 0.36. |
 
@@ -273,12 +312,14 @@ sampled on `open()`. A config change takes effect on the next open.
 qscamera posts through `g_pEventManager->postEvent()`:
 
 ```text
-qscamera>>state,scale,tx,ty,monitorName,fromScale,fromTx,fromTy,toScale,toTx,toTy,durationMs,elapsedMs
-qscamera>>panning,0.360,-3548.280,345.600,DP-1,0.360,-3521.880,345.600,0.360,-4695.840,345.600,180,32
+qscamera>>state,scale,tx,ty,monitorName,fromScale,fromTx,fromTy,toScale,toTx,toTy,durationMs,elapsedMs,backdrop
+qscamera>>panning,0.360,-3548.280,345.600,DP-1,0.360,-3521.880,345.600,0.360,-4695.840,345.600,180,32,backdrop
 ```
 
 States are `opening`, `overview`, `panning`, `landing`, `closed`. The first five
-fields retain their original order. `from*`, `to*` and `durationMs` describe the
+fields retain their original order. The trailing `backdrop` token advertises
+camera-owned backdrop rendering in 0.2.2; older consumers can ignore it.
+`from*`, `to*` and `durationMs` describe the
 current animation segment; while idle, both endpoints are the current transform
 and elapsed time equals the segment duration. `elapsedMs` is clamped to the
 segment duration while animating. Transform fields always have three decimals;
@@ -295,9 +336,10 @@ state event they receive.
 
 ## Safety and known limits
 
-- Build and static checks only have been performed. No plugin load, compositor
-  control or session lock was executed. Pixel matching, GPU rendering, live
-  application updates and IPC cadence need a disposable compositor test.
+- Version 0.2.1 build, camera geometry, nested GPU camera/slide rendering, a mock session-lock
+  round trip, unlock UI pixels, and unload survival passed. Real-session visual
+  confirmation of the final corrections is pending; see `plans/qscamera-plugin.md`.
+  Version 0.2.2 backdrop rendering has not undergone nested GPU or visual checks.
 - One camera on one focused output, positive workspace IDs 1..10. Workspaces
   assigned to another output appear as background-only plates; they are never
   moved or created. Missing/removed workspaces are re-queried each frame and

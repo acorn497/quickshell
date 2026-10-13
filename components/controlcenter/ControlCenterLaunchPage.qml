@@ -10,20 +10,38 @@ Item {
 
     required property var host
     readonly property bool active: host.active && visible
-    property int selectedTab: 0
+    readonly property int selectedTab: host.launchMode === "files" ? 1 : host.launchMode === "clipboard" ? 2 : 0
     property int selectedAppIndex: 0
     property int selectedFileIndex: 0
+    property int selectedClipIndex: 0
     property string appQuery: ""
     property var filteredApplications: []
     property var fileResults: []
+    readonly property var clipResults: appQuery.trim().length === 0 ? ClipboardService.entries
+        : ClipboardService.entries.filter(entry => String(entry.preview).toLowerCase().indexOf(appQuery.trim().toLowerCase()) !== -1)
+    readonly property var selectedClip: clipResults.length > 0 ? clipResults[Math.max(0, Math.min(selectedClipIndex, clipResults.length - 1))] : null
     property bool applicationsReady: false
     property int applicationLoadAttempts: 0
     property bool fileSearchPending: false
     property string fileSearchQuery: ""
-    readonly property var results: selectedTab === 0 ? filteredApplications : fileResults
-    readonly property int selectedIndex: selectedTab === 0 ? selectedAppIndex : selectedFileIndex
+    property string previewEntryId: ""
+    property string loadedPreviewId: ""
+    property string loadedPreviewText: ""
+    property string runningPreviewId: ""
+    property bool previewImageReady: false
+    property bool previewTruncated: false
+    readonly property bool previewLoaded: !!selectedClip && loadedPreviewId === previewEntryId
+    readonly property bool previewEditable: previewLoaded && !selectedClip.isImage && !previewTruncated
+        && loadedPreviewText.length <= ClipboardService.maxEditableChars
+    readonly property bool previewDirty: previewEditable && previewEditor.text !== loadedPreviewText
+    readonly property var results: selectedTab === 0 ? filteredApplications : selectedTab === 1 ? fileResults : clipResults
+    readonly property int selectedIndex: selectedTab === 0 ? selectedAppIndex : selectedTab === 1 ? selectedFileIndex : selectedClipIndex
     readonly property bool searchingFiles: selectedTab === 1 && appQuery.trim().length >= 2
         && (fileSearchPending || fileSearchProcess.running)
+
+    function requestMode(index) {
+        host.tabRequested("launch", index === 1 ? "files" : index === 2 ? "clipboard" : "apps");
+    }
 
     function focusSearch() {
         if (!active)
@@ -38,12 +56,15 @@ Item {
         applicationsReady = false;
         selectedAppIndex = 0;
         selectedFileIndex = 0;
+        selectedClipIndex = 0;
         fileResults = [];
         fileSearchPending = false;
         appQuery = "";
-        selectedTab = host.launcherDefaultTab;
         resultList.contentY = 0;
         refreshApplications();
+        resetPreview();
+        if (selectedTab === 2)
+            ClipboardService.refresh();
         Qt.callLater(focusSearch);
     }
 
@@ -221,8 +242,10 @@ Item {
             return;
         if (selectedTab === 0)
             selectedAppIndex = wrapIndex(selectedAppIndex, delta, results.length);
-        else
+        else if (selectedTab === 1)
             selectedFileIndex = wrapIndex(selectedFileIndex, delta, results.length);
+        else
+            selectedClipIndex = wrapIndex(selectedClipIndex, delta, results.length);
         revealSelection();
     }
 
@@ -232,8 +255,53 @@ Item {
         const result = results[Math.max(0, Math.min(selectedIndex, results.length - 1))];
         if (selectedTab === 0)
             launchApp(result);
-        else
+        else if (selectedTab === 1)
             openFile(result);
+        else
+            pickClip(result);
+    }
+
+    function pickClip(entry) {
+        ClipboardService.select(entry);
+        host.closeRequested();
+    }
+
+    // The loaded text is kept per entry id, so without this an edit abandoned
+    // by closing the panel would still be in the editor on the next open.
+    function resetPreview() {
+        loadedPreviewId = "";
+        previewTimer.restart();
+    }
+
+    function copyPreview() {
+        if (!selectedClip)
+            return;
+        if (previewDirty) {
+            if (previewEditor.text.length === 0 || previewEditor.text.length > ClipboardService.maxEditableChars)
+                return;
+            ClipboardService.copyText(previewEditor.text);
+            host.closeRequested();
+        } else {
+            pickClip(selectedClip);
+        }
+    }
+
+    function refreshSelectedPreview() {
+        const entry = selectedClip;
+        if (selectedTab !== 2 || !entry)
+            return;
+        if (previewEntryId === entry.id && loadedPreviewId === entry.id)
+            return;
+        previewEntryId = entry.id;
+        if (!previewProcess.running) {
+            runningPreviewId = entry.id;
+            previewImageReady = false;
+            previewTruncated = false;
+            if (entry.isImage)
+                previewProcess.exec(ClipboardService.imageDecodeCommand(entry));
+            else
+                previewProcess.exec(["/usr/bin/bash", "-lc", "printf '%s\\n' \"$(/usr/bin/cliphist decode \"$1\" | wc -c)\"; /usr/bin/cliphist decode \"$1\" | head -c \"$2\"", "_", entry.id, String(ClipboardService.maxPreviewBytes)]);
+        }
     }
 
     onActiveChanged: {
@@ -244,6 +312,7 @@ Item {
     }
     onAppQueryChanged: {
         selectedAppIndex = 0;
+        selectedClipIndex = 0;
         refreshApplications();
         if (active && selectedTab === 1) {
             fileSearchPending = appQuery.trim().length >= 2;
@@ -252,12 +321,27 @@ Item {
         Qt.callLater(revealSelection);
     }
     onSelectedTabChanged: {
+        if (active && selectedTab === 2) {
+            selectedClipIndex = 0;
+            resetPreview();
+            ClipboardService.refresh();
+        }
         if (active && selectedTab === 1)
             fileSearchTimer.restart();
         else
             fileSearchTimer.stop();
         Qt.callLater(focusSearch);
         Qt.callLater(revealSelection);
+    }
+
+    onClipResultsChanged: selectedClipIndex = Math.max(0, Math.min(selectedClipIndex, clipResults.length - 1))
+    // Forgotten along with the last entry: a wiped history may hand its ids
+    // out again, and a new entry must not inherit what was loaded for an old one.
+    onSelectedClipChanged: {
+        previewEntryId = selectedClip ? selectedClip.id : "";
+        if (!selectedClip)
+            loadedPreviewId = "";
+        previewTimer.restart();
     }
 
     Timer {
@@ -272,6 +356,34 @@ Item {
 
         interval: Tokens.durBarResize
         onTriggered: launchPage.refreshFiles()
+    }
+
+    Timer {
+        id: previewTimer
+        interval: Tokens.durFast
+        onTriggered: launchPage.refreshSelectedPreview()
+    }
+
+    Process {
+        id: previewProcess
+        onExited: {
+            if (launchPage.runningPreviewId === launchPage.previewEntryId) {
+                launchPage.loadedPreviewId = launchPage.runningPreviewId;
+                if (launchPage.selectedClip && launchPage.selectedClip.isImage) {
+                    launchPage.loadedPreviewText = "";
+                } else {
+                    const separator = previewStdout.text.indexOf("\n");
+                    const size = separator >= 0 ? Number(previewStdout.text.substring(0, separator).trim()) : 0;
+                    launchPage.loadedPreviewText = separator >= 0 ? previewStdout.text.substring(separator + 1) : "";
+                    launchPage.previewTruncated = size > ClipboardService.maxPreviewBytes;
+                    previewEditor.text = launchPage.loadedPreviewText;
+                }
+                launchPage.previewImageReady = true;
+            } else {
+                previewTimer.restart();
+            }
+        }
+        stdout: StdioCollector { id: previewStdout; waitForEnd: true }
     }
 
     Connections {
@@ -322,7 +434,7 @@ Item {
             iconName: "layout-grid"
             selected: launchPage.selectedTab === 0
             onClicked: {
-                launchPage.selectedTab = 0;
+                launchPage.requestMode(0);
                 launchPage.focusSearch();
             }
         }
@@ -333,9 +445,29 @@ Item {
             iconName: "folder"
             selected: launchPage.selectedTab === 1
             onClicked: {
-                launchPage.selectedTab = 1;
+                launchPage.requestMode(1);
                 launchPage.focusSearch();
             }
+        }
+
+        ControlCenterSmallButton {
+            host: launchPage.host
+            label: "Clipboard"
+            iconName: "layers"
+            selected: launchPage.selectedTab === 2
+            onClicked: {
+                launchPage.requestMode(2);
+                launchPage.focusSearch();
+            }
+        }
+
+        ControlCenterIconButton {
+            host: launchPage.host
+            anchors.verticalCenter: parent.verticalCenter
+            iconName: "trash-2"
+            tooltipText: "Clear history"
+            visible: launchPage.selectedTab === 2 && ClipboardService.entries.length > 0
+            onClicked: ClipboardService.wipeAll()
         }
     }
 
@@ -377,17 +509,38 @@ Item {
             font.pixelSize: Tokens.textBodyLarge
             clip: true
             focus: launchPage.active
-            Accessible.name: launchPage.selectedTab === 0 ? "Search apps" : "Search files"
+            Accessible.name: launchPage.selectedTab === 0 ? "Search apps" : launchPage.selectedTab === 1 ? "Search files" : "Search clipboard"
             onTextChanged: launchPage.appQuery = text
             Keys.onEscapePressed: launchPage.host.closeRequested()
             Keys.onUpPressed: launchPage.moveAppSelection(-1)
             Keys.onDownPressed: launchPage.moveAppSelection(1)
-            Keys.onReturnPressed: launchPage.launchSelectedApp()
-            Keys.onEnterPressed: launchPage.launchSelectedApp()
-            Keys.onTabPressed: launchPage.selectedTab = launchPage.selectedTab === 0 ? 1 : 0
-            Keys.onBacktabPressed: launchPage.selectedTab = launchPage.selectedTab === 0 ? 1 : 0
+            Keys.onReturnPressed: launchPage.selectedTab === 2 ? launchPage.copyPreview() : launchPage.launchSelectedApp()
+            Keys.onEnterPressed: launchPage.selectedTab === 2 ? launchPage.copyPreview() : launchPage.launchSelectedApp()
+            Keys.onTabPressed: launchPage.requestMode((launchPage.selectedTab + 1) % 3)
+            Keys.onBacktabPressed: launchPage.requestMode((launchPage.selectedTab + 2) % 3)
             Keys.onPressed: event => {
-                if (event.key === Qt.Key_PageDown) {
+                if (launchPage.selectedTab === 2 && event.key === Qt.Key_E && (event.modifiers & Qt.ControlModifier)) {
+                    if (launchPage.previewEditable) {
+                        previewEditor.forceActiveFocus();
+                        previewEditor.cursorPosition = previewEditor.text.length;
+                    }
+                    event.accepted = true;
+                    return;
+                }
+                if (launchPage.selectedTab === 2 && launchPage.appQuery.length === 0
+                        && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+                    const digit = event.key >= Qt.Key_1 && event.key <= Qt.Key_9 ? event.key - Qt.Key_1
+                        : event.key === Qt.Key_0 ? 9 : -1;
+                    if (digit >= 0 && digit < launchPage.clipResults.length) {
+                        launchPage.pickClip(launchPage.clipResults[digit]);
+                        event.accepted = true;
+                        return;
+                    }
+                }
+                if (launchPage.selectedTab === 2 && event.key === Qt.Key_Delete && (event.modifiers & Qt.ShiftModifier)) {
+                    ClipboardService.deleteEntry(launchPage.selectedClip);
+                    event.accepted = true;
+                } else if (event.key === Qt.Key_PageDown) {
                     launchPage.moveAppSelection(launchPage.pageStep());
                     event.accepted = true;
                 } else if (event.key === Qt.Key_PageUp) {
@@ -401,7 +554,7 @@ Item {
             anchors.left: searchInput.left
             anchors.verticalCenter: parent.verticalCenter
             visible: searchInput.text.length === 0
-            text: launchPage.selectedTab === 0 ? "Search apps" : "Search files"
+            text: launchPage.selectedTab === 0 ? "Search apps" : launchPage.selectedTab === 1 ? "Search files" : "Search clipboard"
             color: launchPage.host.faintTextColor
             font.family: launchPage.host.textFamily
             font.pixelSize: Tokens.textBodyLarge
@@ -421,8 +574,13 @@ Item {
         ListView {
             id: resultList
 
-            anchors.fill: parent
-            anchors.margins: Tokens.space1
+            anchors.left: parent.left
+            anchors.leftMargin: Tokens.space1
+            anchors.top: parent.top
+            anchors.topMargin: Tokens.space1
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: Tokens.space1
+            width: launchPage.selectedTab === 2 ? Math.round((parent.width - Tokens.space1 * 3) * 0.44) : parent.width - Tokens.space1 * 2
             model: launchPage.results
             currentIndex: launchPage.selectedIndex
             spacing: Tokens.space1
@@ -430,7 +588,11 @@ Item {
             boundsBehavior: Flickable.StopAtBounds
             keyNavigationEnabled: false
 
-            delegate: Rectangle {
+            delegate: launchPage.selectedTab === 2 ? clipDelegate : resultDelegate
+
+            Component {
+                id: resultDelegate
+                Rectangle {
                 id: resultRow
 
                 required property var modelData
@@ -540,6 +702,7 @@ Item {
                 Behavior on color {
                     ColorAnimation { duration: Tokens.durFast; easing.type: Tokens.easeStandard }
                 }
+                }
             }
 
             ScrollBar.vertical: ScrollBar {
@@ -554,6 +717,305 @@ Item {
             }
         }
 
+        Component {
+            id: clipDelegate
+            Rectangle {
+                id: clipRow
+                required property var modelData
+                required property int index
+                readonly property string previewPath: ClipboardService.imagePath(modelData)
+                property bool thumbnailReady: false
+                readonly property bool selected: index === launchPage.selectedClipIndex
+                // The ListView swaps model and delegate in no fixed order on
+                // a mode change, so this can briefly be handed an app or a
+                // file path instead of a clipboard entry.
+                readonly property bool isImage: !!(modelData && modelData.isImage)
+                readonly property string previewText: String(modelData && modelData.preview || "")
+                readonly property string metaText: String(modelData && modelData.meta || "")
+                width: resultList.width
+                height: Tokens.rowHeightCompact
+                radius: Tokens.radiusRow
+                color: selected ? launchPage.host.panelActiveFillColor : rowHover.hovered ? launchPage.host.panelMutedCardColor : "transparent"
+                border.color: selected ? launchPage.host.borderColor : "transparent"
+                border.width: selected ? Tokens.borderThin : 0
+                Component.onCompleted: {
+                    if (isImage)
+                        rowDecode.exec(ClipboardService.imageDecodeCommand(modelData));
+                }
+                Process {
+                    id: rowDecode
+                    onExited: clipRow.thumbnailReady = true
+                }
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: Tokens.space1
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Tokens.space4
+                    horizontalAlignment: Text.AlignHCenter
+                    visible: launchPage.appQuery.trim().length === 0 && clipRow.index < 10
+                    text: String((clipRow.index + 1) % 10)
+                    color: launchPage.host.faintTextColor
+                    font.family: launchPage.host.monoFamily
+                    font.pixelSize: Tokens.textCaption
+                }
+
+                Item {
+                    id: clipImageSlot
+                    anchors.left: parent.left
+                    anchors.leftMargin: Tokens.space4 + Tokens.space2
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Tokens.iconLarge
+                    height: Tokens.iconLarge
+                    visible: clipRow.isImage
+                    Image {
+                        id: clipThumbnail
+                        anchors.fill: parent
+                        source: clipRow.thumbnailReady ? "file://" + clipRow.previewPath : ""
+                        sourceSize.width: width * 2
+                        fillMode: Image.PreserveAspectFit
+                        asynchronous: true
+                    }
+                    SvgIcon {
+                        anchors.centerIn: parent
+                        iconName: "image"
+                        iconSize: Tokens.iconMedium
+                        iconColor: launchPage.host.mutedTextColor
+                        visible: clipThumbnail.status !== Image.Ready
+                    }
+                }
+
+                Column {
+                    anchors.left: clipRow.isImage ? clipImageSlot.right : parent.left
+                    anchors.leftMargin: clipRow.isImage ? Tokens.space2 : Tokens.space4 + Tokens.space2
+                    anchors.right: clipDelete.left
+                    anchors.rightMargin: Tokens.space2
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Tokens.space0
+                    Text {
+                        width: parent.width
+                        text: clipRow.isImage ? "Image" : clipRow.previewText
+                        textFormat: Text.PlainText
+                        color: launchPage.host.textColor
+                        font.family: launchPage.host.textFamily
+                        font.pixelSize: Tokens.textBody
+                        maximumLineCount: clipRow.isImage ? 1 : 2
+                        wrapMode: clipRow.isImage ? Text.NoWrap : Text.WrapAnywhere
+                        elide: Text.ElideRight
+                    }
+                    Text {
+                        width: parent.width
+                        visible: clipRow.isImage
+                        text: clipRow.isImage ? String(clipRow.modelData && clipRow.modelData.imageDimensions || clipRow.metaText) : ""
+                        textFormat: Text.PlainText
+                        color: launchPage.host.mutedTextColor
+                        font.family: launchPage.host.textFamily
+                        font.pixelSize: Tokens.textCaption
+                        elide: Text.ElideRight
+                    }
+                }
+
+                ControlCenterIconButton {
+                    id: clipDelete
+                    host: launchPage.host
+                    z: 2
+                    anchors.right: parent.right
+                    anchors.rightMargin: Tokens.space1
+                    anchors.verticalCenter: parent.verticalCenter
+                    buttonSize: Tokens.controlSmall
+                    iconSize: Tokens.iconSmall
+                    iconName: "x"
+                    iconColor: launchPage.host.mutedTextColor
+                    backgroundColor: "transparent"
+                    hoverColor: launchPage.host.panelMutedCardColor
+                    pressedColor: launchPage.host.panelBackgroundAltColor
+                    borderColor: "transparent"
+                    visible: rowHover.hovered
+                    onClicked: ClipboardService.deleteEntry(clipRow.modelData)
+                }
+                HoverHandler {
+                    id: rowHover
+                    onHoveredChanged: if (hovered && !launchPage.previewDirty && !previewEditor.activeFocus) launchPage.selectedClipIndex = clipRow.index
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    z: 1
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: launchPage.pickClip(clipRow.modelData)
+                }
+            }
+        }
+
+        Rectangle {
+            id: previewPane
+            anchors.left: resultList.right
+            anchors.leftMargin: Tokens.space1
+            anchors.right: parent.right
+            anchors.rightMargin: Tokens.space1
+            anchors.top: parent.top
+            anchors.topMargin: Tokens.space1
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: Tokens.space1
+            visible: launchPage.selectedTab === 2 && launchPage.clipResults.length > 0
+            radius: Tokens.radiusRow
+            color: launchPage.host.panelMutedCardColor
+            clip: true
+            Item {
+                id: previewContent
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.bottom: previewFooter.top
+
+                Flickable {
+                    id: previewFlickable
+                    anchors.fill: parent
+                    visible: launchPage.previewLoaded && !launchPage.selectedClip.isImage
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    flickableDirection: Flickable.VerticalFlick
+                    contentWidth: width
+                    contentHeight: previewEditor.height
+                    ScrollBar.vertical: ScrollBar {
+                        policy: ScrollBar.AsNeeded
+                        width: Tokens.space1
+                        contentItem: Rectangle {
+                            implicitWidth: Tokens.space0
+                            radius: Tokens.radiusChip
+                            color: launchPage.host.softBorderColor
+                        }
+                        background: Item {}
+                    }
+                    TextEdit {
+                        id: previewEditor
+                        width: previewFlickable.width
+                        height: Math.max(implicitHeight, previewFlickable.height)
+                        textFormat: TextEdit.PlainText
+                        wrapMode: TextEdit.Wrap
+                        selectByMouse: true
+                        font.family: launchPage.host.monoFamily
+                        font.pixelSize: Tokens.textBody
+                        color: launchPage.host.textColor
+                        selectionColor: launchPage.host.panelActiveFillColor
+                        selectedTextColor: launchPage.host.textColor
+                        readOnly: !launchPage.previewEditable
+                        padding: Tokens.padCard
+                        onCursorRectangleChanged: {
+                            const top = cursorRectangle.y;
+                            const bottom = top + cursorRectangle.height;
+                            if (top < previewFlickable.contentY)
+                                previewFlickable.contentY = top;
+                            else if (bottom > previewFlickable.contentY + previewFlickable.height)
+                                previewFlickable.contentY = bottom - previewFlickable.height;
+                        }
+                        Keys.onEscapePressed: launchPage.focusSearch()
+                        Keys.onPressed: event => {
+                            if ((event.modifiers & Qt.ControlModifier)
+                                    && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+                                launchPage.copyPreview();
+                                event.accepted = true;
+                            }
+                        }
+                    }
+                }
+
+                Text {
+                    anchors.fill: parent
+                    anchors.margins: Tokens.padCard
+                    visible: !!launchPage.selectedClip && !launchPage.selectedClip.isImage && !launchPage.previewLoaded
+                    text: launchPage.selectedClip ? String(launchPage.selectedClip.preview || "") : ""
+                    textFormat: Text.PlainText
+                    color: launchPage.host.textColor
+                    font.family: launchPage.host.monoFamily
+                    font.pixelSize: Tokens.textCaption
+                    wrapMode: Text.WrapAnywhere
+                    clip: true
+                }
+
+                Image {
+                    anchors.fill: parent
+                    anchors.margins: Tokens.padCard
+                    visible: !!launchPage.selectedClip && launchPage.selectedClip.isImage
+                        && launchPage.previewLoaded && launchPage.previewImageReady
+                    source: visible ? "file://" + ClipboardService.imagePath(launchPage.selectedClip) : ""
+                    fillMode: Image.PreserveAspectFit
+                    asynchronous: true
+                }
+                SvgIcon {
+                    anchors.centerIn: parent
+                    visible: !!launchPage.selectedClip && launchPage.selectedClip.isImage
+                        && (!launchPage.previewLoaded || !launchPage.previewImageReady)
+                    iconName: "image"
+                    iconSize: Tokens.iconLarge
+                    iconColor: launchPage.host.faintTextColor
+                }
+            }
+
+            Row {
+                id: previewFooter
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.leftMargin: Tokens.padCard
+                anchors.rightMargin: Tokens.padCard
+                anchors.bottomMargin: Tokens.space0
+                height: Tokens.tileSmall + Tokens.space2 * 2
+                spacing: Tokens.space2
+
+                Text {
+                    width: parent.width - footerButtons.width - parent.spacing
+                    height: Tokens.tileSmall
+                    anchors.verticalCenter: parent.verticalCenter
+                    verticalAlignment: Text.AlignVCenter
+                    visible: !!launchPage.selectedClip
+                    text: {
+                        const entry = launchPage.selectedClip;
+                        if (!entry)
+                            return "";
+                        if (entry.isImage) {
+                            const parts = [entry.imageFormat, entry.imageDimensions, entry.imageSize].filter(part => String(part || "").length > 0);
+                            return parts.length > 0 ? parts.join(" · ") : String(entry.meta || "");
+                        }
+                        if (previewEditor.activeFocus)
+                            return "Ctrl+Enter copy · Esc back";
+                        if (launchPage.previewTruncated)
+                            return "Read-only · first " + Math.floor(ClipboardService.maxPreviewBytes / 1000) + " KB shown";
+                        if (launchPage.previewLoaded && !launchPage.previewEditable)
+                            return "Read-only · too long to edit";
+                        return launchPage.previewLoaded ? String(previewEditor.text.length) + " chars · "
+                            + String(previewEditor.text.split("\n").length) + " lines"
+                            + (launchPage.previewDirty ? " · edited" : "") : "";
+                    }
+                    color: launchPage.host.mutedTextColor
+                    font.family: launchPage.host.monoFamily
+                    font.pixelSize: Tokens.textCaption
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                }
+                Row {
+                    id: footerButtons
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Tokens.space2
+                    visible: !!launchPage.selectedClip
+                    ControlCenterSmallButton {
+                        host: launchPage.host
+                        label: "Reset"
+                        visible: launchPage.previewDirty
+                        onClicked: previewEditor.text = launchPage.loadedPreviewText
+                    }
+                    ControlCenterSmallButton {
+                        host: launchPage.host
+                        label: launchPage.previewDirty ? "Copy edited" : "Copy"
+                        primary: launchPage.previewDirty
+                        enabled: !launchPage.previewDirty || (previewEditor.text.length > 0
+                            && previewEditor.text.length <= ClipboardService.maxEditableChars)
+                        onClicked: launchPage.copyPreview()
+                    }
+                }
+            }
+        }
+
         Column {
             anchors.centerIn: parent
             width: parent.width - Tokens.padCard * 2
@@ -564,7 +1026,8 @@ Item {
                 anchors.verticalCenter: undefined
                 anchors.horizontalCenter: parent.horizontalCenter
                 iconName: launchPage.selectedTab === 0 ? launchPage.applicationsReady ? "search-x" : "layout-grid"
-                    : launchPage.searchingFiles ? "search" : launchPage.appQuery.trim().length < 2 ? "folder-open" : "search-x"
+                    : launchPage.selectedTab === 1 ? launchPage.searchingFiles ? "search" : launchPage.appQuery.trim().length < 2 ? "folder-open" : "search-x"
+                    : ClipboardService.entries.length === 0 ? "layers" : "search-x"
                 iconSize: Tokens.iconLarge
                 iconColor: launchPage.host.faintTextColor
             }
@@ -573,7 +1036,8 @@ Item {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 text: launchPage.selectedTab === 0 ? launchPage.applicationsReady ? "No apps found" : "Loading apps…"
-                    : launchPage.appQuery.trim().length < 2 ? "Search files" : launchPage.searchingFiles ? "Searching files…" : "No files found"
+                    : launchPage.selectedTab === 1 ? launchPage.appQuery.trim().length < 2 ? "Search files" : launchPage.searchingFiles ? "Searching files…" : "No files found"
+                    : ClipboardService.entries.length === 0 ? "No clipboard history yet" : "No matches"
                 color: launchPage.host.textColor
                 font.family: launchPage.host.textFamily
                 font.weight: Tokens.weightEmphasis
@@ -583,8 +1047,9 @@ Item {
             Text {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
-                visible: launchPage.selectedTab === 1 || launchPage.applicationsReady
+                visible: launchPage.selectedTab === 1 || launchPage.selectedTab === 2 || launchPage.applicationsReady
                 text: launchPage.selectedTab === 0 ? launchPage.appQuery.trim().length > 0 ? "Try a different search" : "No applications available"
+                    : launchPage.selectedTab === 2 ? ClipboardService.entries.length === 0 ? "Copy something to see it here" : "Try a different search"
                     : launchPage.appQuery.trim().length < 2 ? "Type at least 2 characters"
                     : launchPage.searchingFiles ? "Looking in your home folder" : "Try a different search"
                 color: launchPage.host.mutedTextColor

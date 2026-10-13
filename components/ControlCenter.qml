@@ -56,7 +56,9 @@ Item {
     readonly property color panelOffFillColor: offFillColor
     readonly property string monoFamily: "SF Mono"
 
-    property int launcherDefaultTab: 0
+    // Which Launch mode is showing. Owned by CenterBar and read here; pages
+    // request changes through tabRequested so mode survives page switches.
+    property string launchMode: "apps"
 
     // Which tab is showing. Owned by CenterBar (like controlCenterOpen) and
     // threaded down here, since it also drives the panel's own expanded
@@ -189,7 +191,6 @@ Item {
     signal wifiToggleRequested()
     signal bluetoothToggleRequested()
     signal powerRequested()
-    signal clipboardRequested()
 
     readonly property real leftColumnFraction: 190 / 624
     readonly property real rightColumnFraction: 164 / 624
@@ -769,7 +770,7 @@ Item {
                         width: quickActions.tile3W
                         iconName: "layers"
                         tooltipText: "Clipboard"
-                        onActivated: controlCenter.clipboardRequested()
+                        onActivated: controlCenter.tabRequested("launch", "clipboard")
                     }
                 }
             }

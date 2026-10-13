@@ -10,7 +10,9 @@ Item {
     // must describe that adapter even on systems with multiple radios.
     readonly property var adapter: Bluetooth.adapters.values.find(a => a.adapterId === "hci0") || null
     readonly property bool radioOn: BluetoothService.enabled && adapter !== null && adapter.enabled
-    readonly property var devices: radioOn ? adapter.devices.values.slice().sort((a, b) =>
+    // Nameless devices expose only their address as an alias and are mostly BLE beacons that cannot be paired from here.
+    readonly property var devices: radioOn ? adapter.devices.values.slice().filter(d =>
+        d.paired || d.bonded || d.connected || d.pairing || (d.deviceName || "").length > 0).sort((a, b) =>
         Number(b.connected) - Number(a.connected) || Number(b.paired) - Number(a.paired) || a.name.localeCompare(b.name)) : []
     readonly property int connectedCount: devices.filter(d => d.connected).length
     readonly property bool discoverable: radioOn && adapter.discoverable
@@ -372,7 +374,7 @@ Item {
                                 }
                                 Text {
                                     width: parent.width
-                                    text: (deviceRow.modelData.pairing ? "Pairing…" : deviceRow.pending ? (deviceRow.modelData.connected ? "Disconnecting…" : deviceRow.modelData.paired ? "Connecting…" : "Pairing / connecting…") : deviceRow.modelData.state === BluetoothDeviceState.Connecting ? "Connecting…" : deviceRow.modelData.state === BluetoothDeviceState.Disconnecting ? "Disconnecting…" : deviceRow.modelData.connected ? "Connected" : "Available") + " · " + bluetoothPage.deviceType(deviceRow.modelData.icon)
+                                    text: deviceRow.pending && BluetoothService.pairingPasskey.length > 0 ? (BluetoothService.pairingNeedsTyping ? "Type " : "Confirm ") + BluetoothService.pairingPasskey + " on the device" : (deviceRow.modelData.pairing ? "Pairing…" : deviceRow.pending ? (deviceRow.modelData.connected ? "Disconnecting…" : deviceRow.modelData.paired ? "Connecting…" : "Pairing / connecting…") : deviceRow.modelData.state === BluetoothDeviceState.Connecting ? "Connecting…" : deviceRow.modelData.state === BluetoothDeviceState.Disconnecting ? "Disconnecting…" : deviceRow.modelData.connected ? "Connected" : "Available") + " · " + bluetoothPage.deviceType(deviceRow.modelData.icon)
                                     color: deviceRow.busy ? bluetoothPage.host.accentColor : bluetoothPage.host.mutedTextColor
                                     font.family: bluetoothPage.host.textFamily
                                     font.pixelSize: Tokens.textCaption

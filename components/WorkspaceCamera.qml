@@ -1,4 +1,6 @@
 import QtQuick
+import QtQuick.Effects
+import QtQuick.Shapes
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Wayland
@@ -20,6 +22,9 @@ PanelWindow {
     property string monoFamily: "SF Mono"
     property real overviewScale: 0.36
     property real cameraScale: 1
+    // Hyprland's decoration:rounding in world px. Overlays drawn on a window
+    // must scale it with the plate or their corners stop matching the window's.
+    property real windowRounding: 5
     property real cameraX: 0
     // The surface starts below the bar's exclusive zone, so the world is
     // shifted up by that inset once; plates and clients use monitor-relative
@@ -40,16 +45,37 @@ PanelWindow {
     property real carryLocalX: 0
     property real carryLocalY: 0
     property var carryPlan: null
+    property bool stickyCarry: false
+    property var carrySourceRect: null
+    property var markedAddresses: []
+    property var carryAddresses: []
+    property var carrySourceRects: []
+    readonly property int carryCount: carryAddresses.length
+    property string carryTitle: ""
+    property string carryIconSource: ""
+    property real carryGrabFx: 0.5
+    property real carryGrabFy: 0.5
+    property real carryHeldFactor: 1
+    property real carryTilt: 0
+    property real carryLastMoveMs: 0
+    property bool carryMorphReady: false
+    readonly property real carryRestFactor: 0.62
+    readonly property real carryTiltMax: Tokens.motionLevel === "calm" ? 3 : 5
+    readonly property bool carryStay: carryAddress.length > 0 && carryPlan !== null && carryPlan.kind === "stay"
     property string carryPlanKey: ""
     property int edgeDwellDirection: 0
     property real edgeDwellProgress: 0
-    property real edgeDwellElapsed: 0
     readonly property int edgeDwellDuration: 350 // Keep this dwell stable across motion preference changes.
+    // Share of the surface width, on each side, where a carried window pans the camera.
+    readonly property real edgeDwellZoneRatio: 0.15
+    readonly property real edgeDwellZone: Math.max(Tokens.space6, width * edgeDwellZoneRatio)
+    readonly property int panDuration: carryAddress.length > 0 && !keyboardCarry && edgeDwellDirection !== 0 ? edgeDwellDuration : Tokens.durSlow
     property bool closing: false
     property var pendingFocusToplevel: null
     property bool pluginAvailable: false
     property bool pluginModeSession: false
     property bool pluginEventReceived: false
+    property bool pluginBackdropSupported: false
     property bool pluginDetectionPending: false
     property string pluginMonitorName: ""
     property bool suppressCandidatePan: false
@@ -152,6 +178,15 @@ PanelWindow {
         selectedAddress = found ? selectedAddress : clients.length > 0 ? clients[0].address : "";
     }
 
+    // Target of the SUPER+digit bind while this layer is mapped (keybindings.lua).
+    // A press that lands during the closing zoom must still switch workspaces.
+    function selectWorkspace(workspaceId) {
+        if (open && !closing)
+            setCandidate(workspaceId);
+        else
+            controller.switchWorkspace(workspaceId);
+    }
+
     function focusNextWindow(direction) {
         const clients = workspaceClients(candidateWorkspaceId);
         if (clients.length === 0) {
@@ -165,9 +200,60 @@ PanelWindow {
         selectedAddress = clients[index].address;
     }
 
+    function isMarked(address) {
+        return markedAddresses.indexOf(address) >= 0;
+    }
+
+    function toggleMark(address) {
+        if (!address || carryAddress.length > 0)
+            return;
+        const next = markedAddresses.slice();
+        const index = next.indexOf(address);
+        if (index >= 0)
+            next.splice(index, 1);
+        else
+            next.push(address);
+        markedAddresses = next;
+    }
+
+    function toggleMarkWorkspace(workspaceId) {
+        if (carryAddress.length > 0)
+            return;
+        const addresses = workspaceClients(workspaceId).map(client => client.address).filter(address => !!address);
+        if (addresses.length === 0)
+            return;
+        const allMarked = addresses.every(address => isMarked(address));
+        const next = markedAddresses.slice();
+        if (allMarked) {
+            markedAddresses = next.filter(address => addresses.indexOf(address) < 0);
+            return;
+        }
+        for (let i = 0; i < addresses.length; i++) {
+            if (next.indexOf(addresses[i]) < 0)
+                next.push(addresses[i]);
+        }
+        markedAddresses = next;
+    }
+
+    function clearMarks() {
+        if (markedAddresses.length > 0)
+            markedAddresses = [];
+    }
+
+    function sourceRectForClient(client, workspaceId) {
+        const rect = client && client.fullscreen
+            ? { x: 0, y: 0, w: screenWidth, h: screenHeight }
+            : client && client.at && client.size
+                ? { x: client.at[0] - screenOffsetX, y: client.at[1] - screenOffsetY, w: client.size[0], h: client.size[1] }
+                : { x: screenWidth * 0.25, y: screenHeight * 0.25, w: screenWidth * 0.5, h: screenHeight * 0.5 };
+        rect.workspaceId = client && client.workspace ? client.workspace.id : workspaceId;
+        return rect;
+    }
+
     function beginOverview() {
         if (open)
             return;
+        clearMarks();
         overviewAnimation.stop();
         landingAnimation.stop();
         panAnimation.stop();
@@ -175,6 +261,7 @@ PanelWindow {
         pluginModeSession = pluginAvailable;
         pluginState = "opening";
         pluginEventReceived = false;
+        pluginBackdropSupported = false;
         pluginMonitorName = controller.screen ? String(controller.screen.name || "") : "";
         if (pluginMonitorName.length === 0 && Hyprland.focusedMonitor)
             pluginMonitorName = String(Hyprland.focusedMonitor.name || "");
@@ -190,6 +277,8 @@ PanelWindow {
         open = true;
         controller.refreshWorkspaceData();
         refreshPluginAvailability();
+        if (!roundingProcess.running)
+            roundingProcess.exec(["hyprctl", "getoption", "decoration:rounding", "-j"]);
         if (pluginModeSession) {
             pluginOpenTimeout.restart();
             sendPluginCommand("open", originalWorkspaceId, Tokens.durModalEnter);
@@ -204,10 +293,15 @@ PanelWindow {
     }
 
     function toggle() {
-        if (open)
-            closeToOriginal();
-        else
+        if (open) {
+            if (closing)
+                return;
+            cameraHint.pressLabel("Super+R");
+            clearCarry();
+            land(candidateWorkspaceId, "");
+        } else {
             beginOverview();
+        }
     }
 
     function moveCandidate(direction) {
@@ -233,7 +327,7 @@ PanelWindow {
     function planKey(plan) {
         if (!plan)
             return "";
-        let key = plan.kind + ":" + [plan.rect.x, plan.rect.y, plan.rect.w, plan.rect.h].join(",");
+        let key = plan.kind + ":" + [plan.rect.x, plan.rect.y, plan.rect.w, plan.rect.h].join(",") + ":moving:" + (plan.moving ? plan.moving.length : 0);
         if (plan.targetClient)
             key += ":target:" + plan.targetClient.address;
         for (let i = 0; i < plan.reflow.length; i++)
@@ -249,7 +343,9 @@ PanelWindow {
         }
         const globalX = carryLocalX + screenOffsetX;
         const globalY = carryLocalY + screenOffsetY;
-        const next = controller.planDrop(carryAddress, carrySourceWorkspaceId, carryTargetWorkspaceId, globalX, globalY);
+        const next = carryCount > 1
+            ? controller.planGroupDrop(carryAddresses, carryTargetWorkspaceId)
+            : controller.planDrop(carryAddress, carrySourceWorkspaceId, carryTargetWorkspaceId, globalX, globalY, carryGrabFx, carryGrabFy);
         if (!next) {
             carryPlan = null;
             carryPlanKey = "";
@@ -262,7 +358,7 @@ PanelWindow {
         }
     }
 
-    function beginCarry(address, workspaceId, sceneX, sceneY, keyboard) {
+    function beginCarry(address, workspaceId, sceneX, sceneY, keyboard, grabFx, grabFy, sticky) {
         if (!open || closing || address.length === 0)
             return;
         carryAddress = address;
@@ -274,6 +370,25 @@ PanelWindow {
         carryPointerY = sceneY;
         carryLocalX = screenWidth * 0.7;
         carryLocalY = screenHeight * 0.6;
+        const clients = workspaceClients(workspaceId);
+        const client = clients.find(item => item.address === address);
+        carrySourceRect = sourceRectForClient(client, workspaceId);
+        const group = isMarked(address)
+            ? [address].concat(markedAddresses.filter(item => item !== address && controller.clientForAddress(item) && controller.clientForAddress(item).workspace && controller.clientForAddress(item).workspace.id >= 1 && controller.clientForAddress(item).workspace.id <= workspaceCount))
+            : [address];
+        carryAddresses = group;
+        carrySourceRects = group.map(item => {
+            const member = controller.clientForAddress(item);
+            return sourceRectForClient(member, member && member.workspace ? member.workspace.id : workspaceId);
+        });
+        carryTitle = group.length > 1 ? group.length + " windows" : client ? (client.title || client.class || "Window") : "Window";
+        carryIconSource = client ? controller.clientIconSource(client) : "";
+        carryGrabFx = keyboard ? 0.5 : Number.isFinite(grabFx) ? Math.max(0, Math.min(1, grabFx)) : 0.5;
+        carryGrabFy = keyboard ? 0.5 : Number.isFinite(grabFy) ? Math.max(0, Math.min(1, grabFy)) : 0.5;
+        stickyCarry = !keyboard && sticky === true;
+        carryTilt = 0;
+        carryLastMoveMs = Date.now();
+        carryMorphReady = false;
         if (!keyboard) {
             const point = surfacePointToPlate(sceneX, sceneY);
             if (point) {
@@ -283,6 +398,9 @@ PanelWindow {
             }
         }
         updateCarryPlan();
+        carryLiftAnimation.restart();
+        playCarrySound("button-pressed.oga");
+        Qt.callLater(function() { camera.carryMorphReady = camera.carryAddress.length > 0; });
     }
 
     function clearCarry() {
@@ -292,7 +410,24 @@ PanelWindow {
         keyboardCarry = false;
         carryPlan = null;
         carryPlanKey = "";
+        stickyCarry = false;
+        carrySourceRect = null;
+        carryAddresses = [];
+        carrySourceRects = [];
+        carryTitle = "";
+        carryIconSource = "";
+        carryMorphReady = false;
+        carryTilt = 0;
+        carryLiftAnimation.stop();
+        carryTiltRelax.stop();
         stopEdgeDwell();
+    }
+
+    function playCarrySound(fileName) {
+        Quickshell.execDetached(["/usr/bin/canberra-gtk-play",
+            "--file=/usr/share/sounds/ocean/stereo/" + fileName,
+            "--description=Overview window carry",
+            "--cache-control=permanent"]);
     }
 
     function cancelCarry() {
@@ -321,14 +456,26 @@ PanelWindow {
     function commitCarry() {
         if (carryAddress.length === 0 || !carryPlan)
             return;
+        if (carryPlan.kind === "stay") {
+            clearCarry();
+            return;
+        }
         const address = carryAddress;
+        const addresses = carryAddresses.slice();
+        const groupCarry = carryCount > 1;
         const sourceId = carrySourceWorkspaceId;
         const targetId = carryTargetWorkspaceId;
         const plan = carryPlan;
         const sourceClients = workspaceClients(sourceId);
         const carriedClient = sourceClients.find(client => client.address === address);
         const movedToplevel = carriedClient ? toplevelForClient(carriedClient) : null;
-        controller.executeDrop(address, sourceId, targetId, plan);
+        if (groupCarry) {
+            controller.executeGroupDrop(addresses, targetId);
+            clearMarks();
+        } else {
+            controller.executeDrop(address, sourceId, targetId, plan);
+        }
+        playCarrySound("button-pressed-modifier.oga");
         clearCarry();
         candidateWorkspaceId = targetId;
         selectedAddress = address;
@@ -337,69 +484,73 @@ PanelWindow {
             land(targetId, address, movedToplevel);
     }
 
+    function retargetPointerCarry() {
+        if (carryAddress.length === 0 || keyboardCarry)
+            return;
+        const point = surfacePointToPlate(carryPointerX, carryPointerY);
+        if (!point) {
+            carryPlan = null;
+            carryPlanKey = "";
+            return;
+        }
+        if (carryTargetWorkspaceId !== point.workspaceId) {
+            carryTargetWorkspaceId = point.workspaceId;
+            carryPlanKey = "";
+        }
+        carryLocalX = point.x;
+        carryLocalY = point.y;
+        updateCarryPlan();
+    }
+
     function updatePointerCarry(sceneX, sceneY) {
         if (carryAddress.length === 0 || keyboardCarry)
             return;
+        const now = Date.now();
+        const elapsed = Math.max(1, now - carryLastMoveMs);
+        const lean = carryGrabFy <= 0.5 ? 1 : -1;
+        carryTilt = Math.max(-carryTiltMax, Math.min(carryTiltMax, (sceneX - carryPointerX) / elapsed * 16 * 0.35 * lean));
+        carryLastMoveMs = now;
+        carryTiltRelax.restart();
         carryPointerX = sceneX;
         carryPointerY = sceneY;
-        const point = surfacePointToPlate(sceneX, sceneY);
-        if (point) {
-            if (carryTargetWorkspaceId !== point.workspaceId) {
-                carryTargetWorkspaceId = point.workspaceId;
-                carryPlanKey = "";
-            }
-            carryLocalX = point.x;
-            carryLocalY = point.y;
-            updateCarryPlan();
-        } else {
-            carryPlan = null;
-            carryPlanKey = "";
-        }
+        retargetPointerCarry();
         updateEdgeDwell(sceneX);
     }
 
     function updateEdgeDwell(surfaceX) {
-        const direction = surfaceX <= Tokens.space6 ? -1 : surfaceX >= width - Tokens.space6 ? 1 : 0;
+        const direction = surfaceX <= edgeDwellZone ? -1 : surfaceX >= width - edgeDwellZone ? 1 : 0;
         if (direction === edgeDwellDirection)
             return;
         stopEdgeDwell();
         if (direction !== 0 && carryAddress.length > 0 && !keyboardCarry) {
             edgeDwellDirection = direction;
-            edgeDwellElapsed = 0;
             edgeDwellProgress = 0;
             edgeDwellTimer.start();
-            edgeDwellTick.start();
+            edgeDwellProgressAnimation.restart();
         }
     }
 
     function stopEdgeDwell() {
         edgeDwellTimer.stop();
-        edgeDwellTick.stop();
+        edgeDwellProgressAnimation.stop();
         edgeDwellDirection = 0;
         edgeDwellProgress = 0;
-        edgeDwellElapsed = 0;
     }
 
     function triggerEdgeDwell() {
         if (carryAddress.length === 0 || keyboardCarry || edgeDwellDirection === 0)
             return;
-        const direction = edgeDwellDirection;
-        const next = carryTargetWorkspaceId + direction;
+        // Step from the centred plate: the plate under an edge-held pointer
+        // is already its neighbour, so stepping from it skips a workspace.
+        const next = candidateWorkspaceId + edgeDwellDirection;
         if (next < 1 || next > workspaceCount) {
-            edgeBounce(direction);
+            edgeBounce(edgeDwellDirection);
             stopEdgeDwell();
             return;
         }
         candidateWorkspaceId = next;
-        carryTargetWorkspaceId = next;
-        const point = surfacePointToPlate(carryPointerX, carryPointerY);
-        carryLocalX = point ? point.x : screenWidth * 0.7;
-        carryLocalY = point ? point.y : screenHeight * 0.6;
-        carryPlanKey = "";
-        updateCarryPlan();
-        edgeDwellElapsed = 0;
-        edgeDwellProgress = 0;
         edgeDwellTimer.restart();
+        edgeDwellProgressAnimation.restart();
     }
 
     function edgeBounce(direction) {
@@ -447,6 +598,7 @@ PanelWindow {
     }
 
     function animateCloseTo(workspaceId) {
+        clearMarks();
         overviewAnimation.stop();
         panAnimation.stop();
         landingWorkspaceId = workspaceId;
@@ -497,6 +649,7 @@ PanelWindow {
         const eventMonitor = fields[4];
         if (pluginMonitorName.length > 0 && eventMonitor !== pluginMonitorName)
             return;
+        pluginBackdropSupported = fields[0] !== "closed" && fields.slice(13).includes("backdrop");
         pluginEventReceived = true;
         pluginOpenTimeout.stop();
         const scale = Number(fields[1]);
@@ -635,10 +788,16 @@ PanelWindow {
         anchors.fill: parent
         focus: camera.open
         Keys.onPressed: event => {
+            // After the handler: marking rebuilds the hint's rows, which would
+            // destroy the key that is mid-animation.
+            const pressedKey = event.key;
+            Qt.callLater(function() { cameraHint.press(pressedKey); });
             if (event.key === Qt.Key_Escape) {
                 event.accepted = true;
                 if (camera.carryAddress.length > 0)
                     camera.cancelCarry();
+                else if (camera.markedAddresses.length > 0)
+                    camera.clearMarks();
                 else
                     camera.closeToOriginal();
             } else if (event.key === Qt.Key_Left || event.key === Qt.Key_Up) {
@@ -657,18 +816,38 @@ PanelWindow {
                     camera.commitCarry();
                 else if (camera.carryAddress.length === 0)
                     camera.land(camera.candidateWorkspaceId, camera.selectedAddress);
-            } else if (event.key >= Qt.Key_1 && event.key <= Qt.Key_9) {
+            } else if (camera.carryAddress.length === 0 && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) && event.key === Qt.Key_M) {
+                event.accepted = true;
+                camera.toggleMark(camera.selectedAddress);
+            } else if (camera.carryAddress.length === 0 && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) && event.key === Qt.Key_A) {
+                event.accepted = true;
+                camera.toggleMarkWorkspace(camera.candidateWorkspaceId);
+            } else if (!(event.modifiers & Qt.AltModifier) && event.key >= Qt.Key_1 && event.key <= Qt.Key_9) {
                 event.accepted = true;
                 camera.setCandidate(event.key - Qt.Key_0);
-            } else if (event.key === Qt.Key_0) {
+            } else if (!(event.modifiers & Qt.AltModifier) && event.key === Qt.Key_0) {
                 event.accepted = true;
                 camera.setCandidate(10);
             } else if (camera.windowDragEnabled && event.key === Qt.Key_Space) {
                 event.accepted = true;
                 if (camera.carryAddress.length > 0)
                     camera.cancelCarry();
-                else if (camera.selectedAddress.length > 0)
-                    camera.beginCarry(camera.selectedAddress, camera.candidateWorkspaceId, camera.width / 2, camera.height / 2, true);
+                else {
+                    let address = camera.selectedAddress;
+                    let workspaceId = camera.candidateWorkspaceId;
+                    if (camera.markedAddresses.length > 0) {
+                        const markedAddress = camera.isMarked(address) ? address : camera.markedAddresses[0];
+                        const markedClient = controller.clientForAddress(markedAddress);
+                        if (markedClient && markedClient.workspace) {
+                            address = markedAddress;
+                            workspaceId = markedClient.workspace.id;
+                        } else {
+                            camera.clearMarks();
+                        }
+                    }
+                    if (address.length > 0)
+                        camera.beginCarry(address, workspaceId, camera.width / 2, camera.height / 2, true, 0.5, 0.5, false);
+                }
             }
         }
     }
@@ -679,13 +858,20 @@ PanelWindow {
         visible: !camera.pluginModeSession
     }
 
+    WorkspaceBackdropContent {
+        anchors.fill: parent
+        wallpaperPath: camera.wallpaperPath
+        backgroundColor: camera.backgroundColor
+        visible: !camera.pluginModeSession
+    }
+
     MouseArea {
         anchors.fill: parent
         enabled: camera.pluginModeSession && !camera.closing
         onClicked: mouse => {
             const point = camera.surfacePointToPlate(mouse.x, mouse.y, true);
             if (point && point.footer)
-                camera.land(point.workspaceId, "");
+                mouse.modifiers & Qt.ControlModifier ? camera.toggleMarkWorkspace(point.workspaceId) : camera.land(point.workspaceId, "");
         }
     }
 
@@ -767,8 +953,17 @@ PanelWindow {
                             borderColor: "#30FFFFFF"
                             textColor: camera.textColor
                             opacity: camera.pluginModeSession ? 0 : camera.carryAddress === clientSlot.client.address ? 0.42 : 1
-                            onClicked: camera.land(plate.workspaceId, clientSlot.client.address)
-                            onDragStarted: (address, workspaceId, sceneX, sceneY) => camera.beginCarry(address, workspaceId, sceneX, sceneY, false)
+                            onClicked: modifiers => {
+                                if (modifiers & Qt.ControlModifier)
+                                    camera.toggleMark(clientSlot.client.address);
+                                else
+                                    camera.land(plate.workspaceId, clientSlot.client.address);
+                            }
+                            onDragStarted: (address, workspaceId, sceneX, sceneY) => camera.beginCarry(address, workspaceId, sceneX, sceneY, false, livePreview.pressFractionX, livePreview.pressFractionY, false)
+                            onSecondaryClicked: (address, workspaceId, sceneX, sceneY) => {
+                                if (camera.windowDragEnabled && camera.carryAddress.length === 0)
+                                    camera.beginCarry(address, workspaceId, sceneX, sceneY, false, livePreview.pressFractionX, livePreview.pressFractionY, true);
+                            }
                             onDragMoved: (address, workspaceId, sceneX, sceneY) => camera.updatePointerCarry(sceneX, sceneY)
                             onDragFinished: (address, workspaceId, sceneX, sceneY) => camera.finishPointerCarry(address, workspaceId, sceneX, sceneY)
                             onDragCanceled: camera.cancelCarry()
@@ -799,7 +994,6 @@ PanelWindow {
                 color: "transparent"
                 border.width: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === overlayPlate.workspaceId || camera.candidateWorkspaceId === overlayPlate.workspaceId ? Tokens.borderThick : camera.controller.currentWorkspaceId === overlayPlate.workspaceId ? Tokens.borderThin : 0
                 border.color: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === overlayPlate.workspaceId || camera.candidateWorkspaceId === overlayPlate.workspaceId ? camera.accentAltColor : camera.accentColor
-                radius: Tokens.radiusChip
                 z: 306
             }
 
@@ -818,13 +1012,74 @@ PanelWindow {
                     y: rect.y
                     width: rect.width
                     height: rect.height
-                    visible: target !== null && localWidth > 0 && localHeight > 0 && camera.selectedAddress === client.address && camera.candidateWorkspaceId === overlayPlate.workspaceId
+                    visible: target !== null && localWidth > 0 && localHeight > 0 && camera.selectedAddress === client.address && camera.candidateWorkspaceId === overlayPlate.workspaceId && camera.carryAddresses.indexOf(client.address) < 0
                     color: "transparent"
                     border.width: Tokens.borderThick
                     border.color: camera.accentAltColor
-                    radius: Tokens.radiusChip
+                    radius: camera.windowRounding * camera.cameraScale
                     z: 301
                 }
+            }
+
+            Repeater {
+                model: overlayPlate.clients
+                delegate: Rectangle {
+                    required property var modelData
+                    readonly property var client: modelData
+                    readonly property var target: camera.toplevelForClient(client)
+                    readonly property real localX: client.fullscreen ? 0 : (client.at ? client.at[0] - camera.screenOffsetX : 0)
+                    readonly property real localY: client.fullscreen ? 0 : (client.at ? client.at[1] - camera.screenOffsetY : 0)
+                    readonly property real localWidth: client.fullscreen ? camera.screenWidth : (client.size ? client.size[0] : Tokens.tileMedium)
+                    readonly property real localHeight: client.fullscreen ? camera.screenHeight : (client.size ? client.size[1] : Tokens.controlMedium)
+                    readonly property var rect: camera.worldToSurface(overlayPlate.workspaceId, localX, localY, localWidth, localHeight)
+                    x: rect.x
+                    y: rect.y
+                    width: rect.width
+                    height: rect.height
+                    visible: target !== null && localWidth > 0 && localHeight > 0 && camera.markedAddresses.indexOf(client.address) >= 0 && camera.carryAddresses.indexOf(client.address) < 0
+                    color: Qt.rgba(camera.accentColor.r, camera.accentColor.g, camera.accentColor.b, 0.14)
+                    border.width: Tokens.borderThick
+                    border.color: camera.accentColor
+                    radius: camera.windowRounding * camera.cameraScale
+                    z: 299
+                }
+            }
+
+            Repeater {
+                model: camera.carrySourceRects.filter(rect => rect.workspaceId === overlayPlate.workspaceId)
+                delegate: Item {
+                    id: carryOrigin
+                    required property var modelData
+                    readonly property var sourceRect: modelData
+                    readonly property var rect: camera.worldToSurface(overlayPlate.workspaceId, sourceRect.x, sourceRect.y, sourceRect.w, sourceRect.h)
+                    x: rect.x
+                    y: rect.y
+                    width: rect.width
+                    height: rect.height
+                    z: 300
+                Rectangle {
+                    anchors.fill: parent
+                    color: Qt.rgba(camera.backgroundColor.r, camera.backgroundColor.g, camera.backgroundColor.b, 0.55)
+                    radius: camera.windowRounding * camera.cameraScale
+                }
+                Shape {
+                    anchors.fill: parent
+                    ShapePath {
+                        fillColor: "transparent"
+                        strokeWidth: Tokens.borderThick
+                        strokeStyle: ShapePath.DashLine
+                        dashPattern: [4, 3]
+                        strokeColor: camera.carryStay ? camera.accentAltColor : Qt.rgba(camera.textColor.r, camera.textColor.g, camera.textColor.b, 0.7)
+                        PathRectangle {
+                            x: Tokens.borderThick / 2
+                            y: Tokens.borderThick / 2
+                            width: carryOrigin.width - Tokens.borderThick
+                            height: carryOrigin.height - Tokens.borderThick
+                            radius: camera.windowRounding * camera.cameraScale
+                        }
+                    }
+                }
+            }
             }
 
             Rectangle {
@@ -838,14 +1093,14 @@ PanelWindow {
                 color: Qt.rgba(camera.accentAltColor.r, camera.accentAltColor.g, camera.accentAltColor.b, 0.2)
                 border.width: Tokens.borderThick
                 border.color: camera.accentAltColor
-                radius: Tokens.radiusChip
+                radius: camera.windowRounding * camera.cameraScale
                 z: 302
             }
 
             Rectangle {
                 readonly property var plan: camera.carryPlan
                 readonly property var rect: plan ? camera.worldToSurface(overlayPlate.workspaceId, plan.rect.x - camera.screenOffsetX, plan.rect.y - camera.screenOffsetY, plan.rect.w, plan.rect.h) : ({ x: 0, y: 0, width: 0, height: 0 })
-                visible: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === overlayPlate.workspaceId && plan !== null
+                visible: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === overlayPlate.workspaceId && plan !== null && !camera.carryStay && plan.kind !== "group"
                 x: rect.x
                 y: rect.y
                 width: rect.width
@@ -853,17 +1108,17 @@ PanelWindow {
                 color: Qt.rgba(camera.accentAltColor.r, camera.accentAltColor.g, camera.accentAltColor.b, 0.12)
                 border.width: Tokens.borderThick
                 border.color: camera.accentAltColor
-                radius: Tokens.radiusChip
+                radius: camera.windowRounding * camera.cameraScale
                 z: 303
             }
 
             Text {
                 readonly property var plan: camera.carryPlan
                 readonly property var rect: plan ? camera.worldToSurface(overlayPlate.workspaceId, plan.rect.x - camera.screenOffsetX, plan.rect.y - camera.screenOffsetY, plan.rect.w, plan.rect.h) : ({ x: 0, y: 0, width: 0, height: 0 })
-                visible: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === overlayPlate.workspaceId && plan !== null
+                visible: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === overlayPlate.workspaceId && plan !== null && !camera.carryStay
                 x: rect.x + Tokens.space2
                 y: rect.y + Tokens.space2
-                text: Math.round(plan ? plan.rect.w : 0) + " × " + Math.round(plan ? plan.rect.h : 0)
+                text: plan && plan.kind === "group" ? plan.moving.length + (plan.moving.length === 1 ? " window" : " windows") : Math.round(plan ? plan.rect.w : 0) + " × " + Math.round(plan ? plan.rect.h : 0)
                 color: camera.textColor
                 font.pixelSize: Tokens.textCaption
                 font.family: camera.monoFamily
@@ -878,7 +1133,7 @@ PanelWindow {
             }
 
             Repeater {
-                model: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === overlayPlate.workspaceId && camera.carryPlan ? camera.carryPlan.reflow : []
+                model: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === overlayPlate.workspaceId && camera.carryPlan && !camera.carryStay ? camera.carryPlan.reflow : []
                 delegate: Rectangle {
                     required property var modelData
                     readonly property var rect: camera.worldToSurface(overlayPlate.workspaceId, modelData.rect.x - camera.screenOffsetX, modelData.rect.y - camera.screenOffsetY, modelData.rect.w, modelData.rect.h)
@@ -889,7 +1144,7 @@ PanelWindow {
                     color: "transparent"
                     border.width: Tokens.borderThin
                     border.color: Qt.rgba(camera.accentAltColor.r, camera.accentAltColor.g, camera.accentAltColor.b, 0.8)
-                    radius: Tokens.radiusChip
+                    radius: camera.windowRounding * camera.cameraScale
                     z: 305
                 }
             }
@@ -941,11 +1196,21 @@ PanelWindow {
         MouseArea { anchors.fill: parent; onClicked: camera.followMovedWindow = !camera.followMovedWindow }
     }
 
+    WorkspaceCameraHint {
+        id: cameraHint
+        overview: camera
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: Tokens.space4
+        visible: camera.open && !camera.closing
+        z: 600
+    }
+
     Rectangle {
         visible: camera.carryAddress.length > 0 && camera.edgeDwellDirection !== 0
         width: Tokens.space1
         height: Tokens.space6 * 2 * camera.edgeDwellProgress
-        x: camera.carryPointerX <= Tokens.space6 * 2 ? 0 : parent.width - width
+        x: camera.edgeDwellDirection < 0 ? 0 : parent.width - width
         y: (parent.height - height) / 2
         color: camera.accentAltColor
         opacity: camera.edgeDwellDirection === 0 ? 0 : 1
@@ -954,46 +1219,116 @@ PanelWindow {
 
     Item {
         id: carryGhost
-        visible: camera.carryAddress.length > 0
-        width: Math.min(parent.width - Tokens.space4, Tokens.controlCenterWidth / 2)
-        height: Tokens.controlLarge
-        x: Math.max(Tokens.space2, Math.min(parent.width - width - Tokens.space2, (camera.keyboardCarry ? camera.cameraX + (camera.plateX(camera.carryTargetWorkspaceId) + camera.carryLocalX) * camera.cameraScale + camera.bounceX : camera.carryPointerX) + Tokens.space3))
-        y: Math.max(Tokens.space2, Math.min(parent.height - height - Tokens.space2, (camera.keyboardCarry ? camera.cameraY + camera.carryLocalY * camera.cameraScale : camera.carryPointerY) + Tokens.space3))
+        readonly property var shape: camera.carryPlan && camera.carryPlan.kind !== "stay" && camera.carryPlan.kind !== "group" ? camera.carryPlan.rect : camera.carrySourceRect
+        property real shapeW: shape ? shape.w : 0
+        property real shapeH: shape ? shape.h : 0
+        readonly property real anchorX: camera.keyboardCarry ? camera.cameraX + (camera.plateX(camera.carryTargetWorkspaceId) + camera.carryLocalX) * camera.cameraScale + camera.bounceX : camera.carryPointerX
+        readonly property real anchorY: camera.keyboardCarry ? camera.cameraY + camera.carryLocalY * camera.cameraScale : camera.carryPointerY
+        visible: camera.carryAddress.length > 0 && shapeW > 0 && shapeH > 0
+        width: shapeW * camera.cameraScale * camera.carryHeldFactor
+        height: shapeH * camera.cameraScale * camera.carryHeldFactor
+        x: anchorX - camera.carryGrabFx * width
+        y: anchorY - camera.carryGrabFy * height
         z: 800
+        transform: Rotation {
+            origin.x: camera.carryGrabFx * carryGhost.width
+            origin.y: camera.carryGrabFy * carryGhost.height
+            angle: camera.carryTilt
+        }
         Rectangle {
+            visible: camera.carryCount > 1
+            x: Tokens.space2
+            y: Tokens.space2
+            width: carryCard.width
+            height: carryCard.height
+            radius: carryCard.radius
+            color: carryCard.color
+            border.width: carryCard.border.width
+            border.color: carryCard.border.color
+            opacity: 0.5
+        }
+        Rectangle {
+            visible: camera.carryCount > 1
+            x: Tokens.space1
+            y: Tokens.space1
+            width: carryCard.width
+            height: carryCard.height
+            radius: carryCard.radius
+            color: carryCard.color
+            border.width: carryCard.border.width
+            border.color: carryCard.border.color
+            opacity: 0.75
+        }
+        Behavior on shapeW { enabled: camera.carryMorphReady; NumberAnimation { duration: Tokens.durMedium; easing.type: Tokens.easeStandard } }
+        Behavior on shapeH { enabled: camera.carryMorphReady; NumberAnimation { duration: Tokens.durMedium; easing.type: Tokens.easeStandard } }
+        RectangularShadow {
+            anchors.fill: carryCard
+            radius: carryCard.radius
+            blur: Tokens.space5
+            offset: Qt.vector2d(0, Tokens.space2)
+            color: Qt.rgba(0, 0, 0, 0.5)
+        }
+        Rectangle {
+            id: carryCard
             anchors.fill: parent
-            radius: Tokens.radiusChip
-            color: Qt.rgba(camera.backgroundColor.r, camera.backgroundColor.g, camera.backgroundColor.b, 0.94)
+            radius: Math.max(Tokens.space1, camera.windowRounding * camera.cameraScale)
+            color: Qt.rgba(camera.backgroundColor.r, camera.backgroundColor.g, camera.backgroundColor.b, 0.92)
             border.width: Tokens.borderThick
             border.color: camera.accentAltColor
         }
-        Row {
-            anchors.fill: parent
-            anchors.margins: Tokens.space2
+        Rectangle {
+            id: carryCountBadge
+            visible: camera.carryCount > 1
+            height: Tokens.controlSmall
+            width: Math.max(height, carryCountLabel.implicitWidth + Tokens.space2 * 2)
+            radius: height / 2
+            color: camera.accentAltColor
+            x: carryGhost.width - width / 2
+            y: -height / 2
+            z: 2
+            Text {
+                id: carryCountLabel
+                anchors.centerIn: parent
+                text: String(camera.carryCount)
+                color: camera.backgroundColor
+                font.pixelSize: Tokens.textCaption
+                font.weight: Font.DemiBold
+            }
+        }
+        Column {
+            anchors.centerIn: parent
+            width: parent.width - Tokens.space3 * 2
             spacing: Tokens.space2
             IconImage {
-                width: Tokens.iconMedium
+                readonly property real fit: Math.min(carryGhost.width, carryGhost.height) * 0.4
+                width: Math.max(Tokens.iconMedium, Math.min(Tokens.controlLarge + Tokens.space3, fit))
                 height: width
-                anchors.verticalCenter: parent.verticalCenter
-                source: {
-                    const clients = camera.workspaceClients(camera.carrySourceWorkspaceId);
-                    const client = clients.find(item => item.address === camera.carryAddress);
-                    return client ? camera.controller.clientIconSource(client) : "";
-                }
+                anchors.horizontalCenter: parent.horizontalCenter
+                source: camera.carryIconSource
             }
             Text {
-                width: parent.width - Tokens.iconMedium - parent.spacing
-                anchors.verticalCenter: parent.verticalCenter
-                text: {
-                    const clients = camera.workspaceClients(camera.carrySourceWorkspaceId);
-                    const client = clients.find(item => item.address === camera.carryAddress);
-                    return client ? (client.title || client.class || "Window") : "Window";
-                }
+                width: parent.width
+                visible: carryGhost.height >= Tokens.controlLarge * 3 && carryGhost.width >= Tokens.controlLarge * 3
+                text: camera.carryTitle
                 color: camera.textColor
-                font.pixelSize: Tokens.textBody
+                font.pixelSize: Tokens.textCaption
+                horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight
             }
         }
+    }
+
+    MouseArea {
+        id: stickyTracker
+        anchors.fill: parent
+        z: 750
+        enabled: camera.stickyCarry && camera.carryAddress.length > 0
+        visible: enabled
+        hoverEnabled: true
+        acceptedButtons: Qt.AllButtons
+        cursorShape: Qt.DragMoveCursor
+        onPositionChanged: mouse => camera.updatePointerCarry(mouse.x, mouse.y)
+        onPressed: mouse => camera.finishPointerCarry(camera.carryAddress, camera.carrySourceWorkspaceId, mouse.x, mouse.y)
     }
 
     Repeater {
@@ -1058,7 +1393,7 @@ PanelWindow {
 
             MouseArea {
                 anchors.fill: parent
-                onClicked: camera.land(markerHost.workspaceId, "")
+                onClicked: mouse => mouse.modifiers & Qt.ControlModifier ? camera.toggleMarkWorkspace(markerHost.workspaceId) : camera.land(markerHost.workspaceId, "")
             }
         }
     }
@@ -1086,6 +1421,21 @@ PanelWindow {
             }
         }
         stdout: StdioCollector { id: pluginDetectStdout; waitForEnd: true }
+    }
+
+    Process {
+        id: roundingProcess
+        onRunningChanged: {
+            if (running)
+                return;
+            try {
+                const option = JSON.parse(roundingStdout.text);
+                if (option && typeof option.int === "number" && Number.isFinite(option.int) && option.int >= 0)
+                    camera.windowRounding = option.int;
+            } catch (error) {
+            }
+        }
+        stdout: StdioCollector { id: roundingStdout; waitForEnd: true }
     }
 
     Process {
@@ -1125,14 +1475,13 @@ PanelWindow {
         onTriggered: camera.triggerEdgeDwell()
     }
 
-    Timer {
-        id: edgeDwellTick
-        interval: Tokens.durFast
-        repeat: true
-        onTriggered: {
-            camera.edgeDwellElapsed = Math.min(camera.edgeDwellDuration, camera.edgeDwellElapsed + interval);
-            camera.edgeDwellProgress = camera.edgeDwellElapsed / camera.edgeDwellDuration;
-        }
+    NumberAnimation {
+        id: edgeDwellProgressAnimation
+        target: camera
+        property: "edgeDwellProgress"
+        from: 0
+        to: 1
+        duration: camera.edgeDwellDuration
     }
 
     Timer {
@@ -1164,6 +1513,14 @@ PanelWindow {
     property real overviewTargetX: 0
     property real overviewTargetY: -topInset
     property real landingTargetX: 0
+
+    Behavior on carryTilt { NumberAnimation { duration: Tokens.durMedium; easing.type: Tokens.easeStandard } }
+    Timer { id: carryTiltRelax; interval: 80; onTriggered: camera.carryTilt = 0 }
+    SequentialAnimation {
+        id: carryLiftAnimation
+        NumberAnimation { target: camera; property: "carryHeldFactor"; from: 1; to: 1.04; duration: Math.max(1, Math.round(Tokens.durFast / 2)); easing.type: Tokens.easeStandard }
+        NumberAnimation { target: camera; property: "carryHeldFactor"; to: camera.carryRestFactor; duration: Tokens.durSlow; easing.type: Tokens.easeInOut }
+    }
 
     FrameAnimation {
         running: camera.open && camera.pluginModeSession && camera.animRunning
@@ -1205,8 +1562,8 @@ PanelWindow {
 
     ParallelAnimation {
         id: panAnimation
-        NumberAnimation { target: camera; property: "cameraX"; to: camera.overviewTargetX; duration: Tokens.durSlow; easing.type: Tokens.easeInOut }
-        NumberAnimation { target: camera; property: "cameraY"; to: camera.overviewTargetY; duration: Tokens.durSlow; easing.type: Tokens.easeInOut }
+        NumberAnimation { target: camera; property: "cameraX"; to: camera.overviewTargetX; duration: camera.panDuration; easing.type: Tokens.easeInOut }
+        NumberAnimation { target: camera; property: "cameraY"; to: camera.overviewTargetY; duration: camera.panDuration; easing.type: Tokens.easeInOut }
     }
 
     SequentialAnimation {
@@ -1221,10 +1578,15 @@ PanelWindow {
             overviewTargetY = screenHeight * (1 - overviewScale) / 2 - topInset;
             if (pluginModeSession) {
                 if (!suppressCandidatePan)
-                    sendPluginCommand("pan", candidateWorkspaceId, Tokens.durSlow);
+                    sendPluginCommand("pan", candidateWorkspaceId, panDuration);
             } else {
                 panAnimation.restart();
             }
         }
     }
+
+    // A panning camera slides plates under a stationary pointer without any
+    // pointer event, so the carry target has to follow the camera itself.
+    onCameraXChanged: retargetPointerCarry()
+    onCameraScaleChanged: retargetPointerCarry()
 }

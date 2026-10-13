@@ -24,6 +24,11 @@ Item {
     id: surfaceContent
 
     required property var lock
+    // The compositor moves the complete pre-lock texture. This copy only
+    // paints; the secure surface alone owns input and lock transitions.
+    property bool compositorCurtain: false
+    readonly property bool backdropReady: curtainBackdrop.ready
+    enabled: !compositorCurtain
     property bool isPrimarySurface: true
     property string screenName: ""
     property real infoNow: Date.now()
@@ -307,15 +312,15 @@ Item {
     // grim fails or the wallpaper file is missing/corrupt.
     property bool revealFired: false
     property bool coveredElementsReady: false
-    readonly property bool elementsRevealed: lock.curtainRevealed
-        && (!lock.fadeCoveredEntry || coveredElementsReady)
+    readonly property bool elementsRevealed: compositorCurtain || (lock.curtainRevealed
+        && (!lock.fadeCoveredEntry || coveredElementsReady))
     Component.onCompleted: {
         if (lock.fadeCoveredEntry)
             Qt.callLater(function() { surfaceContent.coveredElementsReady = true; });
     }
 
     function tryReveal() {
-        if (revealFired)
+        if (compositorCurtain || revealFired)
             return;
 
         // Empty source (wallpaper unset, or snapshot not written by
@@ -343,7 +348,7 @@ Item {
         id: minDelayTimer
         property bool elapsed: false
         interval: 120
-        running: true
+        running: !surfaceContent.compositorCurtain
         onTriggered: {
             elapsed = true;
             surfaceContent.tryReveal();
@@ -354,7 +359,7 @@ Item {
         id: maxFallbackTimer
         property bool elapsed: false
         interval: 600
-        running: true
+        running: !surfaceContent.compositorCurtain
         onTriggered: {
             elapsed = true;
             surfaceContent.tryReveal();
@@ -382,6 +387,7 @@ Item {
         id: curtain
 
         property bool armed: false
+        property bool startsCovered: false
 
         // NOT anchors.fill: parent — anchors take precedence over an
         // explicit `y` binding in QML, so with anchors.fill the `y:
@@ -402,14 +408,13 @@ Item {
             onReadyChanged: surfaceContent.tryReveal()
         }
 
-        // Fresh locks start offscreen; restored surfaces start fully
-        // covered. Use a one-time assignment so clearing curtainRevealed
-        // on unlock cannot move the curtain ahead of the retract animation.
-        y: -height
+        // Lock windows start at 0x0. Keep covered entry at y=0 as their
+        // height arrives, independently of later controller state changes.
+        y: startsCovered ? 0 : -height
         Component.onCompleted: {
-            if (lock.curtainRevealed) {
+            if (surfaceContent.compositorCurtain || lock.curtainRevealed) {
                 surfaceContent.revealFired = true;
-                y = 0;
+                startsCovered = true;
             }
         }
 
@@ -462,7 +467,7 @@ Item {
     }
 
     function startRetract() {
-        if (lock.lockState !== "unlocking" || retractAnim.running)
+        if (compositorCurtain || lock.lockState !== "unlocking" || retractAnim.running)
             return;
         console.log("[LockScreen] starting curtain retract");
         lock.curtainRevealed = false;
@@ -483,7 +488,7 @@ Item {
         target: lock
         function onUnlockRetractRequested() { surfaceContent.startRetract(); }
         function onLockStateChanged() {
-            if (lock.lockState !== "unlocking")
+            if (surfaceContent.compositorCurtain || lock.lockState !== "unlocking")
                 return;
             successBeatTimer.start();
         }

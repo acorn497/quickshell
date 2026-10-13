@@ -45,6 +45,7 @@
 3. 잠금 해제는 `finishUnlock()`의 `lockPersistence.lockHeld = false`만 사용(`sessionLock.locked` 바인딩 유지). `.unlock()` 호출은 런타임 "not a function" 에러.
 4. `LockScreen.qml`의 루트는 `Scope`이며 `WlSessionLock`의 직계 자식 id는 `WlSessionLockSurface` 내부에서 접근 불가 — 구조를 재편하지 말 것 (파일 상단 주석 참조).
 5. **`quickshell:power-launchpad` / `power-confirmation`을 디스패치하지 말 것** (2026-09-01, 실제로 사용자 세션이 잠김). PowerLaunchpad는 열릴 때 `selectedPowerIndex`가 0으로 리셋되고 `powerItems[0]`은 `requiresConfirmation: false`인 **Lock**이다. `Keys.onPressed`가 Enter/Return/**Space**로 선택 항목을 즉시 실행하고, 숫자 1~5도 바로 실행하며(1=Lock, 2=Sleep — 둘 다 확인 없음), 마우스 `onEntered`가 선택을 바꾼다. 포커스 그랩 때문에 사용자의 무심한 키 한 번이 그대로 잠금/절전으로 간다. **파워 메뉴 검증은 코드 리뷰로만.**
+6. `shell.qml`의 `LockScreen`은 루트의 첫 번째 객체여야 하고 그 위에 어떤 객체도 선언하지 말 것; `LockScreen.qml` 안에서도 `lockPersistence`와 `sessionLock` 앞에 객체를 추가하지 말 것 (리로드 시 이전 인스턴스를 형제 순번으로 찾는다 — 2026-10-12 실측, `reloadableId`로는 구제되지 않음; 어기면 잠긴 상태에서의 다음 리로드가 잠금 화면을 죽이고 Hyprland의 "lockscreen app died" 화면이 뜬다); 잠겨 있는 동안에는 설정 파일을 저장(리로드)하지 말 것.
 
 ## 확립된 컨벤션
 
@@ -107,6 +108,17 @@
 - **컨트롤 센터를 닫으면 `activeTab`이 무조건 "overview"로 리셋된다** (`CenterBar.setControlCenterOpen(false)`에서). 마지막으로 보던 탭을 복원하지 않는다 — "한눈에 보기"가 목적인 패널이라 매번 대시보드로 여는 게 낫다는 판단. 탭 선택은 더 이상 `settings.json`에 저장되지 않는다(`sidePanelSelectedLaunchPage`/`sidePanelConnectivityMode` 제거됨. `sidePanelWallpaperDir`/`sidePanelWallpaperViewMode`는 이름만 같을 뿐 Settings 벽지 탭 소유라 그대로 남아있다).
 - 알림 벨(collapsed 헤더)과 `SUPER+A`(`quickshell:notifications` 디스패치, 예전 `quickshell:side-panel`)는 둘 다 `centerBar.openControlCenterTab("notifications", "")`로 수렴한다 — 이미 다른 탭으로 열려 있으면 닫았다 여는 대신 탭만 전환한다.
 
+### Launch 탭 모드 / 클립보드 (2026-10-08)
+- **클립보드 히스토리는 별도 팝업이 아니라 Launch 탭의 세 번째 모드다** (Apps / Files / Clipboard). `ClipboardHistory.qml`은 삭제되었다. `SUPER+V`(`quickshell:clipboard-history`)와 Overview의 Clipboard 퀵 액션은 둘 다 `("launch", "clipboard")`로 수렴한다.
+- **`launchMode`도 `connectivityMode`와 같은 소유 규칙이다**: `CenterBar`가 소유하고 `ControlCenterLaunchPage`는 `host.launchMode`를 읽기만 하며 `host.tabRequested("launch", mode)`로 변경을 요청한다. 빈 mode는 `launcherDefaultTab`(Apps/Files)으로 해석된다.
+- 토글 판정은 "클립보드냐 아니냐"만 본다 — `SUPER+O`는 Apps/Files에서 닫고 Clipboard에서는 Apps로 전환, `SUPER+V`는 그 반대.
+- **`ListView`의 `model`과 `delegate`를 모드에 따라 같이 바꾸면 순서가 보장되지 않는다.** 전환 순간 클립보드 델리게이트가 앱 객체를 받는다(실측: `Unable to assign [undefined]` 경고 24줄). 델리게이트는 `modelData`의 필드를 직접 바인딩하지 말고 강제 변환한 자체 프로퍼티(`isImage`/`previewText`/`metaText`)를 거칠 것.
+- 클립보드 내용은 신뢰할 수 없는 입력이다 — 표시하는 `Text`는 전부 `textFormat: Text.PlainText`.
+- 상단바 레이어의 키보드 포커스는 `focusable`이 아니라 `WlrLayershell.keyboardFocus` 3단(None / OnDemand / **Launch 탭만 Exclusive**)이다. OnDemand는 클릭·호버 때만 키보드를 넘겨서, 단축키로 연 탭은 키를 못 받는다. 실제 포커스 확인은 `Window.active`로 — `activeFocus`는 포커스가 없어도 true다.
+
+### settings.json 저장 (2026-10-08)
+- **`savePreferences()`에 키를 추가하는 것만으로는 저장되지 않는다.** 루트에 `on<Prop>Changed: queueSavePreferences()`가 있어야 그 값의 변경이 저장을 예약한다. 없으면 다른 설정이 우연히 저장될 때만 디스크에 반영된다 — 야간모드를 꺼도 리로드마다 다시 켜지던 원인이 이것이었다(`nightLightEnabled`, `doNotDisturb`, `playerTargetMode`, `recentWallpapers`, `wallpaperCollections` 다섯 개가 빠져 있었다).
+
 ### 컨트롤 센터 캘린더 (2026-09-09)
 - `date`(살아있는 시계)와 `monthOffset`(사용자가 넘긴 위치)은 분리한다. "오늘" 표시는 **`showingToday`(offset 0)일 때만** 그린다 — 안 그러면 내년 3월 9일에도 마커가 붙는다.
 - 월 이동은 `new Date(year, month + offset, 1)`로 정규화한다. 12/-1 롤오버를 손으로 계산하면 연도 off-by-one이 난다.
@@ -154,6 +166,25 @@
 - **pam_faillock이 PAM 스택에 있다** (`hyprlock` → login → … → `system-auth`, 기본값 deny 3 / fail_interval 900 / unlock_time 600). 잠긴 동안은 맞는 비밀번호도 실패한다. `LockScreen`은 `faillock --user`와 설정 파일로 `lockoutUntil`을 계산하고, 그 시각까지만 제출을 막는다. **파싱이 불확실하거나 영구 잠금(unlock_time 0)이면 절대 막지 말 것** — 판단은 PAM에 맡긴다. 실패 기록은 인증 성공 시 초기화된다.
 - **`quickshell:lock-preview`는 디스패치해도 안전하다** — 세션 잠금·PAM을 전혀 건드리지 않는 일반 오버레이 창이다. 단 키보드가 Exclusive라 열어둔 동안 사용자 키를 먹으므로 다른 팝업처럼 ~1.5초만 열 것. 닫기: 같은 디스패치 / Close 버튼 / welcome에서 Esc.
 - 프리뷰 창 안에서 `onFocusChanged`에 `forceActiveFocus()`를 걸면 창 생성 시 `RangeError: Maximum call stack size exceeded`가 난다(실측 2026-10-06). 필요 없다 — `focus: true` 바인딩만으로 창 활성화 시 activeFocus가 잡힌다.
+
+### 워크스페이스 오버뷰 입력 (2026-10-12)
+- SUPER+숫자는 컴포지터 바인드가 먼저 소비하므로 오버뷰 서피스의 `Keys`로는 오지 않는다. `keybindings.lua`가 `hl.get_layers()`에서 `quickshell-workspace-camera` 매핑을 확인해 `quickshell:overview-workspace-N` 글로벌로 돌린다. 라이브 레이어 목록을 읽으므로 셸이 죽어도 키가 묶이지 않는다.
+- 오버뷰가 열릴 때 `shell.qml`이 `root.ensureEnglishInput()`을 부른다. 한글 조합 중에는 `M`/`A`/숫자 같은 단일 키가 `Keys`로 오지 않는다. 다른 Quickshell 입력과 같은 관례로, 닫을 때 이전 입력기를 복원하지 않는다.
+- 가장자리 드웰은 포인터 아래 플레이트가 아니라 `candidateWorkspaceId` 기준으로 한 칸씩 움직인다. 오버뷰 배율에서 화면 가장자리 포인터는 이미 이웃 플레이트 위에 있다.
+- 포인터 운반 타깃은 `retargetPointerCarry()` 하나가 계산하고, 카메라가 움직일 때도 다시 계산한다.
+- 창 모양 오버레이의 radius는 `windowRounding * 배율`, 플레이트 외곽선은 사각 플레이트 텍스처에 맞춰 radius를 두지 않는다.
+
+### 워크스페이스 오버뷰 창 운반 (2026-10-12)
+- 손에 든 물건은 창 모양 카드(`carryGhost`)다. 크기는 `shape × cameraScale × carryHeldFactor`, 위치는 `포인터 − 잡은 비율 × 크기`라서 크기가 바뀌어도 잡은 지점이 커서 아래에 남는다. `shape`은 실제 이동이 계획됐으면 목적지 타일, 아니면 원래 창이다.
+- 같은 워크스페이스에서 아무것도 바뀌지 않는 놓기는 `planDrop`이 `"stay"`로 돌려준다. 오버레이는 이동 예고를 숨기고, `commitCarry`는 착륙·소리 없이 운반만 끝낸다. 플로팅 창의 착지 위치도 잡은 비율 기준이다.
+- 플러그인 모드에서는 실제 창을 컴포지터가 그리므로 `LiveWindowPreview.opacity`로 원래 창을 흐리게 할 수 없다. 원래 자리 표시(막 + 점선)는 스트립 오버레이와 폴백 오버레이 양쪽에 있다.
+- 우클릭 Sticky 운반 중에는 `stickyTracker`(z 750)가 포인터 입력을 전부 받는다. 휠은 루트 `WheelHandler`로 흘러야 하므로 `onWheel`을 달지 않는다.
+- `WorkspaceCameraHint`의 프로퍼티 이름이 `overview`인 이유: 카메라 루트 id가 `camera`라 `camera: camera`는 자기 자신에 바인딩된다.
+- 오버뷰 토글(SUPER+R)은 열려 있을 때 `candidateWorkspaceId`로 착륙한다. 원래 워크스페이스로 돌아가는 것은 Esc와 포커스 해제뿐이다.
+- 빈 워크스페이스의 예측 타일은 모니터 전체가 아니라 `soloTileRect`(모니터 − reserved − `gaps_out` − 테두리)다. 뷰가 활성화될 때만 측정한다.
+- 운반 중 좌우 패닝 구역은 화면 폭의 `edgeDwellZoneRatio`다. 이웃 플레이트가 보이는 영역보다 좁게 유지해야 패닝 없이 이웃 타일에 바로 놓을 수 있다.
+- 그룹 이동: `markedAddresses`에 표시된 창을 집으면 `carryAddresses`가 표시된 창 전체가 된다(`carryAddress`는 잡은 창 그대로). 세 배열 프로퍼티는 제자리 변경이 바인딩에 통지되지 않으므로 항상 새 배열을 대입한다.
+- 그룹 놓기는 `planGroupDrop`/`executeGroupDrop`이 담당한다. 여러 창의 타일 배치는 Hyprland가 정하므로 타일별 예고 없이 개수만 표시하고, 이동은 `hyprctl --batch` 한 번으로 보낸다. `moveWindowProcess`는 단일 창 배치 보정을 돌리므로 재사용하지 않는다.
 
 ### 코드 스타일
 - 주석은 영어, "코드가 표현 못 하는 제약"만 서술 (변경 이력·자명한 동작 설명 금지). 기존 파일들의 밀도를 따를 것.

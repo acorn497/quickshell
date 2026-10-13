@@ -2,6 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import Quickshell.Bluetooth
 import Quickshell.Io
 
 // Bluetooth devices: discovery, the paired/available list, and connecting.
@@ -17,17 +18,26 @@ import Quickshell.Io
 Singleton {
     id: root
 
+    readonly property var adapter: Bluetooth.defaultAdapter
+
     // Written by ConnectivityService.parseConnectivity(), not from here.
     property bool available: true
     property bool enabled: false
     property string statusText: "Checking"
 
     property var devices: []
+    property string pairingPasskey: ""
+    property bool pairingNeedsTyping: false
 
     // Set by whatever surface is showing the device picker. Unlike the
     // connectivity poll this list is expensive - one busctl tree plus four
     // property reads per device - so it only runs while something displays it.
     property bool scanning: false
+
+    onScanningChanged: {
+        if (!scanning && adapter && adapter.discovering)
+            adapter.discovering = false;
+    }
 
     function toggleRadio() {
         if (!toggleProcess.running)
@@ -36,9 +46,10 @@ Singleton {
     }
 
     function startDiscovery() {
-        if (!discoveryProcess.running)
-            discoveryProcess.exec(["/usr/bin/bash", "-lc", "busctl call org.bluez /org/bluez/hci0 org.bluez.Adapter1 StartDiscovery >/dev/null 2>&1 || true"]);
-
+        // BlueZ ends discovery when its requesting D-Bus client disconnects, so a one-shot busctl call cannot hold it.
+        if (adapter && adapter.enabled)
+            adapter.discovering = true;
+        discoverySettleTimer.restart();
     }
 
     function refreshDevices() {
@@ -63,11 +74,14 @@ Singleton {
     }
 
     function connectDevice(path, connected, name) {
-        if (actionProcess.running || path.length === 0)
+        if (actionProcess.running || pairProcess.running || path.length === 0)
             return ;
 
         ConnectivityService.actionStatus = connected ? "Disconnecting " + name : "Connecting " + name;
-        actionProcess.exec(["/usr/bin/bash", "-lc", "if [ \"$2\" = true ]; then busctl call org.bluez \"$1\" org.bluez.Device1 Disconnect >/dev/null 2>&1 || true; else busctl call org.bluez \"$1\" org.bluez.Device1 Pair >/dev/null 2>&1 || true; busctl call org.bluez \"$1\" org.freedesktop.DBus.Properties Set ssv org.bluez.Device1 Trusted b true >/dev/null 2>&1 || true; busctl call org.bluez \"$1\" org.bluez.Device1 Connect >/dev/null 2>&1; fi", "_", path, connected ? "true" : "false"]);
+        if (connected)
+            actionProcess.exec(["/usr/bin/bash", "-lc", "busctl call org.bluez \"$1\" org.bluez.Device1 Disconnect >/dev/null 2>&1 || true", "_", path]);
+        else
+            pairProcess.exec(["python3", Quickshell.shellDir + "/scripts/bluetooth-pair.py", path]);
     }
 
     Timer {
@@ -97,12 +111,6 @@ Singleton {
     }
 
     Process {
-        id: discoveryProcess
-
-        onExited: discoverySettleTimer.restart()
-    }
-
-    Process {
         id: listProcess
 
         onExited: root.parseDevices(listStdout.text)
@@ -119,6 +127,42 @@ Singleton {
         id: actionProcess
 
         onExited: {
+            ConnectivityService.actionStatus = "";
+            ConnectivityService.refreshConnectivity();
+            root.refreshDevices();
+        }
+    }
+
+    Process {
+        id: pairProcess
+
+        stdout: SplitParser {
+            onRead: data => {
+                try {
+                    const event = JSON.parse(data);
+                    if (event.event === "confirm") {
+                        root.pairingPasskey = event.passkey;
+                        root.pairingNeedsTyping = false;
+                    } else if (event.event === "passkey") {
+                        root.pairingPasskey = event.passkey;
+                        root.pairingNeedsTyping = true;
+                    } else if (event.event === "pin") {
+                        root.pairingPasskey = event.pin;
+                        root.pairingNeedsTyping = true;
+                    } else if (event.event === "paired" || event.event === "connected") {
+                        root.pairingPasskey = "";
+                    } else if (event.event === "error") {
+                        console.warn("[Bluetooth] " + event.stage + ": " + event.message);
+                    }
+                } catch (error) {
+                    console.warn("[Bluetooth] invalid pairing event: " + error);
+                }
+            }
+        }
+
+        onExited: {
+            root.pairingPasskey = "";
+            root.pairingNeedsTyping = false;
             ConnectivityService.actionStatus = "";
             ConnectivityService.refreshConnectivity();
             root.refreshDevices();

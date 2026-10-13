@@ -45,12 +45,16 @@ Scope {
     // effectiveBarResizeDuration/effectiveModalEnterDuration below.
     property int barResizeDuration: 0
     property int modalEnterDuration: 0
+    property int fingerprintPromptDemoIndex: 0
     property bool hyprlandCursorNoWarps: true
-    property string lidCloseAction: "suspend"
-    // Set right before lockScreen.engage() when the lid-close action is
-    // "lock-suspend"; consumed by the lockEngagedThisCycle Connections below
-    // once the session lock has actually engaged (not just requested).
-    property bool lidSuspendPending: false
+    property string lidCloseAction: "lock-suspend"
+    property bool presenceLockEnabled: false
+    property string presenceLockDevice: ""
+    property bool presenceLockBleEnabled: false
+    property int presenceLockBleThreshold: -65
+    // A suspend or display-off action requested after locking; consumed only
+    // once the session lock has actually engaged (not just been requested).
+    property string postLockAction: ""
     property int cursorSize: 24
     property bool weatherVideoEnabled: true
     property var weatherVideoModes: ({})
@@ -187,9 +191,6 @@ Scope {
 
         if (keep !== "control-center" && centerBar.controlCenterOpen)
             centerBar.closeControlCenter();
-
-        if (keep !== "clipboard-history" && clipboardHistory.open)
-            clipboardHistory.close();
     }
 
     function toggleSettings() {
@@ -212,9 +213,9 @@ Scope {
         powerLaunchpad.toggle();
     }
 
-    function toggleClipboardHistory() {
-        closeOverlaysExcept("clipboard-history");
-        clipboardHistory.toggle();
+    function toggleClipboardTab() {
+        closeOverlaysExcept("control-center");
+        centerBar.toggleControlCenterTab("launch", "clipboard");
     }
 
     function suspendSystem() {
@@ -222,17 +223,21 @@ Scope {
             lidActionProcess.exec(["/usr/bin/systemctl", "suspend"]);
     }
 
-    // Called right after triggerLockScreen() for the "lock-suspend" lid
-    // action. lockScreen.lockState flips to "locked-welcome" synchronously
-    // inside engage(), before the Wayland session lock is actually held —
-    // lockEngagedThisCycle is the later, real signal (set in engageLock(),
-    // after the desktop snapshot lands), so waiting on it instead of a
-    // fixed Timer avoids racing the lock animation.
-    function triggerLidSuspendAfterLock() {
-        if (lockScreen.lockEngagedThisCycle)
+    function runPostLockAction(action) {
+        if (action === "suspend")
             suspendSystem();
+        else if (action === "display-off")
+            setDpms(false);
+    }
+
+    // lockState changes before the Wayland session lock is actually held.
+    // lockEngagedThisCycle is the later, real signal, so it safely gates any
+    // action that must happen only after the lock has engaged.
+    function runAfterLock(action) {
+        if (lockScreen.lockEngagedThisCycle)
+            runPostLockAction(action);
         else
-            lidSuspendPending = true;
+            postLockAction = action;
     }
 
     function setDpms(on) {
@@ -277,7 +282,15 @@ Scope {
     }
 
     function validLidCloseAction(action) {
-        return action === "suspend" || action === "lock-suspend" || action === "display-off" || action === "none";
+        return action === "lock-suspend" || action === "lock-display-off" || action === "lock" || action === "none";
+    }
+
+    function migrateLidCloseAction(action) {
+        if (action === "suspend")
+            return "lock-suspend";
+        if (action === "display-off")
+            return "lock-display-off";
+        return action;
     }
 
     function validWallpaperTransitionType(type) {
@@ -546,8 +559,18 @@ Scope {
             if (typeof data.hyprlandCursorNoWarps === "boolean")
                 hyprlandCursorNoWarps = data.hyprlandCursorNoWarps;
 
-            if (validLidCloseAction(data.lidCloseAction))
-                lidCloseAction = data.lidCloseAction;
+            var restoredLidCloseAction = migrateLidCloseAction(data.lidCloseAction);
+            if (validLidCloseAction(restoredLidCloseAction))
+                lidCloseAction = restoredLidCloseAction;
+
+            if (typeof data.presenceLockEnabled === "boolean")
+                presenceLockEnabled = data.presenceLockEnabled;
+            if (typeof data.presenceLockBleEnabled === "boolean")
+                presenceLockBleEnabled = data.presenceLockBleEnabled;
+            if (typeof data.presenceLockDevice === "string")
+                presenceLockDevice = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/i.test(data.presenceLockDevice) ? data.presenceLockDevice.toUpperCase() : "";
+            if (typeof data.presenceLockBleThreshold === "number")
+                presenceLockBleThreshold = clamp(Math.round(data.presenceLockBleThreshold), -100, -20);
 
             if (typeof data.cursorSize === "number")
                 cursorSize = clamp(Math.round(data.cursorSize / 2) * 2, 16, 48);
@@ -665,6 +688,10 @@ Scope {
             "modalEnterDuration": modalEnterDuration,
             "hyprlandCursorNoWarps": hyprlandCursorNoWarps,
             "lidCloseAction": lidCloseAction,
+            "presenceLockEnabled": presenceLockEnabled,
+            "presenceLockDevice": presenceLockDevice,
+            "presenceLockBleEnabled": presenceLockBleEnabled,
+            "presenceLockBleThreshold": presenceLockBleThreshold,
             "cursorSize": cursorSize,
             "weatherVideoEnabled": weatherVideoEnabled,
             "selectedSettingsTab": selectedSettingsTab,
@@ -708,6 +735,11 @@ Scope {
     onWallpaperTransitionFpsChanged: queueSavePreferences()
     onBlurStrengthChanged: queueSavePreferences()
     onLauncherDefaultTabChanged: queueSavePreferences()
+    onDoNotDisturbChanged: queueSavePreferences()
+    onNightLightEnabledChanged: queueSavePreferences()
+    onPlayerTargetModeChanged: queueSavePreferences()
+    onRecentWallpapersChanged: queueSavePreferences()
+    onWallpaperCollectionsChanged: queueSavePreferences()
     onWorkspaceTileSwapEnabledChanged: queueSavePreferences()
     onWorkspaceWindowDragEnabledChanged: queueSavePreferences()
     onTileSwapTargetModeChanged: queueSavePreferences()
@@ -732,6 +764,10 @@ Scope {
     }
     onHyprlandCursorNoWarpsChanged: queueSavePreferences()
     onLidCloseActionChanged: queueSavePreferences()
+    onPresenceLockEnabledChanged: queueSavePreferences()
+    onPresenceLockDeviceChanged: queueSavePreferences()
+    onPresenceLockBleEnabledChanged: queueSavePreferences()
+    onPresenceLockBleThresholdChanged: queueSavePreferences()
     onCursorSizeChanged: queueSavePreferences()
     onWeatherVideoEnabledChanged: queueSavePreferences()
     onSelectedSettingsTabChanged: queueSavePreferences()
@@ -895,6 +931,33 @@ Scope {
         }
 
         dynamicAccentStatus = nextError.length > 0 ? nextError : "Sampling failed";
+    }
+
+    // Must stay the FIRST object child of the root. Quickshell 0.3.1 hands a
+    // reloaded object its previous instance by position among its siblings
+    // (reloadableId does not rescue a shifted position - measured), so anything
+    // declared above this would cost a held session lock its state on the next
+    // reload and leave the compositor on its "lockscreen app died" page.
+    LockScreen {
+        id: lockScreen
+        pluginAvailable: workspaceCamera.pluginAvailable
+
+        backgroundColor: theme.backgroundLevelAColor
+        borderColor: theme.borderColor
+        softBorderColor: theme.softBorderColor
+        textColor: theme.textColor
+        mutedTextColor: theme.mutedTextColor
+        accentColor: theme.accentColor
+        accentTintColor: theme.accentTintColor
+        warningColor: theme.warningColor
+        textFamily: theme.fontFamily
+        titleFamily: theme.titleFamily
+        lastWallpaperPath: root.lastWallpaperPath
+        batteryPercentage: root.systemBatteryPercentage
+        batteryPresent: root.systemBatteryPresent
+        batteryCharging: root.systemBatteryCharging
+        batteryTimeText: root.systemBatteryTimeText
+        onEnglishInputFocusChanged: function(focused) { root.setQuickshellInputFocused(focused); }
     }
 
     FileView {
@@ -1169,6 +1232,20 @@ Scope {
         onPressed: root.toggleWorkspaceCamera()
     }
 
+    // SUPER+digit while the overview is mapped: keybindings.lua dispatches
+    // these instead of switching the real workspace.
+    Variants {
+        model: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+
+        GlobalShortcut {
+            required property var modelData
+            appid: "quickshell"
+            name: "overview-workspace-" + modelData
+            description: "Select workspace " + modelData + " in the overview"
+            onPressed: workspaceCamera.selectWorkspace(modelData)
+        }
+    }
+
     GlobalShortcut {
         appid: "quickshell"
         name: "launcher"
@@ -1190,7 +1267,7 @@ Scope {
         appid: "quickshell"
         name: "clipboard-history"
         description: "Toggle clipboard history"
-        onPressed: root.toggleClipboardHistory()
+        onPressed: root.toggleClipboardTab()
     }
 
     GlobalShortcut {
@@ -1252,6 +1329,17 @@ Scope {
 
     GlobalShortcut {
         appid: "quickshell"
+        name: "fingerprint-prompt-demo"
+        description: "Play a canned fingerprint prompt sequence"
+        onPressed: {
+            const scripts = ["match", "mismatch", "timeout", "unknown"];
+            FingerprintPromptService.demo(scripts[root.fingerprintPromptDemoIndex]);
+            root.fingerprintPromptDemoIndex = (root.fingerprintPromptDemoIndex + 1) % scripts.length;
+        }
+    }
+
+    GlobalShortcut {
+        appid: "quickshell"
         name: "hide-notification-popups"
         description: "Hide current and queued notification popups"
         onPressed: notificationToast.hideAll()
@@ -1284,15 +1372,16 @@ Scope {
             switch (root.lidCloseAction) {
             case "none":
                 break;
-            case "display-off":
-                root.setDpms(false);
+            case "lock":
+                root.triggerLockScreen("lid");
                 break;
-            case "suspend":
-                root.suspendSystem();
+            case "lock-display-off":
+                root.triggerLockScreen("lid");
+                root.runAfterLock("display-off");
                 break;
             case "lock-suspend":
                 root.triggerLockScreen("lid");
-                root.triggerLidSuspendAfterLock();
+                root.runAfterLock("suspend");
                 break;
             }
         }
@@ -1303,8 +1392,11 @@ Scope {
         name: "lid-open"
         description: "React to the laptop lid opening per lidCloseAction"
         onPressed: {
-            if (root.lidCloseAction === "display-off")
+            if (root.lidCloseAction === "lock-display-off") {
+                if (root.postLockAction === "display-off")
+                    root.postLockAction = "";
                 root.setDpms(true);
+            }
         }
     }
 
@@ -1350,10 +1442,13 @@ Scope {
         // expanding never reflows the desktop.
         exclusionMode: ExclusionMode.Normal
         exclusiveZone: Tokens.barHeight
-        // Enable keyboard interactivity only while expanded so the Wi-Fi
-        // password field can receive keys; the collapsed bar must not steal
-        // keyboard focus from windows.
-        focusable: centerBar.controlCenterOpen
+        // The collapsed bar must not steal keyboard focus from windows.
+        // OnDemand only hands over the keyboard on a click, which is enough
+        // for the Wi-Fi password field but leaves a shortcut-opened Launch
+        // tab with a focused search field and no keys reaching it - so that
+        // tab alone takes the keyboard outright.
+        WlrLayershell.keyboardFocus: !centerBar.controlCenterOpen ? WlrKeyboardFocus.None
+            : centerBar.activeTab === "launch" ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
         color: "transparent"
         mask: Region {
             x: Math.round(centerBar.x)
@@ -1394,6 +1489,7 @@ Scope {
             accentTintColor: theme.accentTintColor
             segmentColor: theme.segmentColor
             textFamily: theme.fontFamily
+            monoFamily: theme.monoFamily
             titleFamily: theme.titleFamily
             textSize: theme.textSize
             barRadius: theme.barRadius
@@ -1436,7 +1532,6 @@ Scope {
             onWifiToggleRequested: ConnectivityService.toggleWifi()
             onBluetoothToggleRequested: BluetoothService.toggleRadio()
             onPowerRequested: root.togglePowerLaunchpad()
-            onClipboardRequested: root.toggleClipboardHistory()
             onNotificationsRequested: {
                 root.closeOverlaysExcept("control-center");
                 centerBar.openControlCenterTab("notifications", "");
@@ -1506,6 +1601,10 @@ Scope {
         modalEnterDuration: root.modalEnterDuration
         hyprlandCursorNoWarps: root.hyprlandCursorNoWarps
         lidCloseAction: root.lidCloseAction
+        presenceLockEnabled: root.presenceLockEnabled
+        presenceLockDevice: root.presenceLockDevice
+        presenceLockBleEnabled: root.presenceLockBleEnabled
+        presenceLockBleThreshold: root.presenceLockBleThreshold
         cursorSize: root.cursorSize
         weatherVideoEnabled: root.weatherVideoEnabled
         weatherVideoModes: root.weatherVideoModes
@@ -1567,6 +1666,20 @@ Scope {
             if (root.validLidCloseAction(action))
                 root.lidCloseAction = action;
         }
+        onPresenceLockEnabledSelected: function(enabled) {
+            root.presenceLockEnabled = enabled;
+        }
+        onPresenceLockDeviceSelected: function(address) {
+            const normalized = address.toUpperCase();
+            if (normalized === "" || /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(normalized))
+                root.presenceLockDevice = normalized;
+        }
+        onPresenceLockBleEnabledSelected: function(enabled) {
+            root.presenceLockBleEnabled = enabled;
+        }
+        onPresenceLockBleThresholdSelected: function(threshold) {
+            root.presenceLockBleThreshold = root.clamp(Math.round(threshold), -100, -20);
+        }
         onCursorSizeSelected: function(size) {
             root.cursorSize = root.clamp(Math.round(size / 2) * 2, 16, 48);
         }
@@ -1605,6 +1718,45 @@ Scope {
         target: WeatherService
         property: "videoPaths"
         value: root.weatherVideoPaths
+    }
+
+    Binding {
+        target: PresenceLockService
+        property: "enabled"
+        value: root.presenceLockEnabled
+    }
+
+    Binding {
+        target: FingerprintPromptService
+        property: "suppressed"
+        value: lockScreen.lockState !== "idle"
+    }
+
+    Binding {
+        target: PresenceLockService
+        property: "deviceAddress"
+        value: root.presenceLockDevice
+    }
+
+    Binding {
+        target: PresenceLockService
+        property: "bleEnabled"
+        value: root.presenceLockBleEnabled
+    }
+
+    Binding {
+        target: PresenceLockService
+        property: "bleThreshold"
+        value: root.presenceLockBleThreshold
+    }
+
+    Connections {
+        target: PresenceLockService
+
+        function onAway(cause) {
+            console.log("[PresenceLock] away cause=" + cause);
+            root.triggerLockScreen("presence");
+        }
     }
 
     // Wallpaper transitions and the accent sampling mode are Settings state,
@@ -1801,6 +1953,10 @@ Scope {
             powerConfirmation.showConfirmation(item);
         }
         onLockRequested: root.triggerLockScreen("power-menu")
+        onSleepRequested: {
+            root.triggerLockScreen("sleep");
+            root.runAfterLock("suspend");
+        }
     }
 
     PowerConfirmation {
@@ -1826,23 +1982,6 @@ Scope {
         onCancelled: powerLaunchpad.cancelPendingPowerAction()
     }
 
-    ClipboardHistory {
-        id: clipboardHistory
-
-        anchorWindow: center
-        backgroundColor: theme.backgroundLevelAColor
-        backgroundColorAlt: theme.backgroundLevelBColor
-        borderColor: theme.borderColor
-        softBorderColor: theme.softBorderColor
-        mutedCardColor: theme.mutedCardColor
-        textColor: theme.textColor
-        mutedTextColor: theme.mutedTextColor
-        accentColor: theme.accentColor
-        dangerColor: theme.warningColor
-        textFamily: theme.fontFamily
-        titleFamily: theme.titleFamily
-    }
-
     WorkspaceController {
         id: workspaceController
 
@@ -1854,6 +1993,18 @@ Scope {
 
     WorkspaceCamera {
         id: workspaceCamera
+        // A shell that died or reloaded with the overview up leaves the
+        // qscamera plugin's camera active with nothing to close it. Detection
+        // completes once per shell start, so this resets a stale camera.
+        onPluginAvailableChanged: {
+            if (pluginAvailable && !open)
+                sendPluginCommand("close", 0, 0);
+        }
+        // The overview's single-letter keys never arrive while Hangul is composing.
+        onOpenChanged: {
+            if (open)
+                root.ensureEnglishInput();
+        }
         controller: workspaceController
         windowDragEnabled: root.workspaceWindowDragEnabled
         wallpaperPath: root.lastWallpaperPath
@@ -1869,17 +2020,29 @@ Scope {
         camera: workspaceCamera
     }
 
+    WorkspaceCameraBackdrop {
+        camera: workspaceCamera
+    }
+
     Connections {
         target: lockScreen
+
+        function onLockStateChanged() {
+            if (lockScreen.lockState === "idle") {
+                root.postLockAction = "";
+                PresenceLockService.reconnectIfLost();
+            }
+        }
 
         function onUnlockedAfterFailures(count, lockedAt) {
             root.sendFailedUnlockNotification(count, lockedAt);
         }
 
         function onLockEngagedThisCycleChanged() {
-            if (root.lidSuspendPending && lockScreen.lockEngagedThisCycle) {
-                root.lidSuspendPending = false;
-                root.suspendSystem();
+            if (root.postLockAction !== "" && lockScreen.lockEngagedThisCycle) {
+                var action = root.postLockAction;
+                root.postLockAction = "";
+                root.runPostLockAction(action);
             }
         }
     }
@@ -1898,28 +2061,6 @@ Scope {
         textFamily: theme.fontFamily
         titleFamily: theme.titleFamily
         currentPath: root.lastWallpaperPath
-        onEnglishInputFocusChanged: function(focused) { root.setQuickshellInputFocused(focused); }
-    }
-
-    LockScreen {
-        id: lockScreen
-        pluginAvailable: workspaceCamera.pluginAvailable
-
-        backgroundColor: theme.backgroundLevelAColor
-        borderColor: theme.borderColor
-        softBorderColor: theme.softBorderColor
-        textColor: theme.textColor
-        mutedTextColor: theme.mutedTextColor
-        accentColor: theme.accentColor
-        accentTintColor: theme.accentTintColor
-        warningColor: theme.warningColor
-        textFamily: theme.fontFamily
-        titleFamily: theme.titleFamily
-        lastWallpaperPath: root.lastWallpaperPath
-        batteryPercentage: root.systemBatteryPercentage
-        batteryPresent: root.systemBatteryPresent
-        batteryCharging: root.systemBatteryCharging
-        batteryTimeText: root.systemBatteryTimeText
         onEnglishInputFocusChanged: function(focused) { root.setQuickshellInputFocused(focused); }
     }
 

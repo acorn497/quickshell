@@ -4,8 +4,8 @@ import Quickshell.Wayland
 
 PanelWindow {
     id: curtainLayer
-    property string wallpaperPath: ""
-    readonly property bool backdropReady: backdrop.ready
+    required property var lock
+    readonly property bool backdropReady: content.backdropReady
     WlrLayershell.namespace: "quickshell-lock-curtain"
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
@@ -13,11 +13,11 @@ PanelWindow {
     anchors { top: true; bottom: true; left: true; right: true }
     color: "#202820"
 
-    LockBackdrop {
-        id: backdrop
+    LockSurfaceContent {
+        id: content
         anchors.fill: parent
-        wallpaperPath: curtainLayer.wallpaperPath
-        includeUnderlay: true
+        lock: curtainLayer.lock
+        compositorCurtain: true
     }
     Item {
         anchors.fill: parent

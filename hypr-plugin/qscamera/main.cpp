@@ -59,7 +59,12 @@ using RenderLayer = void (*)(void *, PHLLS, PHLMONITOR, const Time::steady_tp &,
 constexpr double stripScale = 0.36;
 constexpr double stripGap = 66.0;
 constexpr std::string_view stripNamespace = "quickshell-workspace-strip";
+constexpr std::string_view backdropNamespace = "quickshell-workspace-backdrop";
 constexpr std::string_view curtainNamespace = "quickshell-lock-curtain";
+
+bool isCameraOwnedLayer(PHLLS surface) noexcept {
+    return surface && (surface->m_namespace == stripNamespace || surface->m_namespace == backdropNamespace);
+}
 
 HANDLE handle = nullptr;
 std::array<CFunctionHook *, 5> hooks{};
@@ -167,6 +172,8 @@ void emitEvent() noexcept {
                 return;
             cursor = result.ptr;
         }
+        if (!append(",backdrop"))
+            return;
         std::string data(buffer.data(), cursor);
         g_pEventManager->postEvent({"qscamera", data});
     } catch (...) {
@@ -271,9 +278,9 @@ bool safeFrame(PHLMONITOR monitor) noexcept {
     return safeDesktop(monitor) && monitor->m_size == camera.size && monitor->m_pixelSize == camera.pixelSize && monitor->m_scale == camera.monitorScale;
 }
 
-// Capture/arm never renders a desktop. Only LOCKING/COVERED/UNLOCKING may own
-// the output pass, and each output/capture boundary independently checks the lock.
-enum class SlideState { IDLE, LOCKING, COVERED, CAPTURE, ARMED, UNLOCKING };
+// Capture/arm never renders a desktop. Locked HANDOFF draws only opaque lock
+// UI; all desktop captures and sliding passes independently check the lock.
+enum class SlideState { IDLE, LOCKING, COVERED, HANDOFF, CAPTURE, ARMED, UNLOCKING };
 struct Slide {
     SlideState state = SlideState::IDLE;
     PHLMONITORREF monitor;
@@ -291,6 +298,10 @@ SP<CEventLoopTimer> slideTimeout;
 
 bool slideRendering() noexcept {
     return slide.state == SlideState::LOCKING || slide.state == SlideState::COVERED || slide.state == SlideState::UNLOCKING;
+}
+
+bool slideComposing() noexcept {
+    return slideRendering() || slide.state == SlideState::HANDOFF;
 }
 
 void slideEvent(const char *state, const char *reason = nullptr) noexcept {
@@ -314,7 +325,7 @@ void endSlide(const char *reason = nullptr) noexcept {
         slideEvent("failed", reason);
     if (slide.state == SlideState::IDLE)
         return;
-    const bool rendered = slideRendering();
+    const bool rendered = slideComposing();
     slide.state = SlideState::IDLE;
     slide.ready = slide.rendered = slide.firstFrame = false;
     slide.animation.running = false;
@@ -458,6 +469,24 @@ class CQSSlidePassElement final : public IPassElement {
     std::vector<UP<IPassElement>> draw() noexcept override {
         try {
             auto monitor = slide.monitor.lock();
+            if (slide.state == SlideState::HANDOFF && safeSlideMonitor(monitor)) {
+                // The native renderer permits desktop frames until the first
+                // lock buffer is submitted. Cover that interval with lock UI
+                // only; no desktop capture or texture survives this state.
+                g_pHyprRenderer->disableScissor();
+                glClearColor(0, 0, 0, 1);
+                glClear(GL_COLOR_BUFFER_BIT);
+                auto layer = findCurtain(monitor);
+                auto surface = layer && layer->wlSurface() ? layer->wlSurface()->resource() : nullptr;
+                auto texture = surface ? surface->m_current.texture : nullptr;
+                if (texture && texture->ok()) {
+                    Render::GL::CHyprOpenGLImpl::STextureRenderData data;
+                    data.damage = &g_pHyprRenderer->m_renderData.damage;
+                    data.surface = surface;
+                    Render::GL::g_pHyprOpenGL->renderTexture(texture, CBox{Vector2D{}, slide.pixelSize}, data);
+                }
+                return {};
+            }
             if (!slideRendering() || !slide.ready || !safeSlideMonitor(monitor) || !safeSlideDesktop(monitor)) {
                 endSlide("unsafe-output-frame");
                 return {};
@@ -495,7 +524,7 @@ class CQSSlidePassElement final : public IPassElement {
     bool disableSimplification() override { return true; }
     bool undiscardable() override { return true; }
     std::optional<CBox> boundingBox() override { return CBox{Vector2D{}, slide.size}; }
-    CRegion opaqueRegion() override { return slideRendering() ? CRegion{CBox{Vector2D{}, slide.size}} : CRegion{}; }
+    CRegion opaqueRegion() override { return slideComposing() ? CRegion{CBox{Vector2D{}, slide.size}} : CRegion{}; }
     ePassElementType type() override { return EK_CUSTOM; }
     const char *passName() override { return "CQSSlidePassElement"; }
 };
@@ -515,8 +544,20 @@ void slidePreChecks(PHLMONITOR monitor) noexcept {
             return;
         }
         if (g_pSessionLockManager->isSessionLocked()) {
-            if (slideRendering())
+            if (slide.state == SlideState::HANDOFF) {
+                if (g_pSessionLockManager->clientLocked() || g_pSessionLockManager->shallConsiderLockMissing())
+                    endSlide();
+                else {
+                    g_pHyprRenderer->m_directScanoutBlocked = true;
+                    monitor->m_solitaryClient.reset();
+                    damage(monitor);
+                }
+            } else if (slideRendering())
                 endSlide();
+            return;
+        }
+        if (slide.state == SlideState::HANDOFF) {
+            endSlide();
             return;
         }
         if (slide.state == SlideState::CAPTURE) {
@@ -552,6 +593,8 @@ void slidePreRender(PHLMONITOR monitor) noexcept {
             endSlide("monitor-changed");
             return;
         }
+        if (slide.state == SlideState::HANDOFF)
+            return;
         if (slide.state == SlideState::CAPTURE) {
             if (!captureSlide(monitor, true)) {
                 endSlide("lock-copy-failed");
@@ -627,7 +670,7 @@ void slidePostRender() noexcept {
         for (const auto &layers : monitor->m_layerSurfaceLayers) {
             for (const auto &ref : layers) {
                 auto layer = ref.lock();
-                if (!layer || layer->m_namespace == stripNamespace)
+                if (!layer || isCameraOwnedLayer(layer))
                     continue;
                 notifyView(layer);
                 notifyPopups(layer->m_popupHead);
@@ -710,19 +753,15 @@ struct WorkspaceGuard {
     }
 };
 
-bool isCameraStrip(PHLLS surface, PHLMONITOR monitor) noexcept {
-    return !unloading && camera.active && monitor && monitor == camera.monitor && surface &&
-           surface->m_monitor == monitor && surface->m_namespace == stripNamespace;
-}
-
-PHLLS findStrip(PHLMONITOR monitor) noexcept {
-    if (!camera.active || !monitor || monitor != camera.monitor)
+PHLLS findCameraLayer(PHLMONITOR monitor, std::string_view name) noexcept {
+    if (unloading || !camera.active || !monitor || monitor != camera.monitor)
         return nullptr;
     try {
         for (const auto &layers : monitor->m_layerSurfaceLayers) {
             for (const auto &ref : layers) {
                 auto surface = ref.lock();
-                if (!isCameraStrip(surface, monitor) || !surface->m_mapped || !surface->aliveAndVisible())
+                if (!isCameraOwnedLayer(surface) || surface->m_monitor != monitor || surface->m_namespace != name ||
+                    !surface->m_mapped || !surface->aliveAndVisible())
                     continue;
                 auto wlSurface = surface->wlSurface();
                 auto resource = wlSurface ? wlSurface->resource() : nullptr;
@@ -735,6 +774,41 @@ PHLLS findStrip(PHLMONITOR monitor) noexcept {
         closeCamera();
     }
     return nullptr;
+}
+
+PHLLS findStrip(PHLMONITOR monitor) noexcept { return findCameraLayer(monitor, stripNamespace); }
+
+PHLLS findBackdrop(PHLMONITOR monitor) noexcept { return findCameraLayer(monitor, backdropNamespace); }
+
+void renderBackdrop(PHLMONITOR monitor) noexcept {
+    if (!monitor || !g_pHyprRenderer || !Render::GL::g_pHyprOpenGL)
+        return;
+    try {
+        auto surface = findBackdrop(monitor);
+        auto wlSurface = surface ? surface->wlSurface() : nullptr;
+        auto resource = wlSurface ? wlSurface->resource() : nullptr;
+        if (!resource || !resource->m_current.buffer)
+            return;
+        const auto &state = resource->m_current;
+        auto texture = state.texture;
+        if (!texture || !texture->ok() || state.scale <= 0 || !std::isfinite(texture->m_size.x) ||
+            !std::isfinite(texture->m_size.y) || texture->m_size.x <= 0 || texture->m_size.y <= 0)
+            return;
+        const auto current = camera.animation.current;
+        const double alpha = std::clamp((1.0 - current.scale) / (1.0 - stripScale), 0.0, 1.0);
+        if (alpha <= 0.0)
+            return;
+        CBox box{Vector2D{}, camera.size};
+        box.scale(camera.monitorScale);
+        Render::GL::CHyprOpenGLImpl::STextureRenderData data;
+        data.damage = &g_pHyprRenderer->m_renderData.damage;
+        data.a = alpha;
+        data.surface = resource;
+        Render::GL::g_pHyprOpenGL->renderTexture(texture, box, data);
+    } catch (...) {
+        endSlide("hook-failed");
+        closeCamera();
+    }
 }
 
 void renderStrip(PHLMONITOR monitor) noexcept {
@@ -770,15 +844,15 @@ void renderStrip(PHLMONITOR monitor) noexcept {
 }
 
 // Native aligned frames and layer-unmap snapshots also call renderLayer.
-// Suppressing the snapshot keeps a strip fadeout from appearing at its untransformed origin.
+// Camera-owned layers must never leak into an untransformed fadeout snapshot.
 void hookLayer(void *self, PHLLS surface, PHLMONITOR monitor, const Time::steady_tp &now, bool popups, bool lockscreen) noexcept {
     if (!self || !originalLayer || !surface || !monitor)
         return;
     try {
-        // The strip is only ever meant to be composited by the camera pass, so
+        // Camera-owned layers are only ever composited by the camera pass, so
         // never let the normal renderer draw it (even for the frames between
         // the camera closing and quickshell unmapping the surface).
-        if (!unloading && (surface->m_namespace == stripNamespace || surface->m_namespace == curtainNamespace))
+        if (!unloading && (isCameraOwnedLayer(surface) || surface->m_namespace == curtainNamespace))
             return;
         if (slideCapturing && (!surface->aliveAndVisible() || !surface->wlSurface() || !surface->wlSurface()->resource()))
             return;
@@ -792,7 +866,7 @@ void hookLayer(void *self, PHLLS surface, PHLMONITOR monitor, const Time::steady
 void renderLayers(PHLMONITOR monitor, int layer, const Time::steady_tp &now, bool popups = false) {
     for (const auto &ref : monitor->m_layerSurfaceLayers[layer]) {
         auto surface = ref.lock();
-        if (!surface || isCameraStrip(surface, monitor) || !surface->aliveAndVisible() || !surface->wlSurface() ||
+        if (!surface || isCameraOwnedLayer(surface) || !surface->aliveAndVisible() || !surface->wlSurface() ||
             !surface->wlSurface()->resource())
             continue;
         (g_pHyprRenderer.get()->*RendererAccess::layer())(surface, monitor, now, popups, false);
@@ -886,6 +960,7 @@ class CQSCameraPassElement final : public IPassElement {
             g_pHyprRenderer->disableScissor();
             glClearColor(color.r, color.g, color.b, 1.F);
             glClear(GL_COLOR_BUFFER_BIT);
+            renderBackdrop(monitor);
             for (int i = 0; i < 10; ++i) {
                 auto &fb = camera.plates[i];
                 if (!camera.visible[i] || !fb || !fb->isAllocated() || !fb->getTexture())
@@ -933,6 +1008,10 @@ void hookRender(void *self, PHLMONITOR monitor, PHLWORKSPACE workspace, const Ti
     if (!self || !monitor || !originalRender)
         return;
     try {
+        if (!unloading && slide.state == SlideState::HANDOFF && monitor == slide.monitor && !capturing && safeSlideMonitor(monitor)) {
+            g_pHyprRenderer->m_renderPass.add(makeUnique<CQSSlidePassElement>());
+            return;
+        }
         if (!unloading && slideRendering() && monitor == slide.monitor && !capturing) {
             if (slide.ready && safeSlideMonitor(monitor) && safeSlideDesktop(monitor)) {
                 g_pHyprRenderer->m_renderPass.add(makeUnique<CQSSlidePassElement>());
@@ -961,7 +1040,7 @@ void hookDamageBox(void *self, const CBox &box) noexcept {
     if (!self || !originalBox)
         return;
     try {
-        if (!unloading && slideRendering() && self == slide.monitor.lock().get())
+        if (!unloading && slideComposing() && self == slide.monitor.lock().get())
             damage(slide.monitor.lock());
         else if (!unloading && camera.active && self == camera.monitor.lock().get())
             damage(camera.monitor.lock());
@@ -977,7 +1056,7 @@ void hookDamageRegion(void *self, const pixman_region32_t *region) noexcept {
     if (!self || !region || !originalRegion)
         return;
     try {
-        if (!unloading && slideRendering() && self == slide.monitor.lock().get())
+        if (!unloading && slideComposing() && self == slide.monitor.lock().get())
             damage(slide.monitor.lock());
         else if (!unloading && camera.active && self == camera.monitor.lock().get())
             damage(camera.monitor.lock());
@@ -1105,6 +1184,8 @@ void notifyVisibleClients() noexcept {
         };
         if (auto strip = findStrip(monitor))
             notify(strip->wlSurface());
+        if (auto backdrop = findBackdrop(monitor))
+            notify(backdrop->wlSurface());
         if (directFrame(monitor))
             return;
         // Fake renders suppress feedback. Send it once after real composition,
@@ -1122,7 +1203,7 @@ void notifyVisibleClients() noexcept {
         for (int layer = 0; layer < 2; ++layer) {
             for (const auto &ref : monitor->m_layerSurfaceLayers[layer]) {
                 auto surface = ref.lock();
-                if (surface && !isCameraStrip(surface, monitor) && surface->aliveAndVisible()) {
+                if (surface && !isCameraOwnedLayer(surface) && surface->aliveAndVisible()) {
                     notify(surface->wlSurface());
                     notifyPopups(surface->m_popupHead);
                 }
@@ -1538,7 +1619,22 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE pluginHandle) {
             destroyedMonitor = Event::bus()->m_events.monitor.destroyMon.listen(removed);
             if (g_pSessionLockManager)
                 lockListener = g_pSessionLockManager->m_events.lock.listen([]() noexcept {
-                    if (slideRendering())
+                    if (slide.state == SlideState::LOCKING || slide.state == SlideState::COVERED) {
+                        slide.state = SlideState::HANDOFF;
+                        slide.animation.running = false;
+                        slide.animation.current.ty = 1;
+                        slide.ready = slide.rendered = false;
+                        try {
+                            if (slideTimeout)
+                                slideTimeout->updateTimeout(std::nullopt);
+                            Render::GL::g_pHyprOpenGL->makeEGLCurrent();
+                            slide.desktop.reset();
+                        } catch (...) {
+                            endSlide("handoff-failed");
+                        }
+                        slideEvent("handoff");
+                        damage(slide.monitor.lock());
+                    } else if (slideRendering())
                         endSlide();
                     closeCamera();
                 });
@@ -1546,14 +1642,14 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE pluginHandle) {
             return true;
         }();
         if (success)
-            return {"qscamera", "Live workspace camera and lock curtain slides for Hyprland 0.56.2", "Quickshell", "0.2.0"};
+            return {"qscamera", "Live workspace camera and lock curtain slides for Hyprland 0.56.2", "Quickshell", "0.2.2"};
     } catch (...) {
     }
     cleanup();
     std::fputs("[qscamera] initialization failed; plugin remains disabled (check "
                "build hash, symbols, renderer and registrations)\n",
                stderr);
-    return {"qscamera", "DISABLED: incompatible compositor or initialization failure", "Quickshell", "0.2.0"};
+    return {"qscamera", "DISABLED: incompatible compositor or initialization failure", "Quickshell", "0.2.2"};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() { cleanup(); }

@@ -26,6 +26,10 @@ PopupWindow {
     signal modalEnterDurationSelected(int duration)
     signal hyprlandCursorNoWarpsSelected(bool enabled)
     signal lidCloseActionSelected(string action)
+    signal presenceLockEnabledSelected(bool enabled)
+    signal presenceLockDeviceSelected(string address)
+    signal presenceLockBleEnabledSelected(bool enabled)
+    signal presenceLockBleThresholdSelected(int threshold)
     signal cursorSizeSelected(int size)
     signal weatherVideoEnabledSelected(bool enabled)
     signal weatherVideoModeSelected(string kind, string mode)
@@ -92,7 +96,11 @@ PopupWindow {
     property int modalEnterDuration: 0
     property int pendingModalEnterDuration: modalEnterDuration
     property bool hyprlandCursorNoWarps: true
-    property string lidCloseAction: "suspend"
+    property string lidCloseAction: "lock-suspend"
+    property bool presenceLockEnabled: false
+    property string presenceLockDevice: ""
+    property bool presenceLockBleEnabled: false
+    property int presenceLockBleThreshold: -65
     property int cursorSize: 24
     property int pendingCursorSize: cursorSize
     property bool weatherVideoEnabled: true
@@ -210,16 +218,16 @@ PopupWindow {
     ]
     readonly property var lidCloseActionOptions: [
         {
-            "label": "Sleep",
-            "value": "suspend"
-        },
-        {
             "label": "Lock & Sleep",
             "value": "lock-suspend"
         },
         {
-            "label": "Display Off",
-            "value": "display-off"
+            "label": "Lock & Display Off",
+            "value": "lock-display-off"
+        },
+        {
+            "label": "Lock",
+            "value": "lock"
         },
         {
             "label": "Nothing",
@@ -581,6 +589,22 @@ PopupWindow {
 
     function setLidCloseAction(action) {
         lidCloseActionSelected(action);
+    }
+
+    function setPresenceLockEnabled(enabled) {
+        presenceLockEnabledSelected(enabled);
+    }
+
+    function setPresenceLockDevice(address) {
+        presenceLockDeviceSelected(address);
+    }
+
+    function setPresenceLockBleEnabled(enabled) {
+        presenceLockBleEnabledSelected(enabled);
+    }
+
+    function setPresenceLockBleThreshold(threshold) {
+        presenceLockBleThresholdSelected(threshold);
     }
 
     function toggle() {

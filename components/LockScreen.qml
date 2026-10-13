@@ -296,6 +296,21 @@ Scope {
     // racing a synchronous check against a pre-started PAM session.
     property string pendingResponse: ""
     property bool authAttemptPending: false
+    // A PAM run can emit both onError and onCompleted, so the settle timer and
+    // active guard retire it once. Mismatches are capped per lock cycle because
+    // every restart is a fresh max-tries=1 conversation with no other guess bound.
+    property bool fingerprintEnabled: true
+    property int fingerprintMismatches: 0
+    property int fingerprintErrors: 0
+    property real fingerprintStartedAt: 0
+    property bool fingerprintRunActive: false
+    readonly property int fingerprintMaxMismatches: 5
+    readonly property int fingerprintMaxErrors: 10
+    readonly property bool fingerprintWanted: fingerprintEnabled && lockEngagedThisCycle && username.length > 0
+        && (lockState === "locked-welcome" || lockState === "locked-password"
+            || lockState === "locked-password-faded" || lockState === "authenticating")
+        && fingerprintMismatches < fingerprintMaxMismatches && fingerprintErrors < fingerprintMaxErrors
+    onFingerprintWantedChanged: syncFingerprint()
     // Snapshot of the desktop as it looked right before locking — the
     // "user's working screen" layer that gets pushed down and off the
     // bottom as the blurred lock background slides down from the top.
@@ -310,6 +325,73 @@ Scope {
     // finishUnlock() from running twice (retractAnim.onFinished and the
     // unlockTimer backstop can both reach it).
     property bool lockReleasedThisCycle: false
+
+    function syncFingerprint() {
+        if (fingerprintWanted) {
+            if (!fingerprintRunActive && !fingerprintRetryTimer.running)
+                startFingerprint();
+        } else {
+            fingerprintRetryTimer.stop();
+            fingerprintSettleTimer.stop();
+            if (fingerprintRunActive) {
+                fingerprintRunActive = false;
+                fingerprintPam.abort();
+            }
+        }
+    }
+
+    function startFingerprint() {
+        fingerprintPam.user = username;
+        fingerprintStartedAt = Date.now();
+        fingerprintRunActive = true;
+        // A failed start is retired by the settle timer, not here: this runs inside
+        // fingerprintWanted's change handler and must not write its inputs.
+        if (!fingerprintPam.start())
+            fingerprintSettleTimer.restart();
+    }
+
+    function finishFingerprintRun(kind) {
+        const elapsed = Date.now() - fingerprintStartedAt;
+        if (kind === "success") {
+            if (!fingerprintWanted)
+                return;
+            if (lockState === "authenticating") {
+                authAttemptPending = false;
+                pamTimeoutTimer.stop();
+                pam.abort();
+                pendingResponse = "";
+            }
+            errorMessage = "";
+            lockState = "unlocking";
+            unlockTimer.start();
+            console.log("[LockScreen] fingerprint matched");
+        } else if (kind === "mismatch") {
+            if (elapsed >= 28000) {
+                kind = "error";
+            } else {
+                fingerprintMismatches++;
+                fingerprintErrors = 0;
+                errorMessage = fingerprintMismatches >= fingerprintMaxMismatches
+                    ? "Fingerprint disabled, use your password" : "Fingerprint not recognized";
+                authFailed();
+                if (fingerprintWanted) {
+                    fingerprintRetryTimer.interval = 800;
+                    fingerprintRetryTimer.restart();
+                }
+                return;
+            }
+        }
+        if (kind === "error") {
+            if (elapsed >= 5000)
+                fingerprintErrors = 0;
+            else
+                fingerprintErrors++;
+            if (fingerprintWanted) {
+                fingerprintRetryTimer.interval = elapsed >= 5000 ? 200 : 2000;
+                fingerprintRetryTimer.restart();
+            }
+        }
+    }
 
     property bool pluginAvailable: false
     property bool restoredLockNeedsSlideEnd: false
@@ -431,7 +513,7 @@ Scope {
         } else if (state === "covered" && (slidePhase === "locking" || slidePhase === "await-locking")) {
             slideAckTimer.stop();
             curtainRevealed = true;
-            fadeCoveredEntry = true;
+            fadeCoveredEntry = false;
             engageLock();
         } else if (state === "armed" && unlockSlidePending && lockState === "unlocking") {
             slideAckTimer.stop();
@@ -489,7 +571,7 @@ Scope {
         LockCurtainLayer {
             id: preLockCurtain
             screen: lockScreen.curtainScreen
-            wallpaperPath: lockScreen.lastWallpaperPath
+            lock: lockScreen
             // Give the mapped surface a tick to commit a buffer even on a cache hit.
             onBackdropReadyChanged: {
                 lockScreen.curtainBackdropReady = preLockCurtain.backdropReady;
@@ -532,6 +614,8 @@ Scope {
         pamTimeoutTimer.stop();
         idleTimer.stop();
         authAttemptPending = false;
+        fingerprintMismatches = 0;
+        fingerprintErrors = 0;
         pendingResponse = "";
         lockState = "locked-welcome";
         lockEngagedThisCycle = true;
@@ -558,6 +642,8 @@ Scope {
         lockEngageSafetyTimer.restart();
         authAttemptPending = false;
         failedAttempts = 0;
+        fingerprintMismatches = 0;
+        fingerprintErrors = 0;
         lockReason = reason || "shortcut";
         lockedAt = Date.now();
         const focusedMonitor = Hyprland.focusedMonitor;
@@ -636,7 +722,7 @@ Scope {
         if (preLockSlide) {
             console.log("[LockScreen] engaging covered lock phase=" + slidePhase);
             curtainRevealed = true;
-            fadeCoveredEntry = true;
+            fadeCoveredEntry = false;
             slidePhase = "holding";
         }
         // Only engageLock()/finishUnlock() write the persisted target during
@@ -697,8 +783,10 @@ Scope {
         if (lockState !== "locked-welcome" && lockState !== "locked-password-faded")
             return;
 
+        fingerprintErrors = 0;
         errorMessage = "";
         lockState = "locked-password";
+        syncFingerprint();
     }
 
     function cancelPasswordForm() {
@@ -828,6 +916,43 @@ Scope {
             lockScreen.lockState = "locked-password";
             lockScreen.authFailed();
             lockScreen.pendingResponse = "";
+        }
+    }
+
+    PamContext {
+        id: fingerprintPam
+        configDirectory: Quickshell.shellDir + "/pam"
+        config: "fprint"
+        onPamMessage: console.log("[LockScreen] fingerprint message=\"" + message + "\"")
+        onCompleted: function (result) {
+            fingerprintSettleTimer.stop();
+            if (!lockScreen.fingerprintRunActive)
+                return;
+            lockScreen.fingerprintRunActive = false;
+            const kind = result === PamResult.Success ? "success"
+                : result === PamResult.Failed || result === PamResult.MaxTries ? "mismatch" : "error";
+            lockScreen.finishFingerprintRun(kind);
+        }
+        onError: function (error) {
+            console.log("[LockScreen] fingerprint error=" + error);
+            if (lockScreen.fingerprintRunActive)
+                fingerprintSettleTimer.restart();
+        }
+    }
+    Timer {
+        id: fingerprintRetryTimer
+        repeat: false
+        onTriggered: if (lockScreen.fingerprintWanted && !lockScreen.fingerprintRunActive) lockScreen.startFingerprint()
+    }
+    Timer {
+        id: fingerprintSettleTimer
+        interval: 200
+        repeat: false
+        onTriggered: {
+            if (lockScreen.fingerprintRunActive) {
+                lockScreen.fingerprintRunActive = false;
+                lockScreen.finishFingerprintRun("error");
+            }
         }
     }
 

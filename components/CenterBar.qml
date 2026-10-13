@@ -8,7 +8,6 @@ Rectangle {
     signal wifiToggleRequested()
     signal bluetoothToggleRequested()
     signal powerRequested()
-    signal clipboardRequested()
     signal englishInputRequested()
     // Passed straight through from ControlCenter's Wi-Fi password field, the
     // same way Settings/WallpaperPicker/LockScreen's identically-named
@@ -24,6 +23,7 @@ Rectangle {
     // ControlCenter itself, since it also has to drive expandedHeight below.
     property string activeTab: "overview"
     property string connectivityMode: "wifi"
+    property string launchMode: "apps"
     // Screen-derived caps so the expanded panel never exceeds the monitor;
     // shell.qml binds these from center.screen.
     property int maxExpandedWidth: Tokens.controlCenterWidth
@@ -54,6 +54,7 @@ Rectangle {
     property color offFillColor: "#28FFFFFF"
     property color secondaryAccentColor: "#78E6B0"
     property color tertiaryAccentColor: "#D7A6FF"
+    property string monoFamily: "monospace"
     property real batteryPercentage: 100
     property bool batteryPresent: true
     property bool batteryCharging: false
@@ -64,6 +65,10 @@ Rectangle {
     property bool vpnActive: false
     property real contentLeftPadding: Tokens.space3
     property real contentRightPadding: Tokens.space3
+    property string promptShape: "none"
+    property int promptResizeDuration: 0
+    property bool promptTransition: false
+    readonly property bool promptActive: promptShape !== "none"
 
     // ---- Control center (expanded body) data pass-through ------------------
     // sourced from sidePanel (a per-instance PopupWindow, not a singleton) so
@@ -94,6 +99,43 @@ Rectangle {
     // transition-timing binding below reads this instead.
     property bool expanding: false
 
+    function setPromptShape(shape, durationMs, grow) {
+        promptResizeDuration = durationMs;
+        promptTransition = true;
+        expanding = grow;
+        promptShape = shape;
+        promptResizeTimer.interval = durationMs;
+        promptResizeTimer.restart();
+    }
+
+    Timer {
+        id: promptResizeTimer
+        interval: centerBar.promptResizeDuration
+        onTriggered: centerBar.promptTransition = false
+    }
+
+    Timer {
+        id: promptBlockTimer
+        interval: Tokens.durBarCollapse
+    }
+
+    Connections {
+        target: FingerprintPromptService
+
+        function closeForFingerprintRequest() {
+            if (FingerprintPromptService.phase !== "idle" && centerBar.controlCenterOpen)
+                centerBar.closeControlCenter();
+        }
+
+        function onPhaseChanged() {
+            closeForFingerprintRequest();
+        }
+
+        function onRequestIdChanged() {
+            closeForFingerprintRequest();
+        }
+    }
+
     // Stage offsets for the transition, expressed as fractions of the bar's
     // own resize so retuning durBarResize (or overriding it from Settings >
     // Compositor) keeps the choreography proportional.
@@ -105,9 +147,14 @@ Rectangle {
     readonly property int headerReturnDuration: Math.round(Tokens.durBarCollapse * 0.6)
 
     function setControlCenterOpen(open) {
+        if (open && (promptActive || FingerprintPromptService.phase !== "idle"))
+            return;
         if (open === controlCenterOpen)
             return;
 
+        promptTransition = false;
+        if (!open)
+            promptBlockTimer.restart();
         expanding = open;
         controlCenterOpen = open;
         // Every open lands on Overview - this is a glance-first dashboard,
@@ -143,6 +190,8 @@ Rectangle {
     function setActiveTab(tab, mode) {
         if (tab === "connectivity")
             connectivityMode = mode && mode.length > 0 ? mode : (connectivityMode || "wifi");
+        if (tab === "launch")
+            launchMode = mode && mode.length > 0 ? mode : (launcherDefaultTab === 1 ? "files" : "apps");
 
         activeTab = tab;
     }
@@ -163,7 +212,9 @@ Rectangle {
     // reopen, matching openControlCenterTab's existing switch behavior.
     function toggleControlCenterTab(tab, mode) {
         const resolvedMode = tab === "connectivity" ? (mode && mode.length > 0 ? mode : (connectivityMode || "wifi")) : mode;
-        const onThisTab = controlCenterOpen && activeTab === tab && (tab !== "connectivity" || connectivityMode === resolvedMode);
+        const onThisTab = controlCenterOpen && activeTab === tab
+            && (tab !== "connectivity" || connectivityMode === resolvedMode)
+            && (tab !== "launch" || ((launchMode === "clipboard") === (mode === "clipboard")));
         if (onThisTab)
             setControlCenterOpen(false);
         else
@@ -179,12 +230,16 @@ Rectangle {
     }
 
     anchors.horizontalCenter: parent.horizontalCenter
-    width: controlCenterOpen ? expandedWidth : Math.ceil(contentRow.implicitWidth + contentLeftPadding + contentRightPadding)
-    height: controlCenterOpen ? expandedHeight : Tokens.barHeight
-    radius: barRadius
+    width: promptShape === "window" ? fingerprintPrompt.windowWidth
+        : promptShape === "capsule" ? fingerprintPrompt.capsuleWidth
+        : controlCenterOpen ? expandedWidth : Math.ceil(contentRow.implicitWidth + contentLeftPadding + contentRightPadding)
+    height: promptShape === "window" ? fingerprintPrompt.windowHeight
+        : promptShape === "capsule" ? Tokens.barHeight
+        : controlCenterOpen ? expandedHeight : Tokens.barHeight
+    radius: promptShape === "window" ? fingerprintPrompt.windowRadius : barRadius
     color: backgroundColor
     border.width: Tokens.borderThin + 0.5
-    border.color: borderColor
+    border.color: fingerprintPrompt.borderOverride ? fingerprintPrompt.borderOverrideColor : borderColor
 
     // Both dimensions on one curve, so the panel reads as a single surface
     // inflating rather than two edges racing each other. Only the expansion
@@ -195,7 +250,8 @@ Rectangle {
     // collapsed) gets the plain decelerate instead.
     Behavior on width {
         NumberAnimation {
-            duration: centerBar.expanding ? Tokens.durBarExpand : Tokens.durBarCollapse
+            duration: centerBar.promptTransition ? centerBar.promptResizeDuration
+                : centerBar.expanding ? Tokens.durBarExpand : Tokens.durBarCollapse
             easing.type: centerBar.expanding ? Tokens.easeEmphasis : Tokens.easeStandard
             easing.overshoot: Tokens.overshootBar
         }
@@ -203,7 +259,17 @@ Rectangle {
 
     Behavior on height {
         NumberAnimation {
-            duration: centerBar.expanding ? Tokens.durBarExpand : Tokens.durBarCollapse
+            duration: centerBar.promptTransition ? centerBar.promptResizeDuration
+                : centerBar.expanding ? Tokens.durBarExpand : Tokens.durBarCollapse
+            easing.type: centerBar.expanding ? Tokens.easeEmphasis : Tokens.easeStandard
+            easing.overshoot: Tokens.overshootBar
+        }
+    }
+
+    Behavior on radius {
+        NumberAnimation {
+            duration: centerBar.promptTransition ? centerBar.promptResizeDuration
+                : centerBar.expanding ? Tokens.durBarExpand : Tokens.durBarCollapse
             easing.type: centerBar.expanding ? Tokens.easeEmphasis : Tokens.easeStandard
             easing.overshoot: Tokens.overshootBar
         }
@@ -214,6 +280,7 @@ Rectangle {
     // expanded placeholder area below) toggles the control center.
     MouseArea {
         anchors.fill: parent
+        enabled: !centerBar.promptActive
         onClicked: centerBar.controlCenterRequested()
     }
 
@@ -232,8 +299,8 @@ Rectangle {
         // collapsed-only controls (notifications, clock, media disc,
         // battery) fade out and stop accepting input rather than sitting
         // underneath/behind the control center content.
-        opacity: centerBar.controlCenterOpen ? 0 : 1
-        enabled: !centerBar.controlCenterOpen
+        opacity: centerBar.controlCenterOpen || centerBar.promptActive ? 0 : 1
+        enabled: !centerBar.controlCenterOpen && !centerBar.promptActive
 
         // Staged against the bar's resize rather than sharing its duration:
         // on open the header clears out well before the body arrives, on
@@ -417,7 +484,7 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        visible: height > 0
+        visible: height > 0 && !centerBar.promptActive
         clip: true
 
         Behavior on topInset {
@@ -450,7 +517,7 @@ Rectangle {
             // the bar's lower edge and put a second, empty gutter under the
             // columns' feet.
             height: centerBar.expandedHeight
-            active: centerBar.controlCenterOpen
+            active: centerBar.controlCenterOpen && !centerBar.promptActive
             backgroundColor: centerBar.backgroundColor
             borderColor: centerBar.borderColor
             softBorderColor: centerBar.softBorderColor
@@ -483,9 +550,9 @@ Rectangle {
             bluetoothStatusText: centerBar.bluetoothStatusText
             bluetoothDevices: centerBar.bluetoothDevices
             mprisPlayer: centerBar.mprisPlayer
-            launcherDefaultTab: centerBar.launcherDefaultTab
             activeTab: centerBar.activeTab
             connectivityMode: centerBar.connectivityMode
+            launchMode: centerBar.launchMode
             onTabRequested: function(tab, mode) { centerBar.setActiveTab(tab, mode); }
             onCloseRequested: centerBar.closeControlCenter()
             onEnglishInputRequested: centerBar.englishInputRequested()
@@ -499,12 +566,11 @@ Rectangle {
             // open under it for just as long, so without this the body would
             // keep taking clicks while it is on its way out - and the header
             // row underneath re-enables the moment the flag flips.
-            enabled: centerBar.controlCenterOpen
+            enabled: centerBar.controlCenterOpen && !centerBar.promptActive
             transformOrigin: Item.Center
             onWifiToggleRequested: centerBar.wifiToggleRequested()
             onBluetoothToggleRequested: centerBar.bluetoothToggleRequested()
             onPowerRequested: centerBar.powerRequested()
-            onClipboardRequested: centerBar.clipboardRequested()
 
             // Held back until the panel has grown far enough to have room
             // for it, then given the rest of the expansion to land. On close
@@ -536,6 +602,25 @@ Rectangle {
                     }
                 }
             }
+        }
+    }
+
+    FingerprintPrompt {
+        id: fingerprintPrompt
+
+        anchors.fill: parent
+        clip: true
+        blocked: centerBar.controlCenterOpen || promptBlockTimer.running
+        headerExitDuration: centerBar.headerExitDuration
+        textColor: centerBar.textColor
+        mutedTextColor: centerBar.mutedTextColor
+        accentColor: centerBar.accentColor
+        warningColor: centerBar.warningColor
+        borderColor: centerBar.borderColor
+        textFamily: centerBar.textFamily
+        monoFamily: centerBar.monoFamily
+        onShapeRequested: function(shape, durationMs, grow) {
+            centerBar.setPromptShape(shape, durationMs, grow);
         }
     }
 

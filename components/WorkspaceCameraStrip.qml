@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import Quickshell.Widgets
+import QtQuick.Shapes
 
 PanelWindow {
     id: strip
@@ -50,7 +51,6 @@ PanelWindow {
                 color: "transparent"
                 border.width: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === overlayPlate.workspaceId || camera.candidateWorkspaceId === overlayPlate.workspaceId ? Tokens.borderThick : camera.controller.currentWorkspaceId === overlayPlate.workspaceId ? Tokens.borderThin : 0
                 border.color: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === overlayPlate.workspaceId || camera.candidateWorkspaceId === overlayPlate.workspaceId ? camera.accentAltColor : camera.accentColor
-                radius: Tokens.radiusChip
                 z: 306
             }
 
@@ -69,12 +69,76 @@ PanelWindow {
                     y: rect.y
                     width: rect.width
                     height: rect.height
-                    visible: target !== null && localWidth > 0 && localHeight > 0 && camera.selectedAddress === client.address && camera.candidateWorkspaceId === overlayPlate.workspaceId
+                    visible: target !== null && localWidth > 0 && localHeight > 0 && camera.selectedAddress === client.address && camera.candidateWorkspaceId === overlayPlate.workspaceId && camera.carryAddresses.indexOf(client.address) < 0
                     color: "transparent"
                     border.width: Tokens.borderThick
                     border.color: camera.accentAltColor
-                    radius: Tokens.radiusChip
+                    radius: camera.windowRounding * camera.stripScale
                     z: 301
+                }
+            }
+
+            Repeater {
+                model: camera.carrySourceRects.filter(r => r.workspaceId === overlayPlate.workspaceId)
+                delegate: Item {
+                    id: originPlate
+                    required property var modelData
+                    readonly property var rect: strip.worldRect(overlayPlate.workspaceId, modelData.x, modelData.y, modelData.w, modelData.h)
+                    x: rect.x
+                    y: rect.y
+                    width: rect.width
+                    height: rect.height
+                    z: 300
+
+                    Rectangle {
+                        anchors.fill: parent
+                        color: Qt.rgba(camera.backgroundColor.r, camera.backgroundColor.g, camera.backgroundColor.b, 0.55)
+                        radius: camera.windowRounding * camera.stripScale
+                    }
+
+                    Shape {
+                        anchors.fill: parent
+
+                        ShapePath {
+                            fillColor: "transparent"
+                            strokeWidth: Tokens.borderThick
+                            strokeStyle: ShapePath.DashLine
+                            dashPattern: [4, 3]
+                            strokeColor: camera.carryStay ? camera.accentAltColor : Qt.rgba(camera.textColor.r, camera.textColor.g, camera.textColor.b, 0.7)
+
+                            PathRectangle {
+                                x: Tokens.borderThick / 2
+                                y: Tokens.borderThick / 2
+                                width: Math.max(0, originPlate.width - Tokens.borderThick)
+                                height: Math.max(0, originPlate.height - Tokens.borderThick)
+                                radius: camera.windowRounding * camera.stripScale
+                            }
+                        }
+                    }
+                }
+            }
+
+            Repeater {
+                model: overlayPlate.clients
+                delegate: Rectangle {
+                    required property var modelData
+                    readonly property var client: modelData
+                    readonly property var target: camera.toplevelForClient(client)
+                    readonly property real localX: client.fullscreen ? 0 : (client.at ? client.at[0] - camera.screenOffsetX : 0)
+                    readonly property real localY: client.fullscreen ? 0 : (client.at ? client.at[1] - camera.screenOffsetY : 0)
+                    readonly property real localWidth: client.fullscreen ? camera.screenWidth : (client.size ? client.size[0] : Tokens.tileMedium)
+                    readonly property real localHeight: client.fullscreen ? camera.screenHeight : (client.size ? client.size[1] : Tokens.controlMedium)
+                    readonly property var rect: strip.worldRect(overlayPlate.workspaceId, localX, localY, localWidth, localHeight)
+                    x: rect.x
+                    y: rect.y
+                    width: rect.width
+                    height: rect.height
+                    visible: target !== null && localWidth > 0 && localHeight > 0 && camera.markedAddresses.indexOf(client.address) >= 0 && camera.carryAddresses.indexOf(client.address) < 0
+                    color: Qt.rgba(camera.accentColor.r, camera.accentColor.g, camera.accentColor.b, 0.14)
+                    border.width: Tokens.borderThick
+                    border.color: camera.accentColor
+                    radius: camera.windowRounding * camera.stripScale
+                    z: 299
                 }
             }
 
@@ -89,14 +153,14 @@ PanelWindow {
                 color: Qt.rgba(camera.accentAltColor.r, camera.accentAltColor.g, camera.accentAltColor.b, 0.2)
                 border.width: Tokens.borderThick
                 border.color: camera.accentAltColor
-                radius: Tokens.radiusChip
+                radius: camera.windowRounding * camera.stripScale
                 z: 302
             }
 
             Rectangle {
                 readonly property var plan: camera.carryPlan
                 readonly property var rect: plan ? strip.worldRect(overlayPlate.workspaceId, plan.rect.x - camera.screenOffsetX, plan.rect.y - camera.screenOffsetY, plan.rect.w, plan.rect.h) : ({ x: 0, y: 0, width: 0, height: 0 })
-                visible: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === overlayPlate.workspaceId && plan !== null
+                visible: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === overlayPlate.workspaceId && plan !== null && !camera.carryStay && plan.kind !== "group"
                 x: rect.x
                 y: rect.y
                 width: rect.width
@@ -104,17 +168,17 @@ PanelWindow {
                 color: Qt.rgba(camera.accentAltColor.r, camera.accentAltColor.g, camera.accentAltColor.b, 0.12)
                 border.width: Tokens.borderThick
                 border.color: camera.accentAltColor
-                radius: Tokens.radiusChip
+                radius: camera.windowRounding * camera.stripScale
                 z: 303
             }
 
             Text {
                 readonly property var plan: camera.carryPlan
                 readonly property var rect: plan ? strip.worldRect(overlayPlate.workspaceId, plan.rect.x - camera.screenOffsetX, plan.rect.y - camera.screenOffsetY, plan.rect.w, plan.rect.h) : ({ x: 0, y: 0, width: 0, height: 0 })
-                visible: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === overlayPlate.workspaceId && plan !== null
+                visible: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === overlayPlate.workspaceId && plan !== null && !camera.carryStay
                 x: rect.x + Tokens.space2
                 y: rect.y + Tokens.space2
-                text: Math.round(plan ? plan.rect.w : 0) + " × " + Math.round(plan ? plan.rect.h : 0)
+                text: plan && plan.kind === "group" ? plan.moving.length + (plan.moving.length === 1 ? " window" : " windows") : Math.round(plan ? plan.rect.w : 0) + " × " + Math.round(plan ? plan.rect.h : 0)
                 color: camera.textColor
                 font.pixelSize: Tokens.textCaption
                 font.family: camera.monoFamily
@@ -129,7 +193,7 @@ PanelWindow {
             }
 
             Repeater {
-                model: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === overlayPlate.workspaceId && camera.carryPlan ? camera.carryPlan.reflow : []
+                model: camera.carryAddress.length > 0 && camera.carryTargetWorkspaceId === overlayPlate.workspaceId && camera.carryPlan && !camera.carryStay ? camera.carryPlan.reflow : []
                 delegate: Rectangle {
                     required property var modelData
                     readonly property var rect: strip.worldRect(overlayPlate.workspaceId, modelData.rect.x - camera.screenOffsetX, modelData.rect.y - camera.screenOffsetY, modelData.rect.w, modelData.rect.h)
@@ -140,7 +204,7 @@ PanelWindow {
                     color: "transparent"
                     border.width: Tokens.borderThin
                     border.color: Qt.rgba(camera.accentAltColor.r, camera.accentAltColor.g, camera.accentAltColor.b, 0.8)
-                    radius: Tokens.radiusChip
+                    radius: camera.windowRounding * camera.stripScale
                     z: 305
                 }
             }

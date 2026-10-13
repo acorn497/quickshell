@@ -23,6 +23,7 @@ Scope {
     property int pendingInsertRounds: 0
     property var workspaceData: []
     property var clientData: []
+    property var soloTileRect: null
     // Mirrors ToplevelManager.toplevels.values so property-change
     // notifications exist for Connections handlers (the list itself has
     // no changed signal usable from QML bindings otherwise).
@@ -53,6 +54,90 @@ Scope {
 
         if (!clientsProcess.running)
             clientsProcess.exec(["hyprctl", "-j", "clients"]);
+    }
+
+    // Gaps, border and reserved area only change with the config or the
+    // bar, so this is measured when the view activates, not on every refresh.
+    function refreshSoloTileRect() {
+        if (!soloTileRectProcess.running)
+            soloTileRectProcess.exec(["sh", "-c", "printf '['; hyprctl getoption general:gaps_out -j; printf ','; hyprctl getoption general:border_size -j; printf ','; hyprctl monitors -j; printf ']'"]);
+    }
+
+    function parseSoloTileRect(rawText) {
+        if (!rawText || rawText.trim().length === 0)
+            return;
+
+        try {
+            const values = JSON.parse(rawText);
+            if (!Array.isArray(values) || values.length !== 3)
+                return;
+
+            const gaps = values[0];
+            const borderOption = values[1];
+            const monitors = values[2];
+            if (!gaps || typeof gaps.css !== "string" || !borderOption || typeof borderOption.int !== "number" || !Array.isArray(monitors) || monitors.length === 0)
+                return;
+
+            const gapValues = gaps.css.trim().split(/\s+/).map(Number);
+            if (gapValues.length < 1 || gapValues.length > 4 || gapValues.some((value) => !isFinite(value)))
+                return;
+
+            let topGap;
+            let rightGap;
+            let bottomGap;
+            let leftGap;
+            if (gapValues.length === 1) {
+                topGap = rightGap = bottomGap = leftGap = gapValues[0];
+            } else if (gapValues.length === 2) {
+                topGap = bottomGap = gapValues[0];
+                rightGap = leftGap = gapValues[1];
+            } else if (gapValues.length === 3) {
+                topGap = gapValues[0];
+                rightGap = leftGap = gapValues[1];
+                bottomGap = gapValues[2];
+            } else {
+                topGap = gapValues[0];
+                rightGap = gapValues[1];
+                bottomGap = gapValues[2];
+                leftGap = gapValues[3];
+            }
+
+            let monitor = null;
+            if (screen) {
+                for (let i = 0; i < monitors.length; i++) {
+                    if (monitors[i] && monitors[i].name === screen.name) {
+                        monitor = monitors[i];
+                        break;
+                    }
+                }
+                if (!monitor)
+                    return;
+            } else {
+                monitor = monitors[0];
+            }
+
+            if (!monitor || !Array.isArray(monitor.reserved) || monitor.reserved.length < 4)
+                return;
+            const scale = Number(monitor.scale);
+            const monitorX = Number(monitor.x);
+            const monitorY = Number(monitor.y);
+            const width = Number(monitor.width);
+            const height = Number(monitor.height);
+            const reserved = monitor.reserved.map(Number);
+            const border = borderOption.int;
+            if (![scale, monitorX, monitorY, width, height, border].concat(reserved).every((value) => isFinite(value)) || scale <= 0)
+                return;
+
+            const rect = {
+                "x": Math.round(monitorX + reserved[0] + leftGap + border),
+                "y": Math.round(monitorY + reserved[1] + topGap + border),
+                "w": Math.round(width / scale - reserved[0] - reserved[2] - leftGap - rightGap - 2 * border),
+                "h": Math.round(height / scale - reserved[1] - reserved[3] - topGap - bottomGap - 2 * border)
+            };
+            soloTileRect = rect;
+        } catch (error) {
+            console.warn("Failed to parse solo tile geometry:", error);
+        }
     }
 
     function syncFocusedWorkspace() {
@@ -373,13 +458,14 @@ Scope {
     // [{address, rect}] list (empty, or one entry for the split sibling) for
     // resolveDropPlan to pass through unchanged.
     function dwindleInsertRect(siblingClients, dropX, dropY, screenW, screenH) {
+        const canvasRect = soloTileRect && soloTileRect.w > 0 && soloTileRect.h > 0 ? soloTileRect : {
+            "x": 0,
+            "y": 0,
+            "w": screenW,
+            "h": screenH
+        };
         const fullCanvas = {
-            "rect": {
-                "x": 0,
-                "y": 0,
-                "w": screenW,
-                "h": screenH
-            },
+            "rect": canvasRect,
             "reflow": []
         };
 
@@ -469,18 +555,33 @@ Scope {
     // finishWindowDrag() executes the very same plan. Deriving both from one
     // function guarantees what-you-see-is-where-it-lands by construction.
 
-    function planDrop(address, sourceWorkspaceId, targetWorkspaceId, screenX, screenY) {
+    function planDrop(address, sourceWorkspaceId, targetWorkspaceId, screenX, screenY, grabFx, grabFy) {
         if (!address || address.length === 0 || targetWorkspaceId <= 0)
             return null;
 
+        grabFx = Number.isFinite(grabFx) ? clamp(grabFx, 0, 1) : 0.5;
+        grabFy = Number.isFinite(grabFy) ? clamp(grabFy, 0, 1) : 0.5;
         const normalizedAddress = address.indexOf("0x") === 0 ? address : "0x" + address;
         const draggedClient = clientForAddress(normalizedAddress);
+        const stayPlan = {
+            "kind": "stay",
+            "rect": {
+                "x": draggedClient && draggedClient.at ? draggedClient.at[0] : 0,
+                "y": draggedClient && draggedClient.at ? draggedClient.at[1] : 0,
+                "w": draggedClient && draggedClient.size ? draggedClient.size[0] : screenWidth(),
+                "h": draggedClient && draggedClient.size ? draggedClient.size[1] : screenHeight()
+            },
+            "targetClient": null,
+            "reflow": []
+        };
 
         if (draggedClient && draggedClient.floating) {
             const windowWidth = draggedClient.size ? draggedClient.size[0] : Math.round(screenWidth() * 0.48);
             const windowHeight = draggedClient.size ? draggedClient.size[1] : Math.round(screenHeight() * 0.48);
-            const x = Math.round(clamp(screenX - windowWidth / 2, 0, Math.max(0, screenWidth() - windowWidth)));
-            const y = Math.round(clamp(screenY - windowHeight / 2, 0, Math.max(0, screenHeight() - windowHeight)));
+            const x = Math.round(clamp(screenX - grabFx * windowWidth, 0, Math.max(0, screenWidth() - windowWidth)));
+            const y = Math.round(clamp(screenY - grabFy * windowHeight, 0, Math.max(0, screenHeight() - windowHeight)));
+            if (sourceWorkspaceId === targetWorkspaceId && draggedClient.at && Math.abs(x - draggedClient.at[0]) <= 16 && Math.abs(y - draggedClient.at[1]) <= 16)
+                return stayPlan;
             return {
                 "kind": "float-position",
                 "rect": {
@@ -531,6 +632,9 @@ Scope {
             };
         }
 
+        if (sourceWorkspaceId === targetWorkspaceId)
+            return stayPlan;
+
         const siblingClients = clientsForWorkspace(targetWorkspaceId).filter(function(client) {
             return client.address !== normalizedAddress;
         });
@@ -544,6 +648,9 @@ Scope {
     }
 
     function executeDrop(address, sourceWorkspaceId, targetWorkspaceId, plan) {
+        if (plan && plan.kind === "stay")
+            return;
+
         if (plan && targetWorkspaceId !== sourceWorkspaceId) {
             if (plan.kind === "float-position") {
                 pendingPositionAddress = address || "";
@@ -560,6 +667,51 @@ Scope {
         } else if (plan && plan.kind === "swap" && plan.targetClient) {
             swapWindows(address, plan.targetClient.address);
         }
+    }
+
+    function planGroupDrop(addresses, targetWorkspaceId) {
+        if (!Array.isArray(addresses) || addresses.length === 0 || targetWorkspaceId <= 0)
+            return null;
+
+        const moving = [];
+        for (let i = 0; i < addresses.length; i++) {
+            const address = addresses[i];
+            const normalizedAddress = address.indexOf("0x") === 0 ? address : "0x" + address;
+            const client = clientForAddress(normalizedAddress);
+            if (client && client.workspace && client.workspace.id !== targetWorkspaceId)
+                moving.push(normalizedAddress);
+        }
+
+        const rect = soloTileRect && soloTileRect.w > 0 && soloTileRect.h > 0 ? soloTileRect : {
+            "x": 0,
+            "y": 0,
+            "w": screenWidth(),
+            "h": screenHeight()
+        };
+        return {
+            "kind": moving.length > 0 ? "group" : "stay",
+            "rect": rect,
+            "targetClient": null,
+            "reflow": [],
+            "moving": moving
+        };
+    }
+
+    function executeGroupDrop(addresses, targetWorkspaceId) {
+        const plan = planGroupDrop(addresses, targetWorkspaceId);
+        if (!plan || plan.moving.length === 0 || !Number.isInteger(targetWorkspaceId) || targetWorkspaceId < 1)
+            return;
+
+        const validAddresses = plan.moving.filter(function(address) {
+            return /^0x[0-9a-fA-F]+$/.test(address);
+        });
+        if (validAddresses.length === 0)
+            return;
+
+        const dispatches = validAddresses.map(function(address) {
+            return "dispatch hl.dsp.window.move({ workspace = " + targetWorkspaceId + ", follow = false, window = \"address:" + address + "\" })";
+        });
+        groupMoveProcess.exec(["hyprctl", "--batch", dispatches.join(" ; ")]);
     }
 
     function clearPendingInsert() {
@@ -625,6 +777,7 @@ Scope {
     onActiveChanged: {
         if (active) {
             syncFocusedWorkspace();
+            refreshSoloTileRect();
             liveRefreshTimer.restart();
         } else {
             liveRefreshTimer.stop();
@@ -633,6 +786,7 @@ Scope {
     Component.onCompleted: {
         controller.syncFocusedWorkspace();
         controller.refreshWorkspaceData();
+        controller.refreshSoloTileRect();
     }
 
     Timer {
@@ -696,6 +850,15 @@ Scope {
         }
     }
 
+    Process {
+        id: soloTileRectProcess
+        onExited: controller.parseSoloTileRect(soloTileRectStdout.text)
+        stdout: StdioCollector {
+            id: soloTileRectStdout
+            waitForEnd: true
+        }
+    }
+
     Process { id: switchWorkspaceProcess }
     Process { id: moveWindowProcess
         onExited: {
@@ -709,6 +872,9 @@ Scope {
             }
             controller.refreshWorkspaceData();
         }
+    }
+    Process { id: groupMoveProcess
+        onExited: controller.refreshWorkspaceData()
     }
     Process { id: positionWindowProcess
         onExited: controller.refreshWorkspaceData()

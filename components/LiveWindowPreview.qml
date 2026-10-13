@@ -5,11 +5,12 @@ import Quickshell.Widgets
 Rectangle {
     id: preview
 
-    signal clicked()
+    signal clicked(int modifiers)
     signal dragStarted(string address, int workspaceId, real sceneX, real sceneY)
     signal dragMoved(string address, int workspaceId, real sceneX, real sceneY)
     signal dragFinished(string address, int workspaceId, real sceneX, real sceneY)
     signal dragCanceled()
+    signal secondaryClicked(string address, int workspaceId, real sceneX, real sceneY)
 
     property var toplevel
     property bool previewLive: false
@@ -36,6 +37,8 @@ Rectangle {
     property string textFamily: "SF Pro Text"
     property int textSize: Tokens.textCaption
     property int iconSize: 34
+    readonly property real pressFractionX: width > 0 ? Math.max(0, Math.min(1, previewMouse.pressX / width)) : 0.5
+    readonly property real pressFractionY: height > 0 ? Math.max(0, Math.min(1, previewMouse.pressY / height)) : 0.5
 
     // The Repeater above rebuilds its model from live client/toplevel data,
     // which can destroy this delegate mid-drag (e.g. a hyprctl refresh
@@ -115,6 +118,7 @@ Rectangle {
 
         anchors.fill: parent
         enabled: preview.interactive
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
         hoverEnabled: true
         cursorShape: preview.dragging ? (preview.invalidTarget ? Qt.ForbiddenCursor : Qt.DragMoveCursor) : Qt.PointingHandCursor
         drag.target: preview.moveWithDrag ? preview : null
@@ -122,7 +126,8 @@ Rectangle {
         onPressed: function(mouse) {
             pressX = mouse.x;
             pressY = mouse.y;
-            preview.dragging = false;
+            if (mouse.button === Qt.LeftButton)
+                preview.dragging = false;
         }
         onPositionChanged: function(mouse) {
             // hoverEnabled makes this signal fire on plain hover too (no
@@ -130,7 +135,7 @@ Rectangle {
             // (0,0) default — every hover motion more than 8px from the
             // tile's top-left corner would otherwise read as a drag past
             // threshold and fire a bogus dragStarted.
-            if (!pressed)
+            if (!pressed || !(mouse.buttons & Qt.LeftButton))
                 return;
 
             const distance = Math.sqrt(Math.pow(mouse.x - pressX, 2) + Math.pow(mouse.y - pressY, 2));
@@ -147,10 +152,16 @@ Rectangle {
         onReleased: function(mouse) {
             const point = preview.mapToItem(null, mouse.x, mouse.y);
 
+            if (mouse.button === Qt.RightButton) {
+                if (!preview.dragging && containsMouse && preview.draggable && preview.dragAddress.length > 0)
+                    preview.secondaryClicked(preview.dragAddress, preview.dragWorkspaceId, point.x, point.y);
+                return;
+            }
+
             if (preview.dragging)
                 preview.dragFinished(preview.dragAddress, preview.dragWorkspaceId, point.x, point.y);
             else
-                preview.clicked();
+                preview.clicked(mouse.modifiers);
 
             preview.dragging = false;
             if (preview.moveWithDrag) {

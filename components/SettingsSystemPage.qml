@@ -1,8 +1,10 @@
 import QtQuick
 import QtQuick.Controls
+import Quickshell.Bluetooth
 
 Item {
     required property var settings
+    readonly property var pairedPresenceDevices: Bluetooth.devices.values.filter(d => d.paired || d.bonded)
 
     // Two manually positioned sections separated by one space5 gap.
     // Keep in sync with the `y` binding on inputProfiles below.
@@ -188,12 +190,14 @@ Item {
                                 switch (settings.lidCloseAction) {
                                 case "lock-suspend":
                                     return "Lock, then suspend";
-                                case "display-off":
-                                    return "Turn the display off";
+                                case "lock-display-off":
+                                    return "Lock, then turn the display off";
+                                case "lock":
+                                    return "Lock the session";
                                 case "none":
                                     return "Do nothing";
                                 default:
-                                    return "Suspend the system";
+                                    return "Lock, then suspend";
                                 }
                             }
                             color: settings.mutedTextColor
@@ -232,6 +236,231 @@ Item {
                             textSize: Tokens.textSmall
                             onClicked: settings.setLidCloseAction(modelData.value)
                         }
+                    }
+                }
+            }
+        }
+
+        SettingsCard {
+            width: parent.width
+            height: presenceLockContent.implicitHeight + Tokens.space3 * 4
+            fillColor: settings.cardColor
+
+            Column {
+                id: presenceLockContent
+
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 18
+                anchors.rightMargin: 18
+                spacing: Tokens.space3
+
+                Row {
+                    width: parent.width
+                    height: 30
+                    spacing: Tokens.space2
+
+                    SvgIcon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        iconName: "shield-check"
+                        iconSize: Tokens.iconSmall
+                        opacity: 0.74
+                    }
+
+                    Column {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - Tokens.iconSmall - Tokens.space2 - presenceLockSwitch.width - Tokens.space2
+                        spacing: Tokens.space0
+
+                        Text {
+                            text: "Proximity Lock"
+                            color: settings.textColor
+                            font.family: settings.titleFamily
+                            font.weight: Tokens.weightEmphasis
+                            font.pixelSize: Tokens.textBodyLarge
+                        }
+
+                        Text {
+                            text: {
+                                if (!settings.presenceLockEnabled)
+                                    return "Lock when your phone leaves";
+                                if (settings.presenceLockDevice === "")
+                                    return "Choose a paired device";
+                                if (!PresenceLockService.present)
+                                    return "Device is not paired";
+                                const device = pairedPresenceDevices.find(d => d.address.toUpperCase() === settings.presenceLockDevice);
+                                const name = device ? device.name : settings.presenceLockDevice;
+                                if (settings.presenceLockBleEnabled)
+                                    return PresenceLockService.bleRssiKnown
+                                        ? "Watching " + name + " · " + PresenceLockService.bleRssi + " dBm"
+                                        : "No BLE signal from " + name;
+                                if (!PresenceLockService.connected)
+                                    return "Not connected — not protecting";
+                                return "Watching " + name;
+                            }
+                            color: settings.mutedTextColor
+                            font.family: settings.textFamily
+                            font.weight: Tokens.weightBody
+                            font.pixelSize: Tokens.textSmall
+                            elide: Text.ElideRight
+                            width: parent.width
+                        }
+                    }
+
+                    ToggleSwitch {
+                        id: presenceLockSwitch
+
+                        anchors.verticalCenter: parent.verticalCenter
+                        checked: settings.presenceLockEnabled
+                        onColor: settings.activeFillColor
+                        offColor: settings.offFillColor
+                        knobColor: settings.textColor
+                        onToggled: function(checked) {
+                            settings.setPresenceLockEnabled(checked);
+                        }
+                    }
+                }
+
+                Column {
+                    width: parent.width
+                    spacing: Tokens.space2
+                    visible: settings.presenceLockEnabled
+
+                    Grid {
+                        id: presenceDeviceGrid
+
+                        width: parent.width
+                        columns: 2
+                        columnSpacing: Tokens.space2
+                        rowSpacing: Tokens.space2
+                        height: Math.ceil(pairedPresenceDevices.length / 2) * 28
+                            + Math.max(0, Math.ceil(pairedPresenceDevices.length / 2) - 1) * rowSpacing
+                        visible: pairedPresenceDevices.length > 0
+
+                        Repeater {
+                            model: pairedPresenceDevices
+
+                            PillButton {
+                                required property var modelData
+
+                                width: (presenceDeviceGrid.width - presenceDeviceGrid.columnSpacing) / 2
+                                label: modelData.name
+                                selected: modelData.address.toUpperCase() === settings.presenceLockDevice
+                                interactive: true
+                                selectedColor: settings.activeFillColor
+                                backgroundColor: settings.mutedCardColor
+                                selectedTextColor: settings.textColor
+                                mutedTextColor: settings.mutedTextColor
+                                textFamily: settings.textFamily
+                                textSize: Tokens.textSmall
+                                onClicked: settings.setPresenceLockDevice(selected ? "" : modelData.address.toUpperCase())
+                            }
+                        }
+                    }
+
+                    Text {
+                        visible: pairedPresenceDevices.length === 0
+                        text: "Pair your phone in the Bluetooth tab first"
+                        color: settings.mutedTextColor
+                        font.family: settings.textFamily
+                        font.weight: Tokens.weightBody
+                        font.pixelSize: Tokens.textSmall
+                    }
+                }
+
+                Row {
+                    width: parent.width
+                    height: 30
+                    spacing: Tokens.space2
+                    visible: settings.presenceLockEnabled && settings.presenceLockDevice !== ""
+
+                    Column {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - presenceDistanceSwitch.width - Tokens.space2
+                        spacing: Tokens.space0
+
+                        Text {
+                            text: "BLE distance lock"
+                            color: settings.textColor
+                            font.family: settings.textFamily
+                            font.weight: Tokens.weightEmphasis
+                            font.pixelSize: Tokens.textBody
+                        }
+
+                        Text {
+                            text: "Limit " + settings.presenceLockBleThreshold + " dBm"
+                                + (PresenceLockService.bleRssiKnown
+                                    ? " · now " + PresenceLockService.bleRssi
+                                    : " · needs a BLE advertiser app on the phone")
+                            color: settings.mutedTextColor
+                            font.family: settings.textFamily
+                            font.weight: Tokens.weightBody
+                            font.pixelSize: Tokens.textSmall
+                            width: parent.width
+                            elide: Text.ElideRight
+                        }
+                    }
+
+                    ToggleSwitch {
+                        id: presenceDistanceSwitch
+
+                        anchors.verticalCenter: parent.verticalCenter
+                        checked: settings.presenceLockBleEnabled
+                        onColor: settings.activeFillColor
+                        offColor: settings.offFillColor
+                        knobColor: settings.textColor
+                        onToggled: function(checked) {
+                            settings.setPresenceLockBleEnabled(checked);
+                        }
+                    }
+                }
+
+                Row {
+                    width: parent.width
+                    height: 28
+                    spacing: Tokens.space2
+                    visible: settings.presenceLockEnabled && settings.presenceLockDevice !== ""
+                        && settings.presenceLockBleEnabled
+
+                    PillButton {
+                        width: 36
+                        label: "−"
+                        interactive: true
+                        selectedColor: settings.activeFillColor
+                        backgroundColor: settings.mutedCardColor
+                        selectedTextColor: settings.textColor
+                        mutedTextColor: settings.mutedTextColor
+                        textFamily: settings.textFamily
+                        textSize: Tokens.textSmall
+                        onClicked: settings.setPresenceLockBleThreshold(settings.presenceLockBleThreshold - 1)
+                    }
+
+                    PillButton {
+                        width: 36
+                        label: "+"
+                        interactive: true
+                        selectedColor: settings.activeFillColor
+                        backgroundColor: settings.mutedCardColor
+                        selectedTextColor: settings.textColor
+                        mutedTextColor: settings.mutedTextColor
+                        textFamily: settings.textFamily
+                        textSize: Tokens.textSmall
+                        onClicked: settings.setPresenceLockBleThreshold(settings.presenceLockBleThreshold + 1)
+                    }
+
+                    PillButton {
+                        width: parent.width - 36 * 2 - parent.spacing * 2
+                        label: "Use Current Signal"
+                        interactive: PresenceLockService.bleRssiKnown
+                        opacity: PresenceLockService.bleRssiKnown ? 1 : 0.5
+                        selectedColor: settings.activeFillColor
+                        backgroundColor: settings.mutedCardColor
+                        selectedTextColor: settings.textColor
+                        mutedTextColor: settings.mutedTextColor
+                        textFamily: settings.textFamily
+                        textSize: Tokens.textSmall
+                        onClicked: settings.setPresenceLockBleThreshold(PresenceLockService.bleRssi)
                     }
                 }
             }
