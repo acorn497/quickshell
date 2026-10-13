@@ -639,6 +639,10 @@ Scope {
         idleTimer.stop();
         console.log("[LockScreen] engage() lockState=" + lockState);
         if (lockState !== "idle") {
+            if (lockState === "unlocking" && !lockReleasedThisCycle) {
+                cancelUnlock(reason);
+                return;
+            }
             if (!interactiveReason(reason) && preLockSlide && !lockEngagedThisCycle) {
                 lockReason = reason || "shortcut";
                 fallbackLockSlide("immediate-lock-reason");
@@ -683,6 +687,26 @@ Scope {
         } else {
             beginSnapshot();
         }
+    }
+
+    // A lock request during the unlock animation wins. The lock is still
+    // held (finishUnlock() has not run), so the authenticated unlock is
+    // dropped and the next one needs fresh authentication. Ignoring the
+    // request instead let a lid closed right after typing the password
+    // suspend a session that unlocked itself a moment later.
+    function cancelUnlock(reason) {
+        console.log("[LockScreen] lock requested while unlocking; unlock cancelled");
+        unlockTimer.stop();
+        slideAckTimer.stop();
+        // slide_unlock may already have armed the plugin for this unlock.
+        if (unlockSlideAttempted)
+            endLiveSlide();
+        unlockSlideAttempted = unlockSlidePending = unlockSlideFallback = false;
+        slidePhase = "idle";
+        lockReason = reason || "shortcut";
+        errorMessage = "";
+        curtainRevealed = true;
+        lockState = "locked-welcome";
     }
 
     function beginSnapshot() {

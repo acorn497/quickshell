@@ -265,6 +265,8 @@ Scope {
     function runAfterLock(action) {
         postLockAction = action;
         consumePostLockAction();
+        if (postLockAction !== "")
+            postLockTimeout.restart();
     }
 
     function consumePostLockAction() {
@@ -272,6 +274,7 @@ Scope {
             return;
         const action = postLockAction;
         postLockAction = "";
+        postLockTimeout.stop();
         runPostLockAction(action);
     }
 
@@ -1175,6 +1178,25 @@ Scope {
         id: dpmsProcess
 
         onExited: root.applyDpms()
+    }
+
+    // The lock this action was waiting for was never confirmed (hyprlock
+    // took over, or the request was refused). It is dropped rather than run
+    // on an unlocked session.
+    Timer {
+        id: postLockTimeout
+
+        interval: 4000
+        onTriggered: {
+            if (root.postLockAction === "")
+                return;
+            const action = root.postLockAction;
+            root.postLockAction = "";
+            console.log("[Lock] dropped post-lock action " + action + ": lock not confirmed");
+            if (action === "suspend")
+                Quickshell.execDetached(["/usr/bin/notify-send", "-u", "normal", "-a", "Quickshell", "-i", "dialog-warning",
+                    "Sleep cancelled", "The session lock was not confirmed, so the computer was not put to sleep."]);
+        }
     }
 
     // The inhibitor lasts only as long as this process, so a dead shell falls

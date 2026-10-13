@@ -488,9 +488,20 @@ Item {
         target: lock
         function onUnlockRetractRequested() { surfaceContent.startRetract(); }
         function onLockStateChanged() {
-            if (surfaceContent.compositorCurtain || lock.lockState !== "unlocking")
+            if (surfaceContent.compositorCurtain)
                 return;
-            successBeatTimer.start();
+            if (lock.lockState === "unlocking") {
+                successBeatTimer.start();
+                return;
+            }
+            successBeatTimer.stop();
+            // The unlock was cancelled by a lock request: cover the screen
+            // again at once. stop() does not emit finished, so the lock is
+            // not released. On "idle" the surface is going away anyway.
+            if (lock.lockState !== "idle" && retractAnim.running) {
+                retractAnim.stop();
+                curtain.y = 0;
+            }
         }
     }
 
