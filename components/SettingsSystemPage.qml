@@ -465,6 +465,79 @@ Item {
                 }
             }
         }
+
+        SectionLabel {
+            text: "Startup"
+            textColor: settings.textColor
+            textFamily: settings.textFamily
+            topPadding: Tokens.space5 - Tokens.space3
+        }
+
+        SettingsCard {
+            width: parent.width
+            height: 66
+            fillColor: settings.cardColor
+
+            Row {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 18
+                anchors.rightMargin: 18
+                height: 30
+                spacing: Tokens.space2
+
+                SvgIcon {
+                    anchors.verticalCenter: parent.verticalCenter
+                    iconName: "rocket"
+                    iconSize: Tokens.iconSmall
+                    opacity: 0.74
+                }
+
+                Column {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width - Tokens.iconSmall - splashPreviewButton.width - Tokens.space2 * 2
+                    spacing: Tokens.space0
+
+                    Text {
+                        width: parent.width
+                        text: "Login Splash"
+                        color: settings.textColor
+                        font.family: settings.titleFamily
+                        font.weight: Tokens.weightEmphasis
+                        font.pixelSize: Tokens.textBodyLarge
+                        elide: Text.ElideRight
+                    }
+
+                    Text {
+                        width: parent.width
+                        text: "Covers the screen while the shell loads after login"
+                        color: settings.mutedTextColor
+                        font.family: settings.textFamily
+                        font.weight: Tokens.weightBody
+                        font.pixelSize: Tokens.textSmall
+                        elide: Text.ElideRight
+                    }
+                }
+
+                PillButton {
+                    id: splashPreviewButton
+
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 84
+                    label: "Preview"
+                    interactive: true
+                    selected: false
+                    selectedColor: settings.activeFillColor
+                    backgroundColor: settings.mutedCardColor
+                    selectedTextColor: settings.textColor
+                    mutedTextColor: settings.mutedTextColor
+                    textFamily: settings.textFamily
+                    textSize: Tokens.textSmall
+                    onClicked: settings.previewSplash()
+                }
+            }
+        }
     }
 
     SettingsInputProfiles {

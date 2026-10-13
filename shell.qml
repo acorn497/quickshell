@@ -842,7 +842,11 @@ Scope {
         settings.applyBlurStrength(root.blurStrength);
         settings.applyHyprlandCursorNoWarps(root.hyprlandCursorNoWarps);
         settings.applyCursorSize(root.cursorSize);
+        if (root.lastWallpaperPath.length > 0)
+            root.splashCall(["stage", "wallpaper"]);
         root.applyLastWallpaper();
+        if (root.lastWallpaperPath.length === 0)
+            root.releaseSplash();
         if (root.dynamicAccentEnabled)
             root.sampleDynamicAccent(root.dynamicAccentWallpaperPath);
     }
@@ -921,6 +925,23 @@ Scope {
         // awww-daemon outlives the shell, so it gets its own scope: the unit's
         // KillMode would otherwise take the wallpaper down with every restart.
         lastWallpaperProcess.exec(["/usr/bin/bash", "-lc", "[ -f \"$1\" ] || exit 0; awww img --transition-type \"$2\" --transition-duration \"$3\" --transition-fps \"$4\" \"$1\" || (systemd-run --user --scope --collect --quiet --slice=app.slice awww-daemon >/dev/null 2>&1 & sleep 0.3; awww img --transition-type \"$2\" --transition-duration \"$3\" --transition-fps \"$4\" \"$1\")", "_", lastWallpaperPath, transitionType, String(transitionDuration), String(transitionFps)]);
+    }
+
+    // The login splash (splash/shell.qml) shows the stage it is told and covers
+    // the screen until "finish". On a reload or restart no splash is running
+    // and the calls do nothing.
+    function splashCall(args) {
+        Quickshell.execDetached(["/usr/bin/quickshell", "ipc", "-p", Quickshell.shellDir + "/splash", "call", "splash"].concat(args));
+    }
+
+    function releaseSplash() {
+        splashCall(["finish"]);
+    }
+
+    // Nothing reports stages or "ready" outside a real login, so a preview
+    // plays them itself.
+    function previewSplash() {
+        Quickshell.execDetached(["/usr/bin/bash", "-c", "QS_DISABLE_CRASH_HANDLER=1 /usr/bin/quickshell --no-duplicate -p \"$1\" & sleep 1; /usr/bin/quickshell ipc -p \"$1\" call splash stage shell; sleep 0.9; /usr/bin/quickshell ipc -p \"$1\" call splash stage wallpaper; sleep 0.8; /usr/bin/quickshell ipc -p \"$1\" call splash finish", "_", Quickshell.shellDir + "/splash"]);
     }
 
     function handleDynamicAccentOutput(exitCode, rawText) {
@@ -1167,6 +1188,8 @@ Scope {
 
     Process {
         id: lastWallpaperProcess
+
+        onExited: root.releaseSplash()
     }
 
     Process {
@@ -1816,6 +1839,7 @@ Scope {
         onCursorSizeSelected: function(size) {
             root.cursorSize = root.clamp(Math.round(size / 2) * 2, 16, 48);
         }
+        onSplashPreviewRequested: root.previewSplash()
         onWeatherVideoEnabledSelected: function(enabled) {
             root.weatherVideoEnabled = enabled;
         }

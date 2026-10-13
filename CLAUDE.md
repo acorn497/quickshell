@@ -14,6 +14,7 @@
   - `WorkspaceController.qml` — 워크스페이스/창 데이터, 드롭 계획, 이동·스왑 실행을 소유한다.
   - `PowerLaunchpad.qml`, `Settings.qml`, `PowerConfirmation.qml` — 팝업/패널류.
   - `LiveWindowPreview.qml` — 창 미리보기 타일 (드래그 지원). 수정 전 사용처 grep.
+- `splash/shell.qml` — 로그인 스플래시. 본 셸과 **별개의 Quickshell 설정**이라 `components/`를 import하지 않는다(빨리 떠야 함). `~/.config/hypr/configuration/autostart.lua`의 `hyprland.start`에서만 실행되고, 본 셸의 `releaseSplash()`(시작 시 배경화면 적용 직후)가 `quickshell ipc -p <shellDir>/splash call splash finish`로 내린다. 신호가 없어도 `maxCoverTime` 뒤 스스로 종료. `backdropColor`는 Hyprland `misc.background_color`와 같아야 하고, 네임스페이스 `quickshell-splash`에는 `window-rules.lua`의 `no_anim` 규칙이 걸려 있다. 미리보기: Settings → System → Startup → Preview (`previewSplash()`).
 - Hyprland 설정: `~/.config/hypr/hyprland.lua` + `~/.config/hypr/configuration/*.lua`. **네이티브 Lua 파서** 사용 (전역 `hl`). 블러 레이어룰은 `window-rules.lua`, 애니메이션은 `look-and-feel.lua`.
 
 ## 환경 특이사항 (실측 검증됨 — 재조사 불필요)

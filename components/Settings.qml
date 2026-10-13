@@ -31,6 +31,7 @@ PopupWindow {
     signal presenceLockBleEnabledSelected(bool enabled)
     signal presenceLockBleThresholdSelected(int threshold)
     signal cursorSizeSelected(int size)
+    signal splashPreviewRequested()
     signal weatherVideoEnabledSelected(bool enabled)
     signal weatherVideoModeSelected(string kind, string mode)
     signal weatherVideoPathSelected(string kind, string path)
@@ -585,6 +586,10 @@ PopupWindow {
     function setHyprlandCursorNoWarps(enabled) {
         hyprlandCursorNoWarpsSelected(enabled);
         applyHyprlandCursorNoWarps(enabled);
+    }
+
+    function previewSplash() {
+        splashPreviewRequested();
     }
 
     function setLidCloseAction(action) {
