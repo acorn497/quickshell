@@ -540,13 +540,28 @@ Rectangle {
         }
     }
 
-    // Sits behind contentRow so its children's own MouseAreas still win
-    // inside their bounds; anywhere else on the bar (padding, gaps, the
-    // expanded placeholder area below) toggles the control center.
+    // Sits behind contentRow so children's MouseAreas still win inside their
+    // bounds. On the collapsed bar a click opens the control center. Once it
+    // is open, a single click on empty space does nothing (it used to call
+    // toggleControlCenter, which switched any other tab back to Overview),
+    // and a double click closes it.
     MouseArea {
+        // True when the first click of the current click pair opened the
+        // panel, so the doubleClicked that follows it doesn't close it again.
+        property bool clickOpenedPanel: false
+
         anchors.fill: parent
         enabled: !centerBar.promptActive && !centerBar.powerMenuOpen && !centerBar.authOpen
-        onClicked: centerBar.controlCenterRequested()
+        onClicked: {
+            clickOpenedPanel = !centerBar.controlCenterOpen;
+            if (clickOpenedPanel)
+                centerBar.controlCenterRequested();
+        }
+        onDoubleClicked: {
+            if (!clickOpenedPanel && centerBar.controlCenterOpen)
+                centerBar.closeControlCenter();
+            clickOpenedPanel = false;
+        }
     }
 
     Row {
