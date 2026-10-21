@@ -1,0 +1,11 @@
+[Unit]
+Description=Sync desktop wallpaper and accent for Gaia greeter
+# settings.json is saved in bursts; the default start limit stopped syncing for good.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=%h/.config/quickshell/greeter/sync-state.sh
+
+[Install]
+WantedBy=default.target

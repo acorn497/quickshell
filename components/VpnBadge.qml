@@ -15,12 +15,14 @@ Item {
     // The expanded control center keeps this visible while disconnected so
     // the status row has a stable place and makes the absence of a VPN clear.
     property bool showInactive: false
-    property color stateColor: "#9BCF81"
+    property color accentColor: "#9BCF81"
+    property color stateColor: accentColor
     property color mutedTextColor: "#A7B49F"
     property color textColor: "#E7ECD8"
     property string textFamily: "SF Pro Text"
-    property color tooltipBackgroundColor: "#F0333F36"
-    property color tooltipBorderColor: "#42FFFFFF"
+    property color backgroundColor: "#F0333F36"
+    property color tooltipBackgroundColor: backgroundColor
+    property color tooltipBorderColor: Qt.rgba(textColor.r, textColor.g, textColor.b, 0.26)
 
     // Not a Tokens.* value: tuned specifically to keep this chip under the
     // 58px width budget while still giving the shield icon and label room

@@ -17,6 +17,7 @@ Item {
     property color mutedTextColor: "#A7B49F"
     property color warningColor: "#F26D6D"
     property color fillColor: "#8FEA63"
+    property color backgroundColor: "#F0333F36"
     property string textFamily: "SF Pro Text"
 
     // Digits (plus the charge glyph) must read on top of both the fill and
@@ -24,12 +25,17 @@ Item {
     // position: a dark copy clipped to the fill rect, a light copy clipped
     // to the empty remainder. The clip boundary tracks the fill edge
     // exactly, so neither copy ever looks mismatched against what's under it.
-    property color onFillTextColor: "#172016"
+    function onLevelText(fill) {
+        const lin = c => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+        const y = 0.2126 * lin(fill.r) + 0.7152 * lin(fill.g) + 0.0722 * lin(fill.b);
+        return y > 0.30 ? "#172016" : "#F4FAEE";
+    }
+    property color onFillTextColor: onLevelText(levelColor)
     property color onEmptyTextColor: textColor
     // Soft translucent shell, echoing the hairline card/border language of
     // the toggle rows without needing their cardColor/softBorderColor props.
-    property color emptyColor: "#14FFFFFF"
-    property color borderColor: "#20FFFFFF"
+    property color emptyColor: Qt.rgba(textColor.r, textColor.g, textColor.b, 0.08)
+    property color borderColor: Qt.rgba(textColor.r, textColor.g, textColor.b, 0.13)
 
     readonly property real bodyWidth: Tokens.controlLarge * 2
     readonly property real bodyHeight: Tokens.tileSmall
@@ -182,7 +188,7 @@ Item {
         parent: batteryGauge
         visible: batteryHover.hovered
         text: batteryGauge.tooltipText
-        backgroundColor: "#F0333F36"
+        backgroundColor: batteryGauge.backgroundColor
         borderColor: batteryGauge.borderColor
         textColor: batteryGauge.textColor
         textFamily: batteryGauge.textFamily

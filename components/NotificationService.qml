@@ -35,6 +35,23 @@ Singleton {
         doNotDisturb = !doNotDisturb;
     }
 
+    // Privacy mode keeps who a notification is from and drops what it says.
+    // Every surface that prints a notification goes through summaryText() and
+    // bodyText() and asks this before showing an attached picture.
+    readonly property bool contentHidden: PrivacyModeService.enabled
+
+    function summaryText(notification) {
+        if (!notification)
+            return "";
+        return contentHidden ? appName(notification) : notification.summary || "";
+    }
+
+    function bodyText(notification) {
+        if (!notification)
+            return "";
+        return contentHidden ? "Content hidden" : cleanText(notification.body);
+    }
+
     // Group key -> expanded. Kept here rather than in the page so the
     // expansion survives navigating away and back.
     property var expandedGroups: ({})
@@ -162,6 +179,31 @@ Singleton {
         return result;
     }
 
+    // Notification id -> arrival ms. Quickshell's Notification carries no
+    // timestamp, and a persisted one replayed at startup is stamped "now"
+    // because its real time is unknown.
+    property var arrivals: ({})
+
+    function arrivalTime(notification) {
+        return notification && arrivals[notification.id] ? arrivals[notification.id] : 0;
+    }
+
+    // Compact age: "now", "5m", "3h", then a clock time (today) or a date.
+    function formatAge(ms, now) {
+        if (!ms)
+            return "";
+        const age = Math.max(0, now - ms);
+        if (age < 60000)
+            return "now";
+        if (age < 3600000)
+            return Math.floor(age / 60000) + "m";
+        if (age < 12 * 3600000)
+            return Math.floor(age / 3600000) + "h";
+        const then = new Date(ms);
+        return then.toDateString() === new Date(now).toDateString()
+            ? Qt.formatTime(then, "HH:mm") : Qt.formatDate(then, "MMM d");
+    }
+
     function groupExpanded(key) {
         return !!expandedGroups[key];
     }
@@ -180,6 +222,7 @@ Singleton {
             target: modelData
 
             function onClosed(reason) {
+                delete root.arrivals[modelData.id];
                 root.notificationClosed(modelData.id);
             }
         }
@@ -194,6 +237,7 @@ Singleton {
         actionsSupported: true
         imageSupported: true
         onNotification: function(notification) {
+            root.arrivals[notification.id] = Date.now();
             notification.tracked = true;
             if (!notification.lastGeneration)
                 root.notificationReceived(notification);

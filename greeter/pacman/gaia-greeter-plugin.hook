@@ -1,0 +1,14 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = hyprland
+Target = aquamarine
+Target = hyprutils
+Target = hyprgraphics
+Target = hyprlang
+
+[Action]
+Description = Rebuilding the gaia-greeter Hyprland plugin...
+When = PostTransaction
+Exec = /usr/local/libexec/gaia-greeter-rebuild-plugin

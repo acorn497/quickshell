@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+if [[ "$*" == *"usr/local/libexec/quickshell-wifi-ap/wifi-ap-root"* ]]; then
+    case "$1" in -c) [ "$2" = %u ] && { echo 0; exit; }; [ "$2" = %a ] && { echo "${WIFI_AP_HELPER_MODE:-755}"; exit; };; esac
+fi
+exec /usr/bin/stat "$@"

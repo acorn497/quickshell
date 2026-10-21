@@ -122,8 +122,8 @@ Item {
 
             Column {
                 anchors.fill: parent
-                anchors.leftMargin: 18
-                anchors.rightMargin: 18
+                anchors.leftMargin: Tokens.settingsRowInset
+                anchors.rightMargin: Tokens.settingsRowInset
                 anchors.topMargin: Tokens.padPanel
                 anchors.bottomMargin: Tokens.padPanel
                 spacing: Tokens.space2
@@ -133,36 +133,42 @@ Item {
                     height: 38
                     spacing: Tokens.space2
 
-                    SvgIcon {
-                        anchors.verticalCenter: parent.verticalCenter
-                        iconName: "activity"
-                        iconSize: Tokens.iconSmall
-                        opacity: 0.74
-                    }
+                    Row {
+                        width: parent.width - currentProfile.width - Tokens.space2
+                        height: parent.height
+                        spacing: Tokens.settingsIconGap
 
-                    Column {
-                        anchors.verticalCenter: parent.verticalCenter
-                        // Row leftovers: icon + status chip + the two row gaps.
-                        width: parent.width - Tokens.iconSmall - currentProfile.width - Tokens.space2 * 2
-                        spacing: Tokens.space0
-
-                        Text {
-                            width: parent.width
-                            text: "Pointer & Touchpad"
-                            color: settings.textColor
-                            font.family: settings.titleFamily
-                            font.weight: Tokens.weightEmphasis
-                            font.pixelSize: Tokens.textBodyLarge
+                        SvgIcon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            iconName: "activity"
+                            iconSize: Tokens.iconSmall
+                            opacity: 0.74
                         }
 
-                        Text {
-                            width: parent.width
-                            text: profilePanel.profileDescription(profilePanel.activeProfile)
-                            color: settings.mutedTextColor
-                            font.family: settings.textFamily
-                            font.weight: Tokens.weightBody
-                            font.pixelSize: Tokens.textSmall
-                            elide: Text.ElideRight
+                        Column {
+                            anchors.verticalCenter: parent.verticalCenter
+                            // Row leftovers: icon gap + status chip + the chip gap (the chip sits outside the nested row).
+                            width: parent.width - Tokens.iconSmall - Tokens.settingsIconGap
+                            spacing: Tokens.space0
+
+                            Text {
+                                width: parent.width
+                                text: "Pointer & Touchpad"
+                                color: settings.textColor
+                                font.family: settings.titleFamily
+                                font.weight: Tokens.weightEmphasis
+                                font.pixelSize: Tokens.textBodyLarge
+                            }
+
+                            Text {
+                                width: parent.width
+                                text: profilePanel.profileDescription(profilePanel.activeProfile)
+                                color: settings.mutedTextColor
+                                font.family: settings.textFamily
+                                font.weight: Tokens.weightBody
+                                font.pixelSize: Tokens.textSmall
+                                elide: Text.ElideRight
+                            }
                         }
                     }
 
@@ -219,7 +225,7 @@ Item {
                     width: parent.width
                     height: 18
                     text: profilePanel.statusText
-                    color: profilePanel.statusOk ? settings.mutedTextColor : "#F2B8B5"
+                    color: profilePanel.statusOk ? settings.mutedTextColor : settings.warningColor
                     font.family: settings.textFamily
                     font.weight: Tokens.weightBody
                     font.pixelSize: Tokens.textSmall

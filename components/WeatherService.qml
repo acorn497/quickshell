@@ -5,7 +5,7 @@ import Quickshell
 import Quickshell.Io
 
 // Current conditions from scripts/local-weather.sh, plus the mapping from the
-// script's coarse `kind` to an icon and to a background video.
+// script's coarse `kind` to an icon.
 //
 // Polled on a 10 minute cycle regardless of what is on screen: the control
 // center shows it, and a reading that only refreshed while a panel was open
@@ -26,15 +26,6 @@ Singleton {
     // carries the reason to show in place of a temperature.
     property string status: ""
 
-    // Owned by Settings, assigned from shell.qml. Here rather than on the
-    // panel because videoSource() needs them and more than one surface calls
-    // it. Settings.qml keeps its own variant for the per-kind previews - that
-    // one deliberately returns "" for a custom mode with no file so the
-    // preview card can explain itself, and must not be folded into this.
-    property bool videoEnabled: true
-    property var videoModes: ({})
-    property var videoPaths: ({})
-
     function iconName() {
         switch (kind) {
         case "clear":
@@ -52,21 +43,6 @@ Singleton {
         default:
             return "cloud";
         }
-    }
-
-    function videoSource() {
-        let videoKind = kind.length > 0 ? kind : "cloud";
-        const videoKey = videoKind;
-        const customPath = videoPaths && videoPaths[videoKey] ? videoPaths[videoKey] : "";
-        const mode = videoModes && videoModes[videoKey] ? videoModes[videoKey] : "default";
-        if (mode === "custom" && customPath.length > 0)
-            return customPath.charAt(0) === "/" ? "file://" + customPath : "file:///" + customPath;
-
-        // No dedicated clip for "partly"; it shares the cloud one.
-        if (videoKind === "partly")
-            videoKind = "cloud";
-
-        return Qt.resolvedUrl("../assets/weather-video/" + videoKind + ".webm");
     }
 
     function refresh() {

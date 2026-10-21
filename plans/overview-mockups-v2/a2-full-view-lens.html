@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A-2 · Full view lens</title>
+<style>
+:root {
+  --accent:#8FEA63; --accentAlt:#78E6B0; --tertiary:#D7A6FF; --warning:#F26D6D;
+  --text:#F4FAEE; --muted:#C8D9C1; --faint:rgba(200,217,193,.6);
+  --glass:rgba(52,64,57,.58); --card:rgba(52,64,57,.46);
+  --border:rgba(143,234,99,.26); --soft-border:rgba(143,234,99,.13);
+  --sans:"SF Pro Text","Inter",system-ui,sans-serif; --heading:"Google Sans",var(--sans);
+  --mono:"SF Mono",ui-monospace,monospace;
+  --camera-time:220ms; --landing-time:200ms; --contrast-time:80ms;
+  --camera-ease:cubic-bezier(.22,.68,.18,1); --grow-ease:cubic-bezier(.2,.9,.3,1.05);
+  /* 1440 × 900 camera, 38% neighbors; ten 9% frames + nine 12px gaps = 1404px. */
+  --screen-w:1440px; --screen-h:900px; --bar-h:44px; --tile-gap:8px;
+}
+* {box-sizing:border-box}
+html,body {margin:0;width:100%;height:100%;overflow:hidden;background:#080c0b;color:var(--text);font:13px var(--sans)}
+button,input {font:inherit;color:inherit} button {cursor:pointer} button:focus-visible {outline:2px solid var(--accent);outline-offset:4px}
+button {border:0;background:none} svg {width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+[hidden] {display:none!important}
+#viewport {position:absolute;inset:16px 16px 48px;display:grid;place-items:center}
+#screen {position:relative;width:var(--screen-w);height:var(--screen-h);overflow:hidden;transform-origin:center;flex:none;background:#13251e;isolation:isolate}
+.wallpaper {position:absolute;inset:0;background:radial-gradient(ellipse at 18% 80%,#356755 0,transparent 52%),radial-gradient(ellipse at 92% 12%,#49445c 0,transparent 54%),radial-gradient(ellipse at 64% 66%,#205957 0,transparent 62%),linear-gradient(130deg,#132b20,#15202d);pointer-events:none}
+#screen>.wallpaper {inset:-32px;filter:blur(24px)}
+#ambient {position:absolute;inset:0;background:rgba(5,12,10,.22);opacity:0;transition:opacity var(--camera-time);pointer-events:none}
+#screen.overview #ambient {opacity:1}
+#world {position:absolute;inset:0;overflow:hidden;touch-action:none;cursor:default}
+.workspace {position:absolute;width:1440px;height:900px;left:0;top:0;transform-origin:0 0;transition:transform var(--camera-time) var(--camera-ease),opacity var(--camera-time);will-change:transform;opacity:0;pointer-events:none;overflow:hidden}
+.workspace.visible {opacity:1;pointer-events:auto}
+.desktop {position:absolute;inset:0;overflow:hidden;background:#142820}
+.desktop>.wallpaper {filter:blur(16px);inset:-24px}
+.workspace::after {content:"";position:absolute;inset:0;border:3px solid transparent;pointer-events:none}
+#screen.overview .workspace::after {border-color:rgba(200,217,193,.22)}
+#screen.overview .workspace.current::after {border-color:var(--accent)}
+#screen.overview .workspace.candidate::after {border:5px solid var(--tertiary)}
+#screen.overview .workspace.current.candidate::after {border-color:var(--accent)}
+.window {position:absolute;overflow:hidden;border:2px solid var(--soft-border);border-radius:10px;background:#171d1c;box-shadow:0 4px 16px #0003;transition:border-color var(--contrast-time),opacity var(--contrast-time);display:flex;flex-direction:column}
+.window.focused {border-color:var(--accent)}
+.titlebar {height:32px;min-height:32px;display:flex;gap:8px;align-items:center;padding:0 12px;border-bottom:1px solid #ffffff0a;background:#242c29;font-size:12px;color:var(--muted)}
+.titlebar svg {width:16px;height:16px}.window-name {flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.window-controls {display:flex;gap:8px;color:var(--faint)}.window-controls svg {width:12px;height:12px}
+.app-body {flex:1;min-height:0;overflow:hidden;position:relative}
+.window.selected {border-color:var(--tertiary)!important;box-shadow:inset 0 0 0 2px #d7a6ff,0 0 24px #d7a6ff22}
+.window.match {border-color:var(--accentAlt)!important;box-shadow:inset 0 0 0 4px var(--accentAlt)}
+.window.nonmatch {opacity:.3}
+#screen.full .window.match {outline:24px solid #78e6b05c;outline-offset:-24px}
+#screen.full .window.selected {outline:24px solid #d7a6ff8c;outline-offset:-24px}
+#bar {position:absolute;z-index:20;top:8px;left:50%;transform:translateX(-50%);height:44px;padding:0 12px;border-radius:22px;border:1.5px solid #ffffff33;background:rgba(32,42,32,.75);backdrop-filter:blur(24px);display:flex;align-items:center;gap:8px;box-shadow:0 4px 16px #0002;white-space:nowrap}
+#bar button {padding:4px;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;color:var(--muted)}
+#bar button:hover {background:#9bef7d1a;color:var(--text)}
+.divider {height:16px;width:1px;background:#ffffff26;margin:0 4px}.clock {font-size:15px;font-variant-numeric:tabular-nums}.date {font-size:13px}.clock-group {display:flex;gap:4px;align-items:center}
+.vinyl {width:26px;height:26px;border-radius:50%;background:repeating-radial-gradient(circle,#111a13 0 2px,#a7b49f24 3px,#111a13 4px 5px);border:1px solid #e7ecd870;display:grid;place-items:center}
+.vinyl::after {content:"";width:8px;height:8px;border-radius:50%;background:var(--accentAlt);border:2px solid #202a20}
+.battery {display:flex;gap:4px;align-items:center;font-size:12px}.battery svg {width:22px}
+#labels {position:absolute;inset:0;z-index:5;pointer-events:none}
+.workspace-label {position:absolute;display:flex;flex-direction:column;gap:8px;width:130px;align-items:center;pointer-events:auto;transition:transform var(--camera-time) var(--camera-ease);font-size:12px}
+.label-head {display:flex;align-items:center;gap:8px;height:32px}.ws-number {font:17px var(--mono);width:32px;height:32px;display:grid;place-items:center;border:1px solid var(--soft-border);border-radius:8px;color:var(--muted);background:var(--card)}
+.workspace-label.current .ws-number {color:var(--accent);border-bottom:2px solid var(--accent)}
+.workspace-label.candidate .ws-number {border-color:var(--tertiary);color:var(--tertiary);background:#d7a6ff12}
+.workspace-label.current.candidate .ws-number {color:var(--accent);border-color:var(--accent)}
+.window-count {font:12px var(--mono);color:var(--faint);display:flex;align-items:center;gap:4px}.window-count svg {width:12px;height:12px}
+.app-glyphs {display:flex;gap:4px;justify-content:center}.app-glyph {width:26px;height:26px;padding:4px;border-radius:8px;display:grid;place-items:center;background:var(--card);border:1px solid var(--soft-border);color:var(--muted)}
+.app-glyph svg {width:16px;height:16px}.app-glyph.selected {border-color:var(--tertiary);color:var(--tertiary)}.app-glyph.match {color:var(--accentAlt);border-color:var(--accentAlt)}.app-glyph.nonmatch {opacity:.3}
+.urgent {color:var(--warning)}.audio {color:var(--accentAlt)}.status-icon {width:14px;height:14px}
+#lens {position:absolute;z-index:12;width:420px;height:280px;border-radius:18px;border:1px solid var(--border);background:var(--glass);backdrop-filter:blur(24px);box-shadow:0 16px 32px #0006;pointer-events:none;overflow:hidden;animation:lens-in var(--camera-time) var(--grow-ease)}
+#lens-head {height:36px;padding:0 12px;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--soft-border);background:rgba(33,44,38,.92);font-size:12px;color:var(--muted)}
+#lens-head .lens-title {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}#lens-head .lens-number {font:12px var(--mono);color:var(--accent)}
+#lens-viewport {position:relative;width:100%;height:244px;overflow:hidden}
+#lens-copy {position:absolute;width:1440px;height:900px;transform-origin:0 0;pointer-events:none}
+#lens .window {transition:none}#lens .window.nonmatch {opacity:1}#lens .window.match,#lens .window.selected {outline:0;box-shadow:none}
+#lens::after {content:"";position:absolute;bottom:8px;left:50%;width:12px;height:12px;border-radius:50%;border:1px solid #f4faee50;transform:translateX(-50%);pointer-events:none}
+#lens-target {position:absolute;z-index:10;width:12px;height:12px;border:1px solid var(--accentAlt);border-radius:50%;pointer-events:none;box-shadow:0 0 0 2px #09170ccc}
+#lens-line {position:absolute;z-index:9;pointer-events:none;inset:0;width:1440px;height:900px;stroke:var(--accentAlt);stroke-width:1;opacity:.45}
+#search {position:absolute;z-index:15;bottom:32px;left:50%;transform:translateX(-50%);min-width:280px;max-width:640px;display:flex;align-items:center;gap:12px;background:var(--glass);backdrop-filter:blur(24px);border:1px solid var(--border);border-radius:12px;padding:12px 16px;box-shadow:0 8px 24px #0003}
+#query {white-space:pre-wrap;font-size:15px;overflow:hidden;text-overflow:ellipsis}#query::after {content:"";display:inline-block;margin-left:4px;height:16px;width:2px;background:var(--accent);vertical-align:middle}
+#matches {font:12px var(--mono);color:var(--faint);margin-left:auto;white-space:nowrap}
+#toast {position:absolute;z-index:25;bottom:32px;left:50%;transform:translateX(-50%);background:var(--glass);border:1px solid var(--border);border-radius:12px;padding:12px 16px;backdrop-filter:blur(24px);font-size:13px}
+#hint {position:fixed;z-index:40;right:12px;bottom:12px;padding:8px 12px;border:1px solid #c8d9c11a;border-radius:8px;background:rgba(8,12,11,.86);font:11px var(--mono);color:var(--faint);cursor:pointer}
+#hint:hover {color:var(--text)}
+#notes {position:fixed;z-index:50;right:12px;top:12px;bottom:56px;width:min(460px,calc(100vw - 24px));overflow:auto;padding:24px;background:#1c2924f5;border:1px solid var(--border);border-radius:18px;backdrop-filter:blur(24px);box-shadow:0 16px 32px #0006;line-height:1.65;font-size:13px}
+#notes h1 {font:22px var(--heading);margin:0 0 16px}#notes h2 {font-size:15px;margin:24px 0 8px;color:var(--accentAlt)}#notes p {margin:0 0 12px;color:var(--muted)}#notes ul {padding-left:16px;color:var(--muted)}#notes table {width:100%;border-collapse:collapse;font-size:12px;color:var(--muted)}#notes td {padding:8px 4px;border-bottom:1px solid var(--soft-border);vertical-align:top}#notes td:first-child {white-space:nowrap;font:12px var(--mono);color:var(--text)}#notes-close {position:absolute;right:16px;top:16px;color:var(--muted);width:32px;height:32px;border-radius:50%;display:grid;place-items:center}
+.editor {display:grid;grid-template-columns:40px 200px 1fr;background:#1c2220;height:100%}.activity {padding:12px 8px;display:flex;flex-direction:column;gap:24px;border-right:1px solid #ffffff09;color:#84998a}.activity svg:first-child {color:var(--text)}.file-tree {background:#19201d;border-right:1px solid #ffffff08;padding:16px 12px;font-size:12px;color:#a4b7a8}.tree-label {font-size:11px;letter-spacing:1.4px;margin-bottom:16px;color:var(--muted)}.tree-row {height:26px;display:flex;align-items:center;gap:8px;white-space:nowrap}.tree-row.indent {padding-left:12px}.tree-row.active {margin:0 -12px;padding-left:24px;background:#8fea6312;color:var(--text);border-left:2px solid var(--accent)}.tree-row svg {width:14px;height:14px;color:var(--accentAlt)}.code-area {overflow:hidden}.code-tab {height:36px;display:flex;align-items:center;gap:8px;padding:0 16px;background:#242c28;border-bottom:1px solid #8fea6333;width:max-content;font-size:12px}.code-tab svg {width:14px;height:14px;color:var(--accentAlt)}.breadcrumb {height:32px;padding:8px 16px;font-size:11px;color:var(--faint)}.code-lines {font:13px/26px var(--mono);padding:0 12px;counter-reset:line;color:#d3dfd5;white-space:pre}.code-line {display:flex}.code-line::before {counter-increment:line;content:counter(line);display:inline-block;width:32px;flex:none;text-align:right;padding-right:12px;color:#6c8174}.kw {color:#d7a6ff}.type {color:#78e6b0}.str {color:#bedf91}.num {color:#f3bc81}.comment {color:#788b7d}.prop {color:#9fceeb}.code-status {position:absolute;bottom:0;left:0;right:0;height:24px;background:#283b2d;display:flex;justify-content:space-between;align-items:center;padding:0 12px;font-size:11px;color:var(--muted)}
+.terminal {padding:16px;background:#151c18;font:13px/24px var(--mono);color:#c8d9c1;white-space:pre-wrap}.terminal .prompt {color:var(--accent)}.terminal .path {color:var(--accentAlt)}.terminal .dim {color:#789282}.terminal .ok {color:#a4dc91}.terminal .cursor {display:inline-block;width:8px;height:16px;background:var(--accent);vertical-align:middle}
+.btop {background:#131b17;padding:12px;font:12px var(--mono);height:100%;color:#b8cdbb}.meter-box {position:relative;border:1px solid #527a59;border-radius:8px;padding:16px 12px;margin:0 0 12px}.meter-box strong {position:absolute;top:-8px;left:12px;background:#131b17;padding:0 4px;font-size:12px;color:var(--accent)}.meter-row {display:flex;gap:8px;align-items:center;margin-bottom:8px}.meter-row>span:first-child {width:48px}.meter {height:8px;flex:1;background:#2d3b30;border-radius:2px;overflow:hidden}.meter i {display:block;height:100%;background:linear-gradient(90deg,#78e6b0,#8fea63);width:var(--fill)}.spark {height:52px;display:flex;gap:4px;align-items:flex-end}.spark i {width:8px;background:#78e6b09c;height:var(--h)}.process-head,.process {display:grid;grid-template-columns:1fr 2fr 1fr 1fr;padding:4px;font-size:11px}.process-head {color:#78e6b0}.process:nth-child(even) {background:#8fea630a}
+.browser {height:100%;background:#e7ede6;color:#26352c;display:flex;flex-direction:column}.tabs {height:36px;background:#222c28;display:flex;gap:4px;padding:4px 8px;color:#b6c9bb;font-size:12px}.browser-tab {border-radius:8px 8px 0 0;padding:8px 12px;min-width:160px;background:#3a4840;display:flex;gap:8px;align-items:center}.browser-tab svg {width:14px;height:14px}.browser-tab.inactive {background:none;color:#81968a}.url-row {height:40px;background:#2e3a33;display:flex;align-items:center;gap:12px;padding:4px 12px;color:#c8d9c1}.url {height:28px;border-radius:8px;background:#1b2720;flex:1;padding:4px 12px;display:flex;gap:8px;align-items:center;font-size:12px}.url svg {width:12px;height:12px}.web-page {flex:1;overflow:hidden;padding:24px 32px}.web-nav {display:flex;gap:24px;font-size:12px;padding-bottom:16px;border-bottom:1px solid #ccd7cc}.repo-title {font:22px var(--heading);color:#3e7653;margin:24px 0 16px}.repo-tabs {display:flex;gap:24px;font-size:13px;padding-bottom:12px;border-bottom:1px solid #c6d2c5}.repo-grid {display:grid;grid-template-columns:1fr 180px;gap:24px;margin-top:24px}.repo-files {border:1px solid #c3d2c3;border-radius:8px;overflow:hidden;font-size:12px}.repo-row {display:flex;justify-content:space-between;padding:12px;border-bottom:1px solid #d0dacf;gap:16px}.repo-row span:last-child {color:#7c8b7d}.readme {padding:16px;border:1px solid #c3d2c3;border-radius:8px;margin-top:16px}.readme h2 {font:22px var(--heading);margin:0 0 12px}.readme p {font-size:13px;line-height:1.65;margin:0 0 12px}.web-page h3 {font-size:17px}.repo-aside {font-size:12px;line-height:1.8;color:#586a5c}.tag {padding:4px 8px;border-radius:8px;background:#d1e4d2;color:#41774b;display:inline-block;margin:4px 4px 0 0}.wiki-page {display:grid;grid-template-columns:156px 1fr;gap:24px}.wiki-sidebar {font-size:12px;line-height:2.5;color:#687c6c;border-right:1px solid #ccd7cc}.wiki-copy h1 {font:22px var(--heading);margin:12px 0 16px}.wiki-copy p,.wiki-copy li {font-size:13px;line-height:1.8}.web-code {padding:12px;border-radius:8px;background:#213429;color:#c9e5c6;font:12px/1.8 var(--mono);white-space:pre-wrap}
+.chat {height:100%;display:grid;grid-template-columns:64px 224px 1fr;background:#232a28}.servers {background:#17201c;padding:16px 8px;display:flex;flex-direction:column;gap:12px}.server {height:44px;width:44px;border-radius:14px;background:#35493b;display:grid;place-items:center;font:17px var(--heading);color:var(--accentAlt)}.server.active {border-radius:14px;background:#8fea6326;box-shadow:-8px 0 0 -4px var(--accent)}.channels {background:#1c2520;padding:24px 16px;color:#a0b6a5;font-size:13px}.channels strong {color:var(--text);display:block;margin-bottom:24px;font-size:15px}.channel {padding:8px;border-radius:8px;margin-bottom:4px}.channel.active {background:#ffffff0a;color:var(--text)}.channel-category {font-size:11px;letter-spacing:1.4px;margin:24px 0 12px;color:#7d9685}.messages {padding:0 24px;position:relative}.channel-header {height:52px;border-bottom:1px solid #ffffff0b;display:flex;gap:12px;align-items:center;font-size:15px}.message {display:flex;gap:12px;margin:24px 0;color:#cbd8cc;font-size:13px;line-height:1.7}.avatar {width:36px;height:36px;border-radius:12px;background:linear-gradient(135deg,#719e8a,#454366);display:grid;place-items:center;flex:none;color:var(--text);font-size:13px}.message b {color:var(--accentAlt);font-weight:500}.message time {font-size:11px;color:#779180;margin-left:8px}.message p {margin:4px 0}.chat-attachment {height:140px;width:340px;border-radius:10px;background:radial-gradient(ellipse at 60% 80%,#596970,transparent 60%),linear-gradient(140deg,#264d3d,#202537);padding:16px;display:flex;gap:8px;align-items:center}.attachment-window {height:80px;border-radius:8px;flex:1;background:#17231ce0;border:1px solid #8fea6344;padding:8px;font:11px/1.8 var(--mono);color:#9dc4a7}.chat-input {position:absolute;bottom:24px;left:24px;right:24px;padding:16px;border-radius:12px;background:#35413a;color:#819d8b;font-size:13px}
+.music {height:100%;background:linear-gradient(#2d4437 0,#19271e 50%);display:grid;grid-template-columns:212px 1fr;position:relative}.music-sidebar {background:#121e17;padding:24px 16px;color:#9eb5a4;line-height:2.6;font-size:13px}.music-sidebar strong {display:block;color:var(--text);font:17px var(--heading);margin-bottom:24px}.music-main {padding:32px}.album-intro {display:flex;align-items:flex-end;gap:24px;margin-bottom:32px}.album-art {width:196px;height:196px;flex:none;border-radius:4px;position:relative;overflow:hidden;background:radial-gradient(circle at 32% 24%,#f8e4b1 0 10%,transparent 11%),linear-gradient(160deg,#becda6 0 30%,#719e91 30% 54%,#2d5e56 54% 74%,#172e33 74%);box-shadow:0 12px 24px #0004}.album-art::after {content:"";position:absolute;left:56px;bottom:0;width:60px;height:120px;background:#203930;clip-path:polygon(38% 0,60% 0,100% 100%,0 100%)}.album-info small {font-size:11px;letter-spacing:1.4px}.album-info h1 {font:42px var(--heading);margin:8px 0 12px}.album-info p {color:#bdd0c1;font-size:13px}.tracks {width:100%;border-collapse:collapse;color:#bed0c3;font-size:13px}.tracks th {font-size:11px;color:#7e9b88;font-weight:400;text-align:left;padding:12px;border-bottom:1px solid #ffffff12}.tracks td {padding:16px 12px}.tracks .playing {color:var(--accentAlt);background:#8fea630b}.tracks td:first-child {width:32px;font:12px var(--mono)}.tracks td:last-child {font:12px var(--mono)}.player {position:absolute;bottom:0;left:0;right:0;height:88px;background:#142018;border-top:1px solid #ffffff0a;display:flex;align-items:center;gap:24px;padding:16px 24px}.player-art {width:52px;height:52px;background:linear-gradient(160deg,#c3d2af,#6b9b8e 50%,#1c4340);border-radius:4px}.now-playing {width:200px;font-size:13px}.now-playing small {display:block;color:#8ca591;font-size:11px;margin-top:4px}.player-center {flex:1;display:flex;flex-direction:column;align-items:center;gap:8px}.player-controls {display:flex;align-items:center;gap:24px;color:var(--text)}.player-progress {display:flex;gap:12px;align-items:center;width:80%;font:11px var(--mono);color:#8ca591}.progress-track {height:4px;border-radius:2px;flex:1;background:#375040}.progress-track i {display:block;width:42%;height:100%;background:var(--accentAlt)}
+.files {height:100%;background:#222d26;display:grid;grid-template-columns:200px 1fr}.files-sidebar {background:#1a251e;padding:24px 16px;color:#9fb7a6;font-size:13px}.files-side-row {display:flex;gap:12px;padding:12px;border-radius:8px;align-items:center}.files-side-row.active {background:#8fea6317;color:var(--accent)}.files-main {padding:24px}.files-toolbar {display:flex;gap:12px;align-items:center;border-bottom:1px solid #ffffff0b;padding-bottom:16px;color:var(--muted);font-size:13px}.files-toolbar svg {width:16px;height:16px}.file-grid {display:grid;grid-template-columns:repeat(5,1fr);gap:24px;margin-top:32px}.file-item {text-align:center;min-width:0;font-size:12px;color:var(--muted);line-height:1.6}.file-art {height:88px;width:88px;margin:0 auto 12px;display:grid;place-items:center;border:1px solid #ffffff14;border-radius:10px;background:#354c3c}.file-art svg {width:42px;height:42px;color:var(--accentAlt)}.file-art.picture {background:radial-gradient(circle at 70% 24%,#d7d4a7 0 10%,transparent 11%),linear-gradient(145deg,#486f69,#264d3d 60%,#89816c)}.file-art.pdf {background:#eeeade;color:#665747}.file-art.pdf svg {color:#a87670}.file-detail {font-size:11px;color:var(--faint)}
+.notes-app {display:grid;grid-template-columns:180px 1fr;height:100%;background:#222329}.notes-sidebar {background:#1b1e23;border-right:1px solid #ffffff08;padding:24px 12px;font-size:12px;color:#969eaf}.notes-sidebar strong {font-size:13px;color:#c9c8db;display:block;margin-bottom:24px}.note-link {padding:8px;border-radius:8px}.note-link.active {background:#d7a6ff15;color:var(--tertiary)}.markdown {padding:24px 32px;font-size:13px;line-height:1.9;color:#c9cdd6}.markdown h1 {font:22px var(--heading);color:#ebe6f4;margin:12px 0 24px}.markdown h2 {font:17px var(--heading);margin:24px 0 12px;color:#ddd5eb}.markdown .md-mark {color:#9281aa;font:12px var(--mono)}.markdown blockquote {border-left:2px solid #d7a6ff66;padding-left:16px;margin:24px 0;color:#ada4bf}.markdown .task {display:flex;gap:8px;align-items:center}.checkbox {width:12px;height:12px;border:1px solid #8c799b;border-radius:2px}.checkbox.checked {background:#d7a6ff;color:#28212e;display:grid;place-items:center;font-size:11px}.note-meta {color:#838091;font:11px var(--mono);margin-top:24px}
+.pdf-reader {height:100%;background:#464d48;padding:16px 24px;display:flex;flex-direction:column;align-items:center}.pdf-toolbar {height:32px;width:100%;display:flex;align-items:center;justify-content:space-between;color:#c6d3c8;font:12px var(--mono);margin-bottom:16px}.paper {width:100%;max-width:552px;min-height:780px;background:#f5f2e8;box-shadow:0 4px 16px #0003;padding:32px;color:#353c35;font:13px/1.75 Georgia,serif}.paper h1 {font-size:22px;line-height:1.3;text-align:center;margin:12px 0 16px}.paper .authors {font-size:12px;text-align:center;color:#77746a;margin-bottom:24px}.paper h2 {font-size:15px;margin:24px 0 12px}.paper p {text-align:justify;margin:0 0 12px}.paper-chart {height:124px;margin:16px 0;display:flex;align-items:flex-end;gap:24px;border-left:1px solid #979e91;border-bottom:1px solid #979e91;padding:0 24px}.paper-chart i {width:48px;background:#799480;height:var(--h)}.paper-caption {font-size:11px;font-style:italic;color:#797b70}
+.window.game-window .titlebar {display:none}.game {height:100%;background:radial-gradient(ellipse at 52% 55%,#26505b,transparent 43%),linear-gradient(#0c1522,#17303b 70%,#090f18);overflow:hidden;position:relative}.cave-back {position:absolute;inset:0;background:repeating-linear-gradient(100deg,transparent 0 140px,#0c1b2855 140px 180px,transparent 180px 260px);clip-path:polygon(0 0,100% 0,100% 100%,85% 80%,80% 48%,70% 42%,58% 20%,46% 45%,30% 32%,18% 65%,0 100%)}.cave-top {position:absolute;top:0;left:0;right:0;height:200px;background:#080f18;clip-path:polygon(0 0,100% 0,100% 25%,90% 18%,86% 63%,82% 24%,72% 36%,68% 78%,64% 26%,50% 42%,44% 100%,40% 35%,28% 53%,23% 22%,10% 62%,0 32%)}.ground {position:absolute;left:0;right:0;bottom:0;height:140px;background:linear-gradient(#192b31 0 12px,#0b151c 12px);border-top:4px solid #638382;clip-path:polygon(0 4%,20% 7%,38% 0,52% 7%,78% 2%,100% 8%,100% 100%,0 100%)}.pillar {position:absolute;bottom:132px;width:100px;background:linear-gradient(90deg,#132832,#294954,#10252d);border-radius:50px 50px 0 0;border-top:2px solid #496b70}.pillar.one {height:220px;left:20%}.pillar.two {height:140px;right:16%}.game-platform {position:absolute;left:50%;bottom:270px;width:240px;height:24px;border-radius:12px;background:#304e56;border-top:4px solid #668b89}.knight {position:absolute;left:44%;bottom:130px;width:64px;height:100px}.knight-head {position:absolute;top:0;left:8px;width:48px;height:44px;border-radius:18px 18px 20px 20px;background:#e5efe4;box-shadow:0 0 32px #b0d5d522}.horn {position:absolute;top:-28px;width:12px;height:40px;background:#e5efe4}.horn.left {left:2px;transform:rotate(-18deg);border-radius:10px 2px 0 0}.horn.right {right:2px;transform:rotate(18deg);border-radius:2px 10px 0 0}.eye {position:absolute;top:17px;width:8px;height:14px;border-radius:50%;background:#10202a}.eye.left {left:10px}.eye.right {right:10px}.cloak {position:absolute;top:38px;left:0;width:64px;height:62px;background:#697c91;clip-path:polygon(24% 0,75% 0,100% 100%,65% 80%,52% 100%,39% 84%,0 100%)}.game-hud {position:absolute;top:32px;left:32px;display:flex;gap:12px;align-items:center}.soul {width:52px;height:52px;border-radius:50%;border:3px solid #c2d3d1;background:radial-gradient(ellipse at 50% 75%,#e6efde 0 55%,#24323d 56%);box-shadow:0 0 24px #d8e5d633}.health {display:flex;gap:8px}.health svg {width:22px;height:22px;color:#dce8da;fill:#dce8da33}.geo {position:absolute;top:96px;left:40px;color:#c6d7d3;font:17px var(--mono)}.motes {position:absolute;inset:0}.mote {position:absolute;width:4px;height:4px;border-radius:50%;background:#aacccd80;box-shadow:0 0 12px #aacccd}
+@keyframes lens-in {from {opacity:0;transform:scale(.96)}to {opacity:1;transform:scale(1)}}
+@media (prefers-reduced-motion:reduce) {:root {--camera-time:0ms;--landing-time:0ms;--contrast-time:0ms}*,*::before,*::after {animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden"><defs>
+  <symbol id="i-firefox" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M5 8 4 3l5 3m10 1 1-4-5 3M5 12c1 6 11 8 13 2-4 3-8 1-8-2 0-2 3-4 6-3"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 5-6 7 6 7m8-14 6 7-6 7m-3-17-2 20"/></symbol>
+  <symbol id="i-kitty" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></symbol>
+  <symbol id="i-discord" viewBox="0 0 24 24"><path d="M6 5h12l3 12-5 3-2-3h-4l-2 3-5-3 3-12Z"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><path d="m7 7 3-1m4 0 3 1"/></symbol>
+  <symbol id="i-spotify" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M6 9c4-2 8-1 12 1M7 12c4-1 7-1 10 1m-9 2c3-1 5 0 8 1"/></symbol>
+  <symbol id="i-nautilus" viewBox="0 0 24 24"><path d="M3 7V5h6l2 2h10v13H3V7Z"/><path d="M3 10h18"/></symbol>
+  <symbol id="i-obsidian" viewBox="0 0 24 24"><path d="m12 2 8 7-3 11-7 2-6-8 8-12Z"/><path d="m12 2-2 12 7 6M4 14h6l10-5"/></symbol>
+  <symbol id="i-zathura" viewBox="0 0 24 24"><path d="M5 2h9l5 5v15H5V2Z"/><path d="M14 2v5h5M8 11h8m-8 4h8m-8 4h5"/></symbol>
+  <symbol id="i-steam" viewBox="0 0 24 24"><path d="M7 8h10c3 0 5 9 3 10-1 1-4-3-6-3h-4c-2 0-5 4-6 3-2-1 0-10 3-10Z"/><path d="M7 10v4m-2-2h4m7-1h.01m2 2h.01"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="m10 3-1 3-3 1-3 3v4l3 3 3 1 1 3h4l1-3 3-1 3-3v-4l-3-3-3-1-1-3h-4Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M5 17h14l-2-3V9a5 5 0 0 0-10 0v5l-2 3Zm5 3h4M3 7l2-2m14 0 2 2"/></symbol>
+  <symbol id="i-battery" viewBox="0 0 24 24"><rect x="2" y="7" width="18" height="10" rx="2"/><path d="M22 10v4M5 10h11v4H5Z"/></symbol>
+  <symbol id="i-windows" viewBox="0 0 24 24"><rect x="3" y="7" width="14" height="14" rx="2"/><path d="M7 3h14v14"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="m14 5-7 7 7 7M7 12h14"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V6a4 4 0 0 1 8 0v4"/></symbol>
+  <symbol id="i-audio" viewBox="0 0 24 24"><path d="m3 9 4 0 5-4v14l-5-4H3V9Zm13-1c3 2 3 6 0 8m3-11c5 4 5 10 0 14"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="m12 3 10 18H2L12 3Z"/><path d="M12 9v5m0 3h.01"/></symbol>
+  <symbol id="i-fullscreen" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 4 12 8-12 8V4Z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="m5 4 11 8L5 20V4Zm14 0v16"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v11h-7v-7h-4v7H3V10Z"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="2"/><path d="m3 18 6-6 4 4 4-6 4 5"/></symbol>
+  <symbol id="i-mask" viewBox="0 0 24 24"><path d="M5 7 3 2l5 3h8l5-3-2 5v8l-7 7-7-7V7Z"/><path d="M8 10v5m8-5v5"/></symbol>
+</defs></svg>
+<main id="viewport">
+  <div id="screen" role="application" aria-label="Workspace desktop" tabindex="0">
+    <div class="wallpaper"></div><div id="ambient"></div>
+    <div id="world"></div><div id="labels" hidden></div>
+    <div id="bar" aria-label="CenterBar">
+      <button id="bell" aria-label="Notifications"><svg><use href="#i-bell"/></svg></button>
+      <span class="divider"></span><div class="clock-group"><span class="clock">10:24</span><span>·</span><span class="date">Wednesday, 10/07</span></div>
+      <span class="divider"></span><button id="media" aria-label="Pause Nujabes"><span class="vinyl"></span></button>
+      <span class="divider"></span><span class="battery"><svg><use href="#i-battery"/></svg>86%</span>
+    </div>
+    <svg id="lens-line" hidden><path id="lens-path"/></svg>
+    <div id="lens-target" hidden></div>
+    <div id="lens" hidden><div id="lens-head"></div><div id="lens-viewport"><div id="lens-copy"></div></div></div>
+    <div id="search" hidden role="status"><svg><use href="#i-search"/></svg><span id="query"></span><span id="matches"></span></div>
+    <div id="toast" role="status" hidden></div>
+  </div>
+</main>
+<button id="hint" aria-label="Open design notes">Z — overview · ? — notes</button>
+<aside id="notes" hidden lang="ko" role="dialog" aria-label="Design notes" aria-modal="true">
+  <button id="notes-close" aria-label="Close notes"><svg><use href="#i-close"/></svg></button>
+  <h1>A-2 · 전체 조망과 국소 렌즈</h1>
+  <h2>한 줄 요약</h2>
+  <p>열 개의 실제 화면을 한 줄에 놓고, 찾는 창의 위치는 그대로 둔 채 포인터 주변만 실제 글자 크기로 읽는다.</p>
+  <h2>이 변형이 내린 설계 결정</h2>
+  <p><b>범위:</b> 1440×900 작업 화면 → 38% 이웃 → 9% 전체. 전체는 화면 폭 129.6px, 간격 12px로 열 개를 고정한다. 빈 6·8·10번도 동일한 실제 목적지다. 이웃에서만 가로 패닝하며 끝에서 순환하지 않는다.</p>
+  <p><b>정보 단계:</b> 실제 앱 내용은 모든 배율에서 보존한다. 번호·창 수·앱 기호는 축소하지 않는다. 현재 화면은 녹색 밑줄, 탐색 후보는 보라색 테두리, 검색 일치는 민트색 창 윤곽으로 구분한다. 전체에서는 렌즈만 100%로 내용을 읽게 한다. 같은 앱의 두 창도 개별 기호와 제목을 가진다.</p>
+  <p><b>착지:</b> 방향키·숫자는 후보만 고른다. Enter는 선택 창, 창 클릭은 그 창, 빈 화면 클릭은 해당 화면의 기존 포커스로 착지한다. Tab은 후보 화면 안의 창을 순환한다. 검색은 화면을 재배열하지 않으며 후보 창이 바뀌지 않는 한 포커스를 훔치지 않는다.</p>
+  <p>창 이동과 앱 실행은 A-2의 범위 밖이다. 이웃 단계의 드래그는 카메라만 움직인다. Shift+B는 선택 상태를 담은 G 인계 토스트만 표시한다. 작업 화면과 후보 상태는 하나의 데이터에서 파생된다.</p>
+  <h2>조작표</h2>
+  <table>
+    <tr><td>Z</td><td>작업 → 이웃 → 전체. 전체에서는 유지한다. 자동 반복은 무시한다. 검색 중의 z는 문자로 입력한다.</td></tr>
+    <tr><td>Alt + wheel</td><td>아래로 더 멀리, 위로 한 단계 가까이. 입력마다 220ms.</td></tr>
+    <tr><td>Ctrl + wheel</td><td>핀치 대용. 위·아래로 단계에 스냅한다.</td></tr>
+    <tr><td>← / → · 1–0</td><td>후보 화면 선택. 0은 10번. 검색 중에도 숫자는 화면 후보를 선택한다.</td></tr>
+    <tr><td>Tab / Shift+Tab</td><td>후보 화면의 창을 앞·뒤로 순환, 전체에서는 렌즈로 확인.</td></tr>
+    <tr><td>문자 · Backspace</td><td>하단 검색어 입력·삭제. 클래스·앱 이름·제목을 대소문자 구분 없이 검색. 공백으로 구분한 단어는 모두 일치해야 한다.</td></tr>
+    <tr><td>클릭 · Enter</td><td>창 또는 화면에 착지. 200ms. 검색 결과 기호도 해당 창에 착지.</td></tr>
+    <tr><td>포인터</td><td>전체의 화면·앱 기호를 가리키면 420×280 렌즈. 포인터 위치에 대응한 실제 영역을 100%로 표시.</td></tr>
+    <tr><td>가로 wheel · drag</td><td>이웃에서 화면을 패닝하고 가장 가까운 후보에 스냅. 세로 휠도 동일 탐색.</td></tr>
+    <tr><td>Esc</td><td>검색 지우기 → 전체에서 이웃 → 종료. 종료는 진입한 화면으로 복귀. 노트가 열려 있으면 노트만 닫기.</td></tr>
+    <tr><td>Shift+B · ?</td><td>G 인계 스텁 · 노트 열기/닫기. 이 노트가 열려 있는 동안 데스크톱 입력은 멈춘다.</td></tr>
+  </table>
+  <h2>이 목업으로 판단할 질문</h2>
+  <ul><li>전체 한 줄에서 7번 논문 창을 찾을 때, 검색과 렌즈가 반복 패닝보다 빠른가?</li><li>실제 공간에 붙인 작은 기호가 같은 브라우저·터미널 창을 정확히 구별하는가?</li><li>검색 일치, 현재 화면, 착지 후보를 한눈에 구분할 수 있는가?</li><li>렌즈가 가리키는 영역과 보이는 내용이 자연스럽게 연결되는가?</li></ul>
+  <h2>장점 3</h2>
+  <ul><li>전체 화면의 순서와 빈 목적지를 한 번에 파악한다.</li><li>검색해도 원래 위치가 유지되어 공간 기억을 보존한다.</li><li>국소 렌즈가 전역 카메라를 움직이지 않고 창 내용과 제목을 확인한다.</li></ul>
+  <h2>위험 3</h2>
+  <ul><li>9% 화면만으로는 창 내용을 판독할 수 없어 렌즈와 기호에 의존한다.</li><li>전체 화면 사이를 이동할 때 렌즈 내용이 급격히 바뀔 수 있다.</li><li>Z의 단계 진입과 검색 중 문자 입력을 구분해서 배워야 한다.</li></ul>
+  <h2>QML 구현 난이도와 이유</h2>
+  <p><b>높음.</b> 열 개 워크스페이스의 실제 창 텍스처와 타일 위치를 수집하고 카메라와 별도로 번호·기호를 고정해야 한다. 렌즈는 같은 텍스처의 국소 크롭을 재사용해야 하며, 축소 좌표에서 창 포커스 좌표로 역변환하는 로직이 필요하다. DOM 복제로 표현한 이 목업은 실제 Wayland 창 캡처의 권한·성능·컴포지터 연동을 검증하지 않는다.</p>
+  <p>모션은 단계 220ms, 착지 200ms, 검색 대비 80ms. 움직임 줄이기 설정에서는 즉시 전환한다. 공유 명세의 이전 1280×800·빈 화면 2개 조건 대신 이번 요청의 1440×900·빈 화면 3개 데이터를 적용했다.</p>
+</aside>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const icon = (name, cls = '') => `<svg class="${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const win = (id, app, title, kind = app) => ({id, app, title, kind});
+const workspaces = [
+  {id:1, windows:[win('repo','firefox','GitHub · quickshell','repo'),win('wiki','firefox','Hyprland Wiki','wiki')], focused:'repo'},
+  {id:2, windows:[win('editor','code','WorkspaceManager.qml'),win('shell','kitty','~/.config/quickshell','terminal'),win('btop','kitty','btop','btop')], focused:'editor'},
+  {id:3, windows:[win('chat','discord','#rice-showcase')], focused:'chat', urgent:true},
+  {id:4, windows:[win('music','spotify','Nujabes — Aruarian Dance')], focused:'music', audio:true},
+  {id:5, windows:[win('files','nautilus','Downloads')], focused:'files'},
+  {id:6, windows:[], focused:null},
+  {id:7, windows:[win('draft','obsidian','thesis draft'),win('paper','zathura','paper.pdf')], focused:'draft'},
+  {id:8, windows:[], focused:null},
+  {id:9, windows:[win('game','steam','Hollow Knight')], focused:'game', fullscreen:true},
+  {id:10, windows:[], focused:null}
+];
+const appNames = {code:'Code',firefox:'Firefox',kitty:'Kitty',discord:'Discord',spotify:'Spotify',nautilus:'Files',obsidian:'Obsidian',zathura:'PDF reader',steam:'Steam'};
+const state = {level:0,current:2,candidate:2,origin:2,selected:null,query:'',landing:false,pan:0,notes:false};
+const GEOMETRY = {width:1440,height:900,neighborScale:.38,fullScale:.09,neighborGap:24,fullGap:12,lensWidth:420,lensHeight:280,lensHeader:36};
+const nodes = new Map();
+let screenScale = 1, toastTimer, landingTimer, wheelTime = 0, drag = null, hover = null, lensSource = null, lastNoteFocus = null;
+const motion = matchMedia('(prefers-reduced-motion: reduce)');
+const duration = name => motion.matches ? 0 : parseFloat(getComputedStyle(document.documentElement).getPropertyValue(`--${name}-time`));
+function qmlLines() {
+  return [
+    '<span class="kw">import</span> <span class="type">QtQuick</span>',
+    '<span class="kw">import</span> <span class="type">Quickshell</span>',
+    '<span class="kw">import</span> <span class="type">Quickshell.Hyprland</span>',
+    '', '<span class="type">Scope</span> {',
+    '    <span class="prop">id</span>: workspaceManager',
+    '', '    <span class="comment">// One source for the current workspace.</span>',
+    '    <span class="kw">readonly property int</span> <span class="prop">currentId</span>:',
+    '        Hyprland.focusedMonitor?.activeWorkspace?.id ?? <span class="num">1</span>',
+    '', '    <span class="kw">property bool</span> <span class="prop">overviewOpen</span>: <span class="kw">false</span>',
+    '    <span class="kw">property int</span> <span class="prop">cameraLevel</span>: <span class="num">0</span>',
+    '    <span class="kw">property int</span> <span class="prop">candidateId</span>: currentId',
+    '', '    <span class="kw">function</span> <span class="type">selectWorkspace</span>(id) {',
+    '        <span class="kw">if</span> (id &lt; <span class="num">1</span> || id &gt; <span class="num">10</span>)',
+    '            <span class="kw">return</span>',
+    '        candidateId = id', '    }', '',
+    '    <span class="kw">function</span> <span class="type">land</span>() {',
+    '        Hyprland.dispatch(<span class="str">"workspace "</span> + candidateId)',
+    '        overviewOpen = <span class="kw">false</span>', '    }', '',
+    '    <span class="type">Connections</span> {',
+    '        <span class="prop">target</span>: Hyprland',
+    '        <span class="kw">function</span> <span class="type">onFocusedMonitorChanged</span>() {',
+    '            <span class="kw">if</span> (!overviewOpen)',
+    '                candidateId = currentId', '        }', '    }', '}'
+  ].map(line => `<div class="code-line"><span>${line || ' '}</span></div>`).join('');
+}
+function editor() {
+  const tree = [['nautilus','components',false],['code','CenterBar.qml',true],['code','ControlCenter.qml',true],['code','Tokens.qml',true],['code','WorkspaceManager.qml',true],['nautilus','services',false],['code','HyprlandService.qml',true],['nautilus','assets',false],['code','shell.qml',false],['zathura','DESIGN_PERSONA.md',false]];
+  return `<div class="editor"><div class="activity">${icon('nautilus')}${icon('search')}${icon('code')}${icon('settings')}</div><div class="file-tree"><div class="tree-label">EXPLORER</div><div class="tree-row">⌄ QUICKShell</div>${tree.map(([i,t,indent])=>`<div class="tree-row ${indent?'indent':''} ${t==='WorkspaceManager.qml'?'active':''}">${icon(i)}${t}</div>`).join('')}</div><div class="code-area"><div class="code-tab">${icon('code')}WorkspaceManager.qml ${icon('close')}</div><div class="breadcrumb">components / WorkspaceManager.qml / Scope</div><div class="code-lines">${qmlLines()}</div></div><div class="code-status"><span>main* &nbsp; 0 errors &nbsp; 0 warnings</span><span>Ln 14, Col 41 &nbsp; UTF-8 &nbsp; QML</span></div></div>`;
+}
+function terminal() {
+  return `<div class="terminal"><span class="prompt">❯</span> <span class="path">~/.config/quickshell</span>
+<span class="dim">on</span> <span class="kw">main</span> <span class="dim">[+2]</span>
+
+<span class="prompt">❯</span> git status --short
+ <span class="ok">M</span> components/WorkspaceManager.qml
+ <span class="ok">M</span> components/Tokens.qml
+
+<span class="prompt">❯</span> rg 'cameraLevel' components/
+<span class="path">WorkspaceManager.qml</span>
+<span class="num">13</span>:    property int cameraLevel: 0
+
+<span class="prompt">❯</span> qmllint components/WorkspaceManager.qml
+<span class="ok">No errors found.</span>
+
+<span class="prompt">❯</span> <span class="cursor"></span></div>`;
+}
+function btop() {
+  const meter = (label,fill,value)=>`<div class="meter-row"><span>${label}</span><div class="meter"><i style="--fill:${fill}%"></i></div><span>${value}</span></div>`;
+  return `<div class="btop"><div class="meter-box"><strong>cpu · AMD Ryzen</strong>${meter('CPU',27,'27%')}<div class="spark">${[20,26,16,30,50,35,22,38,17,24,28,62,40,34,26,38,50,22,32,18,28,43,30,18,26,36,28,20,16,30,42,24,16,30,22,18,26,34].map(h=>`<i style="--h:${h}%"></i>`).join('')}</div><span class="dim">4.12 GHz &nbsp; 48°C &nbsp; up 02:34:18</span></div><div class="meter-box"><strong>memory · 32 GiB</strong>${meter('used',34,'10.8G')}${meter('swap',2,'128M')}</div><div class="process-head"><span>PID</span><span>PROGRAM</span><span>CPU%</span><span>MEM%</span></div>${[['2184','code','8.4','4.1'],['1602','firefox','3.2','6.8'],['982','Hyprland','2.8','1.2'],['1208','quickshell','1.1','0.7'],['2260','kitty','0.4','0.2']].map(p=>`<div class="process">${p.map(v=>`<span>${v}</span>`).join('')}</div>`).join('')}</div>`;
+}
+function browser(kind) {
+  const repo = kind==='repo';
+  const content = repo ? `<div class="web-nav"><b>Repositories</b><span>Issues</span><span>Pull requests</span><span>Explore</span></div><div class="repo-title">quickshell / quickshell <span class="tag">Public</span></div><div class="repo-tabs"><b>Code</b><span>Issues &nbsp; 42</span><span>Pull requests</span><span>Discussions</span></div><div class="repo-grid"><div><div class="repo-files"><div class="repo-row"><b>main</b><span>128 commits</span></div>${[['components','Refine glass surfaces'],['services','Workspace state handling'],['assets','Update icon set'],['shell.qml','Bind the center bar'],['README.md','Document configuration']].map(r=>`<div class="repo-row"><span>${r[0]}</span><span>${r[1]}</span></div>`).join('')}</div><div class="readme"><h2>Quickshell</h2><p>A flexible toolkit for building desktop shells in QML.</p><p>Compose panels, popups and workspace tools with reactive properties. Keep state in one place and let the interface follow it.</p><div class="web-code">import Quickshell\nimport QtQuick\n\nShellRoot { /* your desktop, your rules */ }</div></div></div><div class="repo-aside"><h3>About</h3><p>Building a quiet, useful desktop.</p><span class="tag">qml</span><span class="tag">wayland</span><span class="tag">shell</span><h3>Languages</h3><div class="progress-track"><i></i></div><p>QML 92.4%<br>JavaScript 7.6%</p></div></div>` : `<div class="web-nav"><b>Hyprland Wiki</b><span>Getting started</span><span>Configuration</span></div><div class="wiki-page"><div class="wiki-sidebar">Configuration<br>Variables<br>Keywords<br><b>Dispatchers</b><br>Window Rules<br>Workspace Rules<br>Animations<br>Plugins</div><div class="wiki-copy"><h1>Dispatchers</h1><p>Dispatchers let you control windows and workspaces through key bindings.</p><h3>Workspace</h3><p>Switch to a workspace by its numeric identifier. Empty workspaces remain available as destinations.</p><div class="web-code">bind = SUPER, 1, workspace, 1\nbind = SUPER, 2, workspace, 2\nbind = SUPER SHIFT, 1, movetoworkspace, 1</div><h3>Focus and layout</h3><p>A tiled layout keeps windows in a predictable spatial relationship. Dwindle recursively splits the available area.</p><ul><li>Move focus between neighboring windows.</li><li>Keep the active window border visible.</li><li>Use gaps to distinguish adjacent surfaces.</li></ul><div class="web-code">general {\n    gaps_in = 4\n    gaps_out = 8\n    border_size = 2\n}</div></div></div>`;
+  return `<div class="browser"><div class="tabs"><div class="browser-tab">${icon('firefox')}${repo?'GitHub · quickshell':'Hyprland Wiki'} ${icon('close')}</div><div class="browser-tab inactive">${repo?'Workspace notes':'Configuration'}</div><span style="padding:8px">+</span></div><div class="url-row">${icon('arrow')}<div class="url">${icon('lock')}${repo?'github.com/quickshell/quickshell':'wiki.hypr.land/Configuring/Dispatchers'}</div>${icon('settings')}</div><div class="web-page">${content}</div></div>`;
+}
+function chat() {
+  const message=(initial,name,time,text,attachment='')=>`<div class="message"><div class="avatar">${initial}</div><div><b>${name}</b><time>${time}</time><p>${text}</p>${attachment}</div></div>`;
+  return `<div class="chat"><div class="servers"><div class="server active">r</div><div class="server">q</div><div class="server">w</div><div class="server">+</div></div><div class="channels"><strong>Desktop workshop</strong><div class="channel-category">TEXT CHANNELS</div><div class="channel"># general</div><div class="channel"># help</div><div class="channel active"># rice-showcase</div><div class="channel"># screenshots</div><div class="channel"># qml-dev</div><div class="channel-category">VOICE CHANNELS</div><div class="channel">Lounge</div></div><div class="messages"><div class="channel-header"># <b>rice-showcase</b><span style="font-size:12px;color:var(--faint)">A small place for your desktop.</span></div>${message('m','moss','10:02','Trying a warmer green palette today. Kept the active border thin.','<div class="chat-attachment"><div class="attachment-window">import QtQuick<br>PanelWindow {<br>&nbsp; color: "#20352a"<br>}</div><div class="attachment-window">~ desktop<br>12 windows<br>4 workspaces<br>all quiet.</div></div>')}${message('j','juniper','10:08','The tinted glass works well with that wallpaper. What are the gaps?')}${message('m','moss','10:10','8px between tiles, 2px borders. The bar stays centered.')}<div class="message"><div class="avatar">f</div><div><b>fern</b><time>10:23</time><p><span style="color:var(--tertiary);background:#d7a6ff15;padding:2px 4px;border-radius:4px">@you</span> Would love to see the workspace lens once it is ready.</p></div></div><div class="chat-input">Message #rice-showcase</div></div></div>`;
+}
+function music() {
+  return `<div class="music"><div class="music-sidebar"><strong>Library</strong>Home<br>Search<br>Liked songs<br><hr style="border:0;border-top:1px solid #ffffff12;margin:24px 0">Late night loops<br>Instrumentals<br>Modal Soul<br>Departure<br>Focus / quiet</div><div class="music-main"><div class="album-intro"><div class="album-art"></div><div class="album-info"><small>ALBUM</small><h1>Modal Soul</h1><p>Nujabes · 2005 · 14 songs</p></div></div><table class="tracks"><tr><th>#</th><th>Title</th><th>Artist</th><th>Time</th></tr>${[['1','Feather','Nujabes, Cise Starr','2:55'],['2','Ordinary Joe','Nujabes, Terry Callier','5:08'],['3','Reflection Eternal','Nujabes','4:17'],['4','Aruar ian Dance'.replace('Aruar ian','Aruarian'),'Nujabes','4:10'],['5','Luv(sic.) Part 3','Nujabes, Shing02','5:36'],['6','Music Is Mine','Nujabes','4:20']].map((r,i)=>`<tr class="${i===3?'playing':''}">${r.map((v,j)=>`<td>${i===3&&j===0?icon('audio'):v}</td>`).join('')}</tr>`).join('')}</table></div><div class="player"><div class="player-art"></div><div class="now-playing">Aruar ian Dance<br><small>Nujabes</small></div><div class="player-center"><div class="player-controls">${icon('arrow')}${icon('pause')}${icon('next')}</div><div class="player-progress"><span>1:46</span><div class="progress-track"><i></i></div><span>4:10</span></div></div>${icon('audio')}<div class="progress-track" style="flex:0 0 88px"><i style="width:68%"></i></div></div></div>`.replace('Aruar ian Dance','Aruarian Dance');
+}
+function files() {
+  const items=[['nautilus','wallpapers','12 items',''],['nautilus','references','8 items',''],['zathura','paper.pdf','2.4 MB','pdf'],['image','forest-dusk.png','4.8 MB','picture'],['zathura','meeting-notes.md','12 KB',''],['kitty','quickshell.tar.gz','8.2 MB',''],['image','palette.png','148 KB','picture'],['zathura','reading-list.txt','4 KB',''],['nautilus','fonts','6 items',''],['code','workspace-lens.qml','18 KB','']];
+  return `<div class="files"><div class="files-sidebar">${[['home','Home'],['download','Downloads'],['zathura','Documents'],['image','Pictures'],['spotify','Music'],['nautilus','Projects']].map(([i,t])=>`<div class="files-side-row ${t==='Downloads'?'active':''}">${icon(i)}${t}</div>`).join('')}<div style="margin:24px 12px;color:var(--faint);font-size:11px">OTHER LOCATIONS</div><div class="files-side-row">${icon('nautilus')}Computer</div></div><div class="files-main"><div class="files-toolbar">${icon('arrow')}Home <span>/</span><b>Downloads</b><span style="margin-left:auto">${icon('search')}</span></div><div class="file-grid">${items.map(([i,name,size,cls])=>`<div class="file-item"><div class="file-art ${cls}">${cls==='picture'?'':icon(i)}</div>${name}<div class="file-detail">${size}</div></div>`).join('')}</div></div></div>`;
+}
+function notesApp() {
+  return `<div class="notes-app"><div class="notes-sidebar"><strong>Research vault</strong><div class="note-link">⌄ thesis</div><div class="note-link active">thesis draft</div><div class="note-link">literature review</div><div class="note-link">study protocol</div><div class="note-link">references</div><div class="note-link" style="margin-top:24px">⌄ daily notes</div><div class="note-link">2026-10-07</div></div><article class="markdown"><div class="md-mark">thesis / thesis draft.md</div><h1>Spatial memory in desktop interfaces</h1><p><span class="md-mark">#</span> thesis <span class="md-mark">#</span> interaction-design</p><h2><span class="md-mark">##</span> Research question</h2><p>Can preserving window positions during search reduce the cost of switching between workspaces?</p><blockquote>Recognizing a place may be easier than remembering the name of a window.</blockquote><h2><span class="md-mark">##</span> Method</h2><p>Compare a spatial overview with a list of window titles. Keep the same tasks, window set, and starting workspace.</p><div class="task"><span class="checkbox checked">✓</span> Define switching tasks</div><div class="task"><span class="checkbox checked">✓</span> Prepare prototype variants</div><div class="task"><span class="checkbox"></span> Pilot study with six participants</div><h2><span class="md-mark">##</span> Measures</h2><p>Task time, wrong-window landings, camera movements, and perceived orientation.</p><p><span style="color:var(--tertiary)">[[literature review]]</span> · <span style="color:var(--tertiary)">[[study protocol]]</span></p><div class="note-meta">Updated 10:12 · 324 words</div></article></div>`;
+}
+function pdf() {
+  return `<div class="pdf-reader"><div class="pdf-toolbar"><span>paper.pdf</span><span>1 / 12 &nbsp; 100%</span>${icon('search')}</div><article class="paper"><h1>Spatial cues for navigating<br>multiple workspaces</h1><div class="authors">A. Linden · M. Reed<br>Human–Computer Interaction Research</div><h2>Abstract</h2><p>Desktop interfaces distribute work across windows and virtual spaces. This study examines how stable spatial cues support recognition when users return to a task after an interruption.</p><p>We compare persistent window positions with a compact textual index. The results suggest that orientation and local inspection should be evaluated as separate costs.</p><h2>1. Introduction</h2><p>Window titles provide semantic information, while placement provides a visual reference. Neither alone describes the whole switching task. A user must first identify a destination, then confirm the intended window.</p><p>A local inspection surface can preserve the global arrangement while exposing enough detail to distinguish similar windows.</p><div class="paper-chart"><i style="--h:72%"></i><i style="--h:48%"></i><i style="--h:60%"></i><i style="--h:34%"></i></div><div class="paper-caption">Figure 1. Illustrative task times across navigation conditions.</div><h2>2. Study design</h2><p>Participants completed a series of window finding tasks using identical desktop content. Workspace order remained fixed throughout each condition.</p></article></div>`;
+}
+function game() {
+  return `<div class="game"><div class="cave-back"></div><div class="cave-top"></div><div class="pillar one"></div><div class="pillar two"></div><div class="game-platform"></div><div class="motes">${[[12,40],[28,52],[36,30],[62,64],[74,38],[84,70],[58,26],[18,72],[67,48],[47,68],[92,35],[32,65]].map(([x,y])=>`<i class="mote" style="left:${x}%;top:${y}%"></i>`).join('')}</div><div class="ground"></div><div class="knight"><div class="cloak"></div><div class="knight-head"><i class="horn left"></i><i class="horn right"></i><i class="eye left"></i><i class="eye right"></i></div></div><div class="game-hud"><div class="soul"></div><div class="health">${icon('mask').repeat(5)}</div></div><div class="geo">◇ 1,248</div></div>`;
+}
+const renderers = {code:editor,terminal,btop,repo:()=>browser('repo'),wiki:()=>browser('wiki'),discord:chat,spotify:music,nautilus:files,obsidian:notesApp,zathura:pdf,steam:game};
+function layout(ws) {
+  if (ws.fullscreen) return [{x:0,y:0,w:1440,h:900}];
+  // Dwindle: first vertical split, then the right half splits horizontally.
+  if (ws.windows.length===1) return [{x:8,y:64,w:1424,h:828}];
+  if (ws.windows.length===2) return [{x:8,y:64,w:708,h:828},{x:724,y:64,w:708,h:828}];
+  if (ws.windows.length===3) return [{x:8,y:64,w:852,h:828},{x:868,y:64,w:564,h:410},{x:868,y:482,w:564,h:410}];
+  return [];
+}
+function build() {
+  for (const ws of workspaces) {
+    const el=document.createElement('section');el.className='workspace';el.dataset.ws=ws.id;el.setAttribute('aria-label',`Workspace ${ws.id}`);
+    const rects=layout(ws);
+    el.innerHTML=`<div class="desktop"><div class="wallpaper"></div>${ws.windows.map((w,i)=>{const r=rects[i];return `<div class="window ${ws.focused===w.id?'focused':''} ${w.kind==='steam'?'game-window':''}" data-window="${w.id}" style="left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px"><div class="titlebar">${icon(w.app)}<span class="window-name">${esc(w.title)}</span><span class="window-controls">${icon('minus')}${icon('windows')}${icon('close')}</span></div><div class="app-body">${renderers[w.kind]()}</div></div>`}).join('')}</div>`;
+    const label=document.createElement('div');label.className='workspace-label';label.dataset.ws=ws.id;
+    label.innerHTML=`<div class="label-head"><button class="ws-number" data-number="${ws.id}" aria-label="Select workspace ${ws.id}">${ws.id}</button><span class="window-count">${icon('windows')}${ws.windows.length}</span>${ws.urgent?icon('alert','status-icon urgent'):ws.audio?icon('audio','status-icon audio'):ws.fullscreen?icon('fullscreen','status-icon'):''}</div><div class="app-glyphs">${ws.windows.map(w=>`<button class="app-glyph" data-glyph="${w.id}" title="${esc(appNames[w.app]+' — '+w.title)}" aria-label="Focus ${esc(w.title)}">${icon(w.app)}</button>`).join('')}</div>`;
+    $('world').append(el);$('labels').append(label);nodes.set(ws.id,{el,label,rects});
+  }
+  resize();paint();
+}
+function resize() {
+  screenScale=Math.max(.05,Math.min((innerWidth-32)/1440,(innerHeight-64)/900));
+  $('screen').style.transform=`scale(${screenScale})`;
+}
+function position(id,level=state.level) {
+  const {width:w,height:h,neighborScale:ns,fullScale:fs,neighborGap:ng,fullGap:fg}=GEOMETRY;
+  if(level===0) return {x:(id-state.current)*(w+ng),y:0,scale:1};
+  if(level===1) return {x:w/2-w*ns/2+(id-state.candidate)*(w*ns+ng)+state.pan,y:h/2-h*ns/2,scale:ns};
+  const total=10*w*fs+9*fg;
+  return {x:(w-total)/2+(id-1)*(w*fs+fg),y:h/2-h*fs/2,scale:fs};
+}
+function matches(w) {
+  const hay=`${w.app} ${appNames[w.app]} ${w.title}`.toLowerCase();
+  return state.query.toLowerCase().trim().split(/\s+/).every(token=>hay.includes(token));
+}
+function paint(duration) {
+  const screen=$('screen');screen.classList.toggle('overview',state.level>0);screen.classList.toggle('full',state.level===2);
+  screen.setAttribute('aria-label',state.level===0?`Workspace ${state.current} desktop`:`Workspace overview, ${state.level===1?'neighbors':'full view'}, candidate ${state.candidate}`);
+  $('labels').hidden=state.level===0;$('search').hidden=!state.query || state.level===0;
+  $('query').textContent=state.query;
+  let count=0;
+  for(const ws of workspaces) {
+    const {el,label}=nodes.get(ws.id),p=position(ws.id);
+    const visible=state.level>0||ws.id===state.current;
+    el.classList.toggle('visible',visible);el.setAttribute('aria-hidden',String(!visible));
+    el.classList.toggle('current',ws.id===state.current);el.classList.toggle('candidate',state.level>0&&ws.id===state.candidate);
+    const ms=duration===undefined?windowDuration():duration;
+    el.style.transitionDuration=`${ms}ms`;label.style.transitionDuration=`${ms}ms`;
+    el.style.transform=`translate(${p.x}px,${p.y}px) scale(${p.scale})`;
+    label.classList.toggle('current',ws.id===state.current);label.classList.toggle('candidate',ws.id===state.candidate);
+    label.style.transform=`translate(${p.x+1440*p.scale/2-65}px,${p.y+900*p.scale+12}px)`;
+    for(const w of ws.windows) {
+      const matching=!!state.query&&matches(w);if(matching)count++;
+      const windowEl=el.querySelector(`[data-window="${w.id}"]`),glyph=label.querySelector(`[data-glyph="${w.id}"]`);
+      for(const item of [windowEl,glyph]) {
+        item.classList.toggle('selected',state.level>0&&state.selected===w.id&&ws.id===state.candidate);
+        item.classList.toggle('match',matching);item.classList.toggle('nonmatch',!!state.query&&!matching);
+      }
+      windowEl.classList.toggle('focused',ws.focused===w.id);
+    }
+  }
+  $('matches').textContent=count?`${count} match${count===1?'':'es'}`:'No matches';
+  if(state.level!==2) hideLens();
+  else if(!hover && state.selected) showSelectedLens();
+}
+function windowDuration() {return duration(state.landing?'landing':'camera');}
+function setLevel(level) {
+  if(state.landing)return;
+  level=Math.max(0,Math.min(2,level));
+  if(state.level===0&&level>0){state.origin=state.current;state.candidate=state.current;state.selected=null;state.query='';}
+  if(level===0) {state.current=state.origin;state.candidate=state.current;state.selected=null;state.query='';}
+  state.level=level;state.pan=0;hover=null;hideLens();paint(duration('camera'));
+}
+function candidate(id,selected=null) {
+  if(state.landing)return;
+  state.candidate=Math.max(1,Math.min(10,id));state.selected=selected;state.pan=0;hover=null;hideLens();paint();
+}
+function cycleWindow(direction=1) {
+  const ws=workspaces[state.candidate-1];if(!ws.windows.length){state.selected=null;hideLens();paint();return;}
+  const index=ws.windows.findIndex(w=>w.id===state.selected);
+  const next=index===-1?(direction===1?0:ws.windows.length-1):(index+direction+ws.windows.length)%ws.windows.length;
+  state.selected=ws.windows[next].id;hover=null;paint();if(state.level===2)showSelectedLens();
+}
+function land(id=state.candidate,selected=state.selected) {
+  if(state.landing)return;
+  const ws=workspaces[id-1];
+  if(selected&&ws.windows.some(w=>w.id===selected))ws.focused=selected;
+  state.current=id;state.candidate=id;state.query='';state.selected=null;state.pan=0;hover=null;state.level=0;state.landing=true;
+  hideLens();paint(duration('landing'));
+  const {el}=nodes.get(id);el.style.zIndex='3';
+  clearTimeout(landingTimer);landingTimer=setTimeout(()=>{state.landing=false;el.style.zIndex='';paint(duration('camera'));},duration('landing'));
+}
+function search(text) {
+  state.query=text.slice(0,100);hover=null;hideLens();
+  // Select a matching window in the candidate, without moving any workspace.
+  const ws=workspaces[state.candidate-1];
+  if(state.query&&(!state.selected||!matches(ws.windows.find(w=>w.id===state.selected)||{app:'',title:''}))) {
+    state.selected=ws.windows.find(matches)?.id||null;
+  }
+  if(!state.query)state.selected=null;
+  paint();
+}
+function hideLens() {$('lens').hidden=true;$('lens-target').hidden=true;$('lens-line').hidden=true;lensSource=null;}
+function showLens(ws,x,y,anchorX,anchorY) {
+  if(state.level!==2||state.landing)return;
+  const {el,rects}=nodes.get(ws.id);
+  const index=rects.findIndex(r=>x>=r.x&&x<=r.x+r.w&&y>=r.y&&y<=r.y+r.h);
+  const w=ws.windows[index];
+  if(lensSource!==ws.id) {
+    $('lens-copy').innerHTML=el.querySelector('.desktop').innerHTML;
+    lensSource=ws.id;
+  }
+  const left=Math.max(16,Math.min(1440-420-16,anchorX-210)),top=anchorY>=400?anchorY-280-32:anchorY+32;
+  $('lens').style.left=`${left}px`;$('lens').style.top=`${Math.max(64,Math.min(900-280-16,top))}px`;
+  const cx=Math.max(0,Math.min(1440-420,x-210)),cy=Math.max(0,Math.min(900-244,y-122));
+  $('lens-copy').style.transform=`translate(${-cx}px,${-cy}px)`;
+  $('lens-head').innerHTML=`${icon(w?w.app:'windows')}<span class="lens-title">${esc(w?w.title:'Empty workspace')}</span><span class="lens-number">${ws.id}</span>`;
+  $('lens-target').style.left=`${anchorX-6}px`;$('lens-target').style.top=`${anchorY-6}px`;
+  const lensTop=parseFloat($('lens').style.top),edgeY=anchorY>=400?lensTop+280:lensTop;
+  $('lens-path').setAttribute('d',`M ${anchorX} ${anchorY} L ${Math.max(left+16,Math.min(left+404,anchorX))} ${edgeY}`);
+  $('lens').hidden=false;$('lens-target').hidden=false;$('lens-line').hidden=false;
+}
+function showSelectedLens() {
+  const ws=workspaces[state.candidate-1],index=ws.windows.findIndex(w=>w.id===state.selected);
+  if(index<0){hideLens();return;}
+  const r=nodes.get(ws.id).rects[index],p=position(ws.id),x=r.x+r.w/2,y=r.y+r.h/2;
+  showLens(ws,x,y,p.x+x*p.scale,p.y+y*p.scale);
+}
+function point(event) {const r=$('screen').getBoundingClientRect();return {x:(event.clientX-r.left)/screenScale,y:(event.clientY-r.top)/screenScale};}
+function showToast(text) {$('toast').textContent=text;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{$('toast').hidden=true;},2000);}
+function toggleNotes(open=!state.notes) {
+  state.notes=open;$('notes').hidden=!open;
+  $('screen').inert=open;
+  if(open){lastNoteFocus=document.activeElement;hideLens();$('notes-close').focus();}
+  else {(lastNoteFocus&&lastNoteFocus.isConnected?lastNoteFocus:$('screen')).focus({preventScroll:true});}
+}
+document.addEventListener('keydown',event=>{
+  if(event.key==='?'){event.preventDefault();toggleNotes();return;}
+  if(state.notes){
+    if(event.key==='Escape'){event.preventDefault();toggleNotes(false);}
+    else if(event.key==='Tab'){event.preventDefault();$('notes-close').focus();}
+    return;
+  }
+  if(event.target.matches('input,textarea,[contenteditable="true"]'))return;
+  if(state.landing)return;
+  if(event.key==='Escape') {
+    event.preventDefault();if(state.query)search('');else if(state.level>0)setLevel(state.level-1);return;
+  }
+  if(event.ctrlKey||event.metaKey||event.altKey)return;
+  if(event.key.toLowerCase()==='z'&&!state.query) {
+    event.preventDefault();if(!event.repeat)setLevel(Math.min(2,state.level+1));return;
+  }
+  if(event.key.toLowerCase()==='b'&&!state.query&&(event.shiftKey||!state.level)) {
+    event.preventDefault();showToast(`G handoff · workspace ${state.level?state.candidate:state.current}${state.selected?' · '+workspaces[state.candidate-1].windows.find(w=>w.id===state.selected).title:''}`);return;
+  }
+  if(!state.level)return;
+  if(event.key==='ArrowLeft'||event.key==='ArrowRight') {event.preventDefault();candidate(state.candidate+(event.key==='ArrowRight'?1:-1));}
+  else if(/^[0-9]$/.test(event.key)){event.preventDefault();candidate(event.key==='0'?10:Number(event.key));}
+  else if(event.key==='Tab'){event.preventDefault();cycleWindow(event.shiftKey?-1:1);}
+  else if(event.key==='Enter'){event.preventDefault();land();}
+  else if(event.key==='Backspace'){event.preventDefault();search(state.query.slice(0,-1));}
+  else if(event.key.length===1){event.preventDefault();search(state.query+event.key);}
+});
+$('world').addEventListener('pointerdown',event=>{
+  if(state.notes||state.landing||event.button!==0)return;
+  const p=point(event),wsEl=event.target.closest('.workspace'),windowEl=event.target.closest('.window');
+  drag={startX:p.x,startY:p.y,lastX:p.x,moved:false,ws:wsEl?Number(wsEl.dataset.ws):null,window:windowEl?.dataset.window||null,pointerId:event.pointerId};
+  $('world').setPointerCapture(event.pointerId);
+});
+$('world').addEventListener('pointermove',event=>{
+  if(state.notes||state.landing)return;
+  const p=point(event);
+  if(drag) {
+    if(Math.hypot(p.x-drag.startX,p.y-drag.startY)>8)drag.moved=true;
+    if(state.level===1&&drag.moved) {
+      const step=1440*.38+24,min=(state.candidate-10)*step,max=(state.candidate-1)*step;
+      state.pan=Math.max(min,Math.min(max,p.x-drag.startX));paint(0);
+    }
+    drag.lastX=p.x;return;
+  }
+  if(state.level!==2)return;
+  const wsEl=event.target.closest('.workspace');
+  if(!wsEl){if(hover){hover=null;hideLens();if(state.selected)showSelectedLens();}return;}
+  const ws=workspaces[Number(wsEl.dataset.ws)-1],pos=position(ws.id);
+  hover=ws.id;showLens(ws,(p.x-pos.x)/pos.scale,(p.y-pos.y)/pos.scale,p.x,p.y);
+});
+$('world').addEventListener('pointerup',event=>{
+  if(!drag||event.pointerId!==drag.pointerId)return;
+  const d=drag;drag=null;
+  if($('world').hasPointerCapture(event.pointerId))$('world').releasePointerCapture(event.pointerId);
+  if(d.moved) {
+    if(state.level===1){const step=1440*.38+24;candidate(state.candidate-Math.round(state.pan/step));}
+    return;
+  }
+  if(!d.ws)return;
+  if(state.level>0)land(d.ws,d.window);
+  else if(d.window){workspaces[state.current-1].focused=d.window;paint();}
+});
+$('world').addEventListener('pointercancel',()=>{drag=null;state.pan=0;paint();});
+$('world').addEventListener('pointerleave',()=>{if(!drag){hover=null;hideLens();if(state.level===2&&state.selected)showSelectedLens();}});
+$('labels').addEventListener('click',event=>{
+  if(state.notes||state.landing)return;
+  const label=event.target.closest('.workspace-label');if(!label)return;
+  const id=Number(label.dataset.ws),glyph=event.target.closest('[data-glyph]');
+  if(glyph)land(id,glyph.dataset.glyph);else candidate(id);
+});
+$('labels').addEventListener('pointermove',event=>{
+  if(state.level!==2||state.notes)return;
+  const label=event.target.closest('.workspace-label');if(!label)return;
+  const ws=workspaces[Number(label.dataset.ws)-1],glyph=event.target.closest('[data-glyph]'),p=position(ws.id);
+  const index=glyph?ws.windows.findIndex(w=>w.id===glyph.dataset.glyph):-1,r=nodes.get(ws.id).rects[index];
+  const x=r?r.x+r.w/2:720,y=r?r.y+r.h/2:450;hover=ws.id;
+  showLens(ws,x,y,p.x+x*p.scale,p.y+y*p.scale);
+});
+$('labels').addEventListener('pointerleave',()=>{hover=null;hideLens();if(state.selected)showSelectedLens();});
+$('screen').addEventListener('wheel',event=>{
+  if(state.notes||state.landing)return;
+  if(!event.altKey&&!event.ctrlKey&&!state.level)return;
+  event.preventDefault();
+  const delta=Math.abs(event.deltaX)>Math.abs(event.deltaY)?event.deltaX:event.deltaY;
+  if(Math.abs(delta)<2)return;
+  const now=performance.now();if(now-wheelTime<duration('camera'))return;wheelTime=now;
+  if(event.altKey||event.ctrlKey)setLevel(state.level+(delta>0?1:-1));
+  else if(state.level===1)candidate(state.candidate+(delta>0?1:-1));
+},{passive:false});
+$('hint').addEventListener('click',()=>toggleNotes());$('notes-close').addEventListener('click',()=>toggleNotes(false));
+$('bell').addEventListener('click',()=>showToast('fern · Mentioned you in #rice-showcase'));
+$('media').addEventListener('click',()=>{
+  const ws=workspaces[3];ws.audio=!ws.audio;$('media').setAttribute('aria-label',`${ws.audio?'Pause':'Play'} Nujabes`);
+  $('media').style.opacity=ws.audio?'1':'.4';
+  const status=nodes.get(4).label.querySelector('.audio');status.hidden=!ws.audio;
+  nodes.get(4).el.querySelector('.player-controls').innerHTML=icon('arrow')+icon(ws.audio?'pause':'play')+icon('next');
+  showToast(`${ws.audio?'Playing':'Paused'} · Nujabes — Aruarian Dance`);lensSource=null;
+});
+window.addEventListener('resize',resize);
+build();$('screen').focus({preventScroll:true});
+</script>
+</body>
+</html>

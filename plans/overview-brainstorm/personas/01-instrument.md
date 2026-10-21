@@ -1,0 +1,1 @@
+Persona: 'The Instrument Maker' — this shell's own house designer (see DESIGN_PERSONA.md). Dense, measured, material metaphors that express state (LP vinyl, night-light tile). Hates self-contradiction and decoration without meaning.

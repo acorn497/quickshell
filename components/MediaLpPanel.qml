@@ -13,20 +13,21 @@ Item {
     property color cardColor
     property string textFamily
     property string playerTargetMode: ""
-    // Opt-in: the lock screen's copy of this panel leaves it false, since
-    // lyrics on a pre-auth screen wasn't asked for. Only the control center
-    // turns it on.
+    // Opt-in for the control center and lock screen; the lyric bar uses
+    // space within the existing panel height.
     property bool lyricsEnabled: false
 
     signal playerTargetToggled
 
     readonly property bool hasTrack: !!player && !!player.trackTitle
+    // Privacy mode keeps the transport and stops naming the track.
+    readonly property bool concealed: PrivacyModeService.enabled
     // Reuses the position-refresh timer already below (LyricsService.
     // currentIndex reads player.position directly, so whatever keeps that
     // fresh keeps this fresh too - no second timer needed). Checked against
     // LyricsService.player, not just hasTrack, so a lyric fetched for a
     // *different* app's track never shows under this app's art.
-    readonly property bool showLyricLine: lyricsEnabled && hasTrack && LyricsService.status === "synced" && LyricsService.player === player && LyricsService.currentIndex >= 0
+    readonly property bool showLyricLine: lyricsEnabled && hasTrack && !concealed && LyricsService.status === "synced" && LyricsService.player === player && LyricsService.currentIndex >= 0
     readonly property string currentLyricText: {
         if (!showLyricLine)
             return "";
@@ -123,7 +124,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     width: implicitWidth
                     height: implicitHeight
-                    artUrl: mediaPanel.hasTrack ? mediaPanel.player.trackArtUrl : ""
+                    artUrl: mediaPanel.hasTrack && !mediaPanel.concealed ? mediaPanel.player.trackArtUrl : ""
                     hasTrack: mediaPanel.hasTrack
                     playing: mediaPanel.isPlaying
                     active: mediaPanel.active
@@ -161,7 +162,7 @@ Item {
                         width: parent.width
                         spacing: Tokens.space0
 
-                        MarqueeText {
+                        MediaMarquee {
                             width: parent.width
                             // recordSleeve.active keeps the vinyl slid half
                             // out of its sleeve the whole time this panel is
@@ -174,16 +175,17 @@ Item {
                             // that slides to reveal the rest reads better -
                             // truncation loses the ending permanently, a
                             // marquee only costs a few seconds.
-                            text: mediaPanel.hasTrack ? mediaPanel.player.trackTitle : "Your next record"
+                            text: !mediaPanel.hasTrack ? "Your next record" : mediaPanel.concealed ? "Now playing" : mediaPanel.player.trackTitle
                             textColor: mediaPanel.textColor
                             fontFamily: mediaPanel.textFamily
                             fontPixelSize: Tokens.textBody
                             fontWeight: Tokens.weightTitle
                         }
 
-                        MarqueeText {
+                        MediaMarquee {
                             width: parent.width
-                            text: mediaPanel.hasTrack ? (mediaPanel.player.trackArtist || mediaPanel.player.trackAlbum || "") : "Start playing a track"
+                            text: !mediaPanel.hasTrack ? "Start playing a track" : mediaPanel.concealed ? "Hidden by Privacy Mode"
+                : (mediaPanel.player.trackArtist || mediaPanel.player.trackAlbum || "")
                             visible: text.length > 0
                             textColor: mediaPanel.mutedTextColor
                             fontFamily: mediaPanel.textFamily
@@ -198,21 +200,27 @@ Item {
                         anchors.horizontalCenter: parent.horizontalCenter
                         spacing: Tokens.space2
 
-                        TransportButton {
+                        MediaTransportButton {
+                            textColor: mediaPanel.textColor
+                            primaryIconColor: mediaPanel.primaryIconColor
                             anchors.verticalCenter: parent.verticalCenter
                             iconName: "skip-back"
                             enabled: mediaPanel.hasTrack && mediaPanel.player.canGoPrevious
                             onActivated: mediaPanel.player.previous()
                         }
 
-                        TransportButton {
+                        MediaTransportButton {
+                            textColor: mediaPanel.textColor
+                            primaryIconColor: mediaPanel.primaryIconColor
                             primary: true
                             iconName: mediaPanel.isPlaying ? "pause" : "play"
                             enabled: mediaPanel.hasTrack && mediaPanel.player.canTogglePlaying
                             onActivated: mediaPanel.player.togglePlaying()
                         }
 
-                        TransportButton {
+                        MediaTransportButton {
+                            textColor: mediaPanel.textColor
+                            primaryIconColor: mediaPanel.primaryIconColor
                             anchors.verticalCenter: parent.verticalCenter
                             iconName: "skip-forward"
                             enabled: mediaPanel.hasTrack && mediaPanel.player.canGoNext
@@ -340,206 +348,17 @@ Item {
                 anchors.bottom: parent.bottom
                 height: body.lyricsBarHeight
 
-                Column {
-                    id: lyricsBarColumn
-
+                MediaLyricPair {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: Tokens.space0
-                    // Never bound - only ever touched by lyricsSwapAnim
-                    // below, same reasoning as elsewhere in this file (card
-                    // shake): a binding and an animation fighting over the
-                    // same property means the animation's first write
-                    // permanently severs the binding. "Hidden" is handled by
-                    // each Text's own `visible: text.length > 0`, not by
-                    // this opacity.
-                    opacity: 1
-
-                    // What *should* be showing right now, vs. what the Texts
-                    // below actually display. A `Behavior on text` looked
-                    // like the obvious tool for this fade, but a Behavior
-                    // only gets to react *after* the property it watches has
-                    // already changed - it can decorate the change with an
-                    // animation, it can't delay it. That showed up as text
-                    // swapping instantly with the fade playing after the
-                    // fact, backwards from the intended crossfade. Routing
-                    // the actual Text.text writes through
-                    // lyricsSwapAnim's ScriptAction instead means the old
-                    // line stays on screen, fully opaque, until the fade-out
-                    // finishes - only then does the content change, right as
-                    // it's invisible.
-                    readonly property string pendingText: mediaPanel.showLyricLine ? mediaPanel.currentLyricText : ""
-                    readonly property string pendingTranslation: mediaPanel.currentLyricTranslation
-
-                    Component.onCompleted: {
-                        lyricsBarText.text = pendingText;
-                        lyricsBarTranslation.text = pendingTranslation;
-                    }
-
-                    onPendingTextChanged: lyricsSwapAnim.restart()
-
-                    // ~130ms round trip: quick enough that it reads as a
-                    // line *changing* rather than a new element entering.
-                    // Both lines swap together, keyed off the original
-                    // line's own change since that's the one guaranteed to
-                    // change every time the highlighted line does (unlike
-                    // the translation, which is often empty).
-                    SequentialAnimation {
-                        id: lyricsSwapAnim
-
-                        NumberAnimation { target: lyricsBarColumn; property: "opacity"; to: 0; duration: 65; easing.type: Tokens.easeStandard }
-                        ScriptAction {
-                            script: {
-                                lyricsBarText.text = lyricsBarColumn.pendingText;
-                                lyricsBarTranslation.text = lyricsBarColumn.pendingTranslation;
-                            }
-                        }
-                        NumberAnimation { target: lyricsBarColumn; property: "opacity"; to: 1; duration: 65; easing.type: Tokens.easeStandard }
-                    }
-
-                    Text {
-                        id: lyricsBarText
-
-                        width: parent.width
-                        visible: text.length > 0
-                        textFormat: Text.PlainText
-                        color: mediaPanel.textColor
-                        font.family: mediaPanel.textFamily
-                        font.weight: Tokens.weightBody
-                        font.pixelSize: Tokens.textCaption
-                        horizontalAlignment: Text.AlignLeft
-                        wrapMode: Text.NoWrap
-                        elide: Text.ElideRight
-                    }
-
-                    // lrclib community translations (see
-                    // LyricsService.parseLrc's '^' split) render as a second,
-                    // muted line under the original instead of a raw '^' in
-                    // the middle of the sentence.
-                    Text {
-                        id: lyricsBarTranslation
-
-                        width: parent.width
-                        visible: text.length > 0
-                        textFormat: Text.PlainText
-                        color: mediaPanel.mutedTextColor
-                        font.family: mediaPanel.textFamily
-                        font.weight: Tokens.weightBody
-                        font.pixelSize: Tokens.textCaption
-                        font.italic: true
-                        horizontalAlignment: Text.AlignLeft
-                        wrapMode: Text.NoWrap
-                        elide: Text.ElideRight
-                    }
+                    pendingText: mediaPanel.showLyricLine ? mediaPanel.currentLyricText : ""
+                    pendingTranslation: mediaPanel.currentLyricTranslation
+                    textColor: mediaPanel.textColor
+                    mutedTextColor: mediaPanel.mutedTextColor
+                    textFamily: mediaPanel.textFamily
                 }
             }
-        }
-    }
-
-    // Single line, no elide - when the text is too wide to fit, it slides
-    // left to reveal the tail, holds, slides back to reveal the start,
-    // holds, and repeats. Centered and static when it already fits, so
-    // short titles/artists don't pay for any of this machinery.
-    component MarqueeText: Item {
-        id: marquee
-
-        property string text: ""
-        property color textColor
-        property string fontFamily
-        property int fontPixelSize: Tokens.textBody
-        property int fontWeight: Tokens.weightBody
-
-        readonly property real scrollDistance: Math.max(0, label.implicitWidth - width)
-        readonly property bool overflowing: scrollDistance > 0
-
-        clip: true
-        implicitHeight: label.implicitHeight
-
-        Text {
-            id: label
-
-            x: 0
-            text: marquee.text
-            textFormat: Text.PlainText
-            color: marquee.textColor
-            font.family: marquee.fontFamily
-            font.pixelSize: marquee.fontPixelSize
-            font.weight: marquee.fontWeight
-            wrapMode: Text.NoWrap
-            width: implicitWidth
-        }
-
-        Binding {
-            target: label
-            property: "x"
-            value: (marquee.width - label.implicitWidth) / 2
-            when: !marquee.overflowing
-        }
-
-        SequentialAnimation {
-            running: marquee.overflowing
-            loops: Animation.Infinite
-
-            PropertyAction { target: label; property: "x"; value: 0 }
-            PauseAnimation { duration: 1000 }
-            NumberAnimation {
-                target: label
-                property: "x"
-                to: -marquee.scrollDistance
-                // Constant crawl speed (~24px/s) rather than a fixed
-                // duration - a long title doesn't rush by any faster than a
-                // short one does.
-                duration: Math.max(600, marquee.scrollDistance / 0.024)
-                easing.type: Easing.InOutSine
-            }
-            PauseAnimation { duration: 1000 }
-            NumberAnimation {
-                target: label
-                property: "x"
-                to: 0
-                duration: Math.max(600, marquee.scrollDistance / 0.024)
-                easing.type: Easing.InOutSine
-            }
-        }
-    }
-
-    component TransportButton: Rectangle {
-        id: transportButton
-
-        property bool primary: false
-        property string iconName: ""
-
-        signal activated
-
-        width: primary ? Tokens.controlMedium : Tokens.controlSmall
-        height: width
-        radius: width / 2
-        opacity: enabled ? 1 : 0.3
-        color: primary ? (transportMouse.pressed ? Qt.darker(mediaPanel.textColor, 1.15) : mediaPanel.textColor) : Qt.rgba(mediaPanel.textColor.r, mediaPanel.textColor.g, mediaPanel.textColor.b, transportMouse.pressed ? 0.18 : transportMouse.containsMouse ? 0.1 : 0)
-
-        Behavior on color {
-            ColorAnimation {
-                duration: Tokens.durFast
-                easing.type: Tokens.easeStandard
-            }
-        }
-
-        SvgIcon {
-            anchors.centerIn: parent
-            anchors.horizontalCenterOffset: transportButton.iconName === "play" ? Tokens.borderThin : 0
-            iconName: transportButton.iconName
-            iconSize: transportButton.primary ? Tokens.iconMedium : Tokens.iconSmall
-            iconColor: transportButton.primary ? mediaPanel.primaryIconColor : mediaPanel.textColor
-        }
-
-        MouseArea {
-            id: transportMouse
-
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: transportButton.activated()
         }
     }
 

@@ -1,0 +1,4 @@
+*.so
+tests/camera-test
+build.log
+verification.log

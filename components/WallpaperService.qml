@@ -26,6 +26,8 @@ Singleton {
     signal favoritesEdited(var paths)
     signal recentEdited(var paths)
     signal collectionsEdited(var value)
+    // A preview sample finished (successfully or not); shell.qml may be waiting on it to colour an apply.
+    signal paletteSampled(string path)
 
     readonly property string rootDir: "/usr/share/wallpapers"
     property string dir: rootDir
@@ -37,10 +39,20 @@ Singleton {
     property var collections: []
     property string collectionName: ""
     property var dimensions: ({})
+    property var imageIndex: []
+    property bool indexing: false
+    property var thumbnailPaths: ({})
+    property int thumbRevision: 0
+    property var thumbnailQueue: []
+    property var imageInfoCache: ({})
+    property var imageInfoQueue: []
+    property string imageInfoPath: ""
 
     // Owned by Settings/shell.qml, pushed in with Binding.
     property string accentMode: "tonal"
     property string accentBaseColor: "#1F2A24"
+    property string accentColorScheme: "dark"
+    property string accentUiStyle: "liquid"
     property string transitionType: "fade"
     property real transitionDuration: 0.7
     property int transitionFps: 60
@@ -50,8 +62,14 @@ Singleton {
     property var paletteCache: ({})
     property var paletteQueue: []
     property string palettePath: ""
+    property string paletteRequestKey: ""
 
     onAccentModeChanged: {
+        paletteCache = {};
+        paletteQueue = [];
+        palettePath = "";
+    }
+    onAccentColorSchemeChanged: {
         paletteCache = {};
         paletteQueue = [];
         palettePath = "";
@@ -63,6 +81,111 @@ Singleton {
 
         dir = path;
         listProcess.exec(["/usr/bin/bash", "-lc", "{ find \"$1\" -mindepth 1 -maxdepth 1 -type d -printf 'D\\t%f\\t%p\\t0\\n' | sort -f -k2; find \"$1\" -mindepth 1 -maxdepth 1 -type f \\( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \\) -printf 'I\\t%f\\t%p\\t%s\\n' | sort -f -k2; }", "_", path]);
+    }
+
+    function refreshIndex() {
+        if (indexProcess.running)
+            return;
+        indexing = true;
+        indexProcess.exec(["/usr/bin/bash", "-lc", "find \"$1\" -mindepth 1 -maxdepth 2 -type f \\( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \\) -printf '%h\\t%f\\t%p\\t%s\\n'", "_", rootDir]);
+    }
+
+    function parseIndex(rawText) {
+        const next = rawText.split("\n").filter(line => line.length > 0).map(line => {
+            const fields = line.split("\t");
+            return { name: fields[1] || "", path: fields[2] || "", folder: fields[0] || "", size: Number(fields[3]) || 0 };
+        }).filter(entry => entry.path.length > 0);
+        if (JSON.stringify(next) !== JSON.stringify(imageIndex))
+            imageIndex = next;
+        indexing = false;
+    }
+
+    function folderGroups() {
+        const groups = {};
+        for (const entry of imageIndex || []) {
+            if (!groups[entry.folder])
+                groups[entry.folder] = { folder: entry.folder, name: nameFor(entry.folder), items: [] };
+            groups[entry.folder].items.push(entry);
+        }
+        return Object.keys(groups).map(folder => groups[folder]).filter(group => group.items.length > 0)
+            .sort((a, b) => a.name.localeCompare(b.name));
+    }
+
+    // Online results (WallhavenService) use Wallhaven's own thumb until a local one exists.
+    function thumbFor(path) {
+        thumbRevision;
+        if (thumbnailPaths[path])
+            return "file://" + thumbnailPaths[path];
+        const remote = WallhavenService.entryFor(path);
+        return remote && remote.thumb ? remote.thumb : fileUrl(path);
+    }
+
+    // A real thumbnail is available (not the full-size fallback).
+    function hasThumb(path) {
+        return !!thumbnailPaths[path] || WallhavenService.isRemote(path);
+    }
+
+    function requestThumbs(paths) {
+        const pending = (paths || []).filter(path => path && !thumbnailPaths[path] && thumbnailQueue.indexOf(path) < 0
+            && !WallhavenService.isPending(path));
+        if (pending.length === 0)
+            return;
+        thumbnailQueue = thumbnailQueue.concat(pending);
+        if (!thumbProcess.running)
+            launchThumbBatch();
+    }
+
+    function launchThumbBatch() {
+        if (thumbnailQueue.length === 0 || thumbProcess.running)
+            return;
+        const batch = thumbnailQueue.slice(0, 32);
+        thumbnailQueue = thumbnailQueue.slice(batch.length);
+        thumbProcess.exec(["/usr/bin/bash", "-lc", "printf '%s\\n' \"$@\" | WALLPAPER_THUMB_DIR=\"${WALLPAPER_THUMB_DIR:-$HOME/.cache/quickshell/wallpaper-thumbs}\" \"$HOME/.config/quickshell/scripts/wallpaper-thumbs.sh\"", "_"].concat(batch));
+    }
+
+    function parseThumbOutput(rawText) {
+        for (const line of rawText.split("\n")) {
+            if (!line)
+                continue;
+            const split = line.indexOf("\t");
+            if (split < 0)
+                continue;
+            const path = line.slice(0, split);
+            const thumb = line.slice(split + 1);
+            if (path && thumb) {
+                const next = Object.assign({}, thumbnailPaths);
+                next[path] = thumb;
+                thumbnailPaths = next;
+                thumbRevision++;
+            }
+        }
+        launchThumbBatch();
+    }
+
+    function imageInfo(path) {
+        return imageInfoCache[path] || {};
+    }
+
+    function requestImageInfo(path) {
+        if (!path || imageInfoCache[path] || imageInfoQueue.indexOf(path) >= 0 || imageInfoPath === path)
+            return;
+        const remote = WallhavenService.entryFor(path);
+        if (remote && remote.width > 0) {
+            const next = Object.assign({}, imageInfoCache);
+            next[path] = { width: remote.width, height: remote.height };
+            imageInfoCache = next;
+            return;
+        }
+        imageInfoQueue = imageInfoQueue.concat([path]);
+        runNextImageInfo();
+    }
+
+    function runNextImageInfo() {
+        if (imageInfoProcess.running || imageInfoQueue.length === 0)
+            return;
+        imageInfoQueue = imageInfoQueue.slice();
+        imageInfoPath = imageInfoQueue.shift();
+        imageInfoProcess.exec(["/usr/bin/magick", "identify", "-format", "%w %h", imageInfoPath + "[0]"]);
     }
 
     function parseEntries(rawText) {
@@ -235,7 +358,10 @@ Singleton {
         return dir === rootDir ? "/usr/share/wallpapers" : nameFor(dir);
     }
 
+    // An online result that isn't saved yet streams from Wallhaven.
     function fileUrl(path) {
+        if (WallhavenService.isPending(path))
+            return WallhavenService.entryFor(path).full;
         return "file://" + encodeURI(path);
     }
 
@@ -256,7 +382,7 @@ Singleton {
     }
 
     function paletteKey(path) {
-        return accentMode + "\t" + accentBaseColor + "\t" + path;
+        return accentMode + "\t" + accentBaseColor + "\t" + accentColorScheme + "\t" + accentUiStyle + "\t" + path;
     }
 
     function paletteFor(path) {
@@ -264,21 +390,39 @@ Singleton {
         return paletteCache && paletteCache[key] ? paletteCache[key] : {};
     }
 
-    function queuePalette(path) {
+    // The full sampler output for `path` under the current accent settings, or "" when not sampled.
+    // The preview runs the same command as shell.qml's sampleDynamicAccent, so it can be applied as is.
+    function sampledAccentOutput(path) {
+        return paletteFor(path).raw || "";
+    }
+
+    function paletteInFlight(path) {
+        return paletteProcess.running && palettePath === path;
+    }
+
+    // `front` puts the path next in line (moving it up if already queued), so what is on screen is
+    // sampled before the photos queued around it.
+    function queuePalette(path, front) {
         if (!path || path.length === 0)
+            return;
+
+        // The sampler reads the file; an online result is sampled once it is saved.
+        if (WallhavenService.isPending(path))
             return;
 
         const key = paletteKey(path);
         if (paletteCache[key])
             return;
 
-        for (let i = 0; i < paletteQueue.length; i++) {
-            if (paletteQueue[i] === path)
-                return;
-        }
+        const queued = paletteQueue.indexOf(path) >= 0;
+        if (queued && !front)
+            return;
 
-        const nextQueue = paletteQueue.slice();
-        nextQueue.push(path);
+        const nextQueue = paletteQueue.filter(p => p !== path);
+        if (front)
+            nextQueue.unshift(path);
+        else
+            nextQueue.push(path);
         paletteQueue = nextQueue;
         paletteTimer.restart();
     }
@@ -290,11 +434,13 @@ Singleton {
         const nextQueue = paletteQueue.slice();
         palettePath = nextQueue.shift();
         paletteQueue = nextQueue;
-        paletteProcess.exec(["/usr/bin/bash", "-lc", "\"$HOME/.config/quickshell/gaia-extract-accent.sh\" --preview --base \"$1\" --mode \"$2\" \"$3\"", "_", accentBaseColor, accentMode, palettePath]);
+        paletteRequestKey = paletteKey(palettePath);
+        paletteProcess.exec(["/usr/bin/bash", "-lc", "\"$HOME/.config/quickshell/gaia-extract-accent.sh\" --preview --base \"$1\" --mode \"$2\" --scheme \"$4\" --style \"$5\" \"$3\"", "_", accentBaseColor, accentMode, palettePath, accentColorScheme, accentUiStyle]);
     }
 
     function parsePalette(rawText) {
-        const key = paletteKey(palettePath);
+        const key = paletteRequestKey;
+        const path = palettePath;
         const palette = {};
 
         for (const line of rawText.trim().split("\n")) {
@@ -306,9 +452,16 @@ Singleton {
             const value = parts.length > 1 ? parts.slice(1).join("\t") : "";
             if (value.match(/^#[0-9A-Fa-f]{6}$/))
                 palette[name] = value;
+            else if (name === "tone" && (value === "light" || value === "dark"))
+                palette.tone = value;
+            else if (name === "luma" && Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= 255)
+                palette.luma = Number(value);
+            else if (name === "contrast" && Number.isFinite(Number(value)))
+                palette.contrast = Number(value);
         }
 
         if (palette.accent) {
+            palette.raw = rawText;
             const nextCache = Object.assign({}, paletteCache);
             nextCache[key] = palette;
             paletteCache = nextCache;
@@ -316,6 +469,7 @@ Singleton {
 
         palettePath = "";
         paletteTimer.restart();
+        paletteSampled(path);
     }
 
     function metaText(entry, width, height) {
@@ -327,17 +481,19 @@ Singleton {
         return resolution.length > 0 ? resolution : size;
     }
 
-    function apply(path) {
+    function apply(path, transitionTypeOverride) {
         if (path.length === 0)
             return ;
 
         status = nameFor(path);
         addRecent(path);
         applied(path);
-        const type = transitionType.length > 0 ? transitionType : "fade";
+        const type = transitionTypeOverride !== undefined ? transitionTypeOverride : (transitionType.length > 0 ? transitionType : "fade");
         const duration = Math.max(0, Math.min(5, Number(transitionDuration) || 0.7));
         const fps = Math.max(15, Math.min(240, Number(transitionFps) || 60));
-        applyProcess.exec(["/usr/bin/bash", "-lc", "awww img --transition-type \"$2\" --transition-duration \"$3\" --transition-fps \"$4\" \"$1\" || (awww-daemon >/dev/null 2>&1 & sleep 0.3; awww img --transition-type \"$2\" --transition-duration \"$3\" --transition-fps \"$4\" \"$1\")", "_", path, type, String(duration), String(fps)]);
+        // Same scope as shell.qml's applyLastWallpaper(): the daemon must not
+        // sit in quickshell.service's cgroup.
+        applyProcess.exec(["/usr/bin/bash", "-lc", "awww img --transition-type \"$2\" --transition-duration \"$3\" --transition-fps \"$4\" \"$1\" || (systemd-run --user --scope --collect --quiet --slice=app.slice awww-daemon >/dev/null 2>&1 & sleep 0.3; awww img --transition-type \"$2\" --transition-duration \"$3\" --transition-fps \"$4\" \"$1\")", "_", path, type, String(duration), String(fps)]);
     }
 
     Process {
@@ -351,6 +507,33 @@ Singleton {
             waitForEnd: true
         }
 
+    }
+
+    Process {
+        id: indexProcess
+        onExited: root.parseIndex(indexStdout.text)
+        stdout: StdioCollector { id: indexStdout; waitForEnd: true }
+    }
+
+    Process {
+        id: thumbProcess
+        onExited: root.parseThumbOutput(thumbStdout.text)
+        stdout: StdioCollector { id: thumbStdout; waitForEnd: true }
+    }
+
+    Process {
+        id: imageInfoProcess
+        onExited: {
+            const pieces = imageInfoStdout.text.trim().split(/\s+/);
+            if (pieces.length === 2 && Number(pieces[0]) > 0 && Number(pieces[1]) > 0) {
+                const next = Object.assign({}, root.imageInfoCache);
+                next[root.imageInfoPath] = { width: Number(pieces[0]), height: Number(pieces[1]) };
+                root.imageInfoCache = next;
+            }
+            root.imageInfoPath = "";
+            root.runNextImageInfo();
+        }
+        stdout: StdioCollector { id: imageInfoStdout; waitForEnd: true }
     }
 
     Process {

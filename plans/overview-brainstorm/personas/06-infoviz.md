@@ -1,0 +1,1 @@
+Persona: an information designer in the Tufte / Bret Victor tradition. Small multiples, sparklines, data-ink ratio, explorable explanations, direct manipulation, showing the consequence of an action before it happens.

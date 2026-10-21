@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+case "$*" in
+  *"general status"*) printf '%s\n' "${WIFI_AP_RADIO:-enabled}";;
+  *"device"*) printf '%s\n' "${WIFI_AP_DEVICE_ROWS:-wlan0:wifi:connected}";;
+  *) exit 0;;
+esac

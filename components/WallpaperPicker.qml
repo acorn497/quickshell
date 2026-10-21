@@ -79,13 +79,13 @@ PanelWindow {
 
     function animateShortcutHint(key) {
         if (key === "left")
-            leftShortcut.press(-1, 0);
+            shortcutHint.flash("←");
         else if (key === "right")
-            rightShortcut.press(1, 0);
+            shortcutHint.flash("→");
         else if (key === "enter")
-            enterShortcut.press(0, 0);
+            shortcutHint.flash("↵");
         else if (key === "escape")
-            escapeShortcut.press(0, 0);
+            shortcutHint.flash("Esc");
     }
 
     function browse(path) {
@@ -543,8 +543,10 @@ PanelWindow {
                     Image {
                         id: selectedInfoImage
                         visible: false
-                        source: picker.selectedEntry ? WallpaperService.fileUrl(picker.selectedEntry.path) : ""
+                        // Native size is needed for the info text, but the full-resolution decode must not outlive the open picker.
+                        source: picker.open && picker.selectedEntry ? WallpaperService.fileUrl(picker.selectedEntry.path) : ""
                         asynchronous: true
+                        cache: false
                         onStatusChanged: if (status === Image.Ready && picker.selectedEntry) WallpaperService.setDimension(picker.selectedEntry.path, sourceSize.width, sourceSize.height)
                     }
                     Text {
@@ -621,106 +623,20 @@ PanelWindow {
                 }
             }
 
-            Row {
+            KeycapHintRow {
                 id: shortcutHint
 
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 anchors.margins: Tokens.space4
-                spacing: Tokens.space2
-
-                Row {
-                    spacing: Tokens.space1
-
-                    ShortcutHintKey {
-                        id: leftShortcut
-
-                        text: "←"
-                        hintColor: picker.mutedTextColor
-                        hintFontFamily: picker.textFamily
-                        hintOutlineColor: picker.backgroundColor
-                    }
-
-                    ShortcutHintKey {
-                        id: rightShortcut
-
-                        text: "→"
-                        hintColor: picker.mutedTextColor
-                        hintFontFamily: picker.textFamily
-                        hintOutlineColor: picker.backgroundColor
-                    }
-
-                    Text {
-                        text: "browse"
-                        color: picker.mutedTextColor
-                        font.family: picker.textFamily
-                        font.pixelSize: Tokens.textCaption
-                        style: Text.Outline
-                        styleColor: picker.backgroundColor
-                    }
-                }
-
-                Text {
-                    text: "·"
-                    color: picker.mutedTextColor
-                    font.family: picker.textFamily
-                    font.pixelSize: Tokens.textCaption
-                    style: Text.Outline
-                    styleColor: picker.backgroundColor
-                }
-
-                Row {
-                    spacing: Tokens.space1
-
-                    ShortcutHintKey {
-                        id: enterShortcut
-
-                        text: "Enter"
-                        hintColor: picker.mutedTextColor
-                        hintFontFamily: picker.textFamily
-                        hintOutlineColor: picker.backgroundColor
-                    }
-
-                    Text {
-                        text: "apply"
-                        color: picker.mutedTextColor
-                        font.family: picker.textFamily
-                        font.pixelSize: Tokens.textCaption
-                        style: Text.Outline
-                        styleColor: picker.backgroundColor
-                    }
-                }
-
-                Text {
-                    text: "·"
-                    color: picker.mutedTextColor
-                    font.family: picker.textFamily
-                    font.pixelSize: Tokens.textCaption
-                    style: Text.Outline
-                    styleColor: picker.backgroundColor
-                }
-
-                Row {
-                    spacing: Tokens.space1
-
-                    ShortcutHintKey {
-                        id: escapeShortcut
-
-                        text: "Esc"
-                        hintColor: picker.mutedTextColor
-                        hintFontFamily: picker.textFamily
-                        hintOutlineColor: picker.backgroundColor
-                    }
-
-                    Text {
-                        text: "close"
-                        color: picker.mutedTextColor
-                        font.family: picker.textFamily
-                        font.pixelSize: Tokens.textCaption
-                        style: Text.Outline
-                        styleColor: picker.backgroundColor
-                    }
-                }
+                groups: [
+                    { keys: ["←", "→"], label: "Browse" },
+                    { keys: ["↵"], label: "Apply" },
+                    { keys: ["Esc"], label: "Close" }
+                ]
+                textColor: picker.mutedTextColor
+                accentColor: picker.accentColor
+                fontFamily: picker.textFamily
             }
         }
     }

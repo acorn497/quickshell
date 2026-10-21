@@ -2,6 +2,7 @@ import QtQuick
 import Qt5Compat.GraphicalEffects
 import Quickshell
 import Quickshell.Services.Pipewire
+import Quickshell.Services.UPower
 import "controlcenter"
 
 // Body of the expanded control center: the area below CenterBar's header
@@ -52,7 +53,15 @@ Item {
     readonly property color panelMutedCardColor: mutedCardColor
     readonly property color panelActiveFillColor: activeFillColor
     readonly property color panelActiveBorderColor: borderColor
+
+    function cardWash(base, alpha) {
+        return Qt.tint(base, Qt.rgba(textColor.r, textColor.g, textColor.b, alpha))
+    }
     readonly property color panelOffFillColor: offFillColor
+
+    // Which Launch mode is showing. Owned by CenterBar and read here; pages
+    // request changes through tabRequested so mode survives page switches.
+    property string launchMode: "apps"
 
     // Which tab is showing. Owned by CenterBar (like controlCenterOpen) and
     // threaded down here, since it also drives the panel's own expanded
@@ -65,6 +74,8 @@ Item {
     property string connectivityMode: "wifi"
 
     signal tabRequested(string tab, string mode)
+    signal closeRequested()
+    signal englishInputRequested()
     // Raised while the Wi-Fi password field has focus, so shell.qml can
     // force English input for the duration (mirrors Settings/WallpaperPicker/
     // LockScreen's identically-named signal).
@@ -162,6 +173,7 @@ Item {
     property real batteryPercentage: 100
     property bool batteryCharging: false
     property string batteryTimeText: ""
+    property string batteryDurationText: ""
 
     property bool weatherAvailable: false
     property string weatherTemperatureText: ""
@@ -182,7 +194,6 @@ Item {
     signal wifiToggleRequested()
     signal bluetoothToggleRequested()
     signal powerRequested()
-    signal clipboardRequested()
 
     readonly property real leftColumnFraction: 190 / 624
     readonly property real rightColumnFraction: 164 / 624
@@ -220,10 +231,7 @@ Item {
 
         lastVolumeFeedbackStep = step;
         lastVolumeFeedbackAt = now;
-        Quickshell.execDetached(["/usr/bin/canberra-gtk-play",
-            "--file=/usr/share/sounds/ocean/stereo/audio-volume-change.oga",
-            "--description=Volume changed",
-            "--cache-control=permanent"]);
+        SoundService.play("volume-change");
     }
 
     function mixColor(a, b, t) {
@@ -256,17 +264,8 @@ Item {
 
     }
 
-    // SlidingClock takes an injected Date, not a live clock of its own -
-    // this Timer is that source (mirrors the collapsed header's own Clock).
-    property var nowTime: new Date()
-
-    Timer {
-        interval: 1000
-        running: true
-        repeat: true
-        triggeredOnStart: true
-        onTriggered: controlCenter.nowTime = new Date()
-    }
+    // SlidingClock takes the shared, second-aligned clock as its Date source.
+    readonly property var nowTime: ClockService.now
 
     // Vertical rail (same idea as the old side panel's launchpad rail) +
     // the content area to its right. A rail spends width, not height, so
@@ -288,9 +287,9 @@ Item {
         // panel's own rail (tabs up top, launchpad button pinned to the
         // bottom, see components/sidepanel history). Power lives here
         // rather than in the QuickAction row now: it isn't a mode/session
-        // toggle like the four tiles down there, it opens an entirely
-        // different overlay (PowerLaunchpad), so it reads more like "leaving
-        // this panel" than "a setting inside it".
+        // toggle like the four tiles down there; it morphs the bar into the
+        // power strip, so it reads more like "leaving this panel" than "a
+        // setting inside it".
         Item {
             id: tabRail
 
@@ -310,6 +309,13 @@ Item {
                     tooltipText: "Overview"
                     selected: controlCenter.activeTab === "overview"
                     onClicked: controlCenter.tabRequested("overview", "")
+                }
+
+                TabButton {
+                    iconName: "search"
+                    tooltipText: "Launch"
+                    selected: controlCenter.activeTab === "launch"
+                    onClicked: controlCenter.tabRequested("launch", "")
                 }
 
                 TabButton {
@@ -338,6 +344,13 @@ Item {
                     tooltipText: "Volume"
                     selected: controlCenter.activeTab === "volume"
                     onClicked: controlCenter.tabRequested("volume", "")
+                }
+
+                TabButton {
+                    iconName: "timer"
+                    tooltipText: "Timer / Pomodoro"
+                    selected: controlCenter.activeTab === "timer"
+                    onClicked: controlCenter.tabRequested("timer", "")
                 }
             }
 
@@ -464,7 +477,6 @@ Item {
                     fillColor: controlCenter.cardColor
                     strokeColor: controlCenter.softBorderColor
                     strokeWidth: Tokens.borderThin
-                    visible: controlCenter.weatherAvailable
 
                     // Top/left/right rather than fill: the card's height is
                     // this Row's height, so filling the card would be a loop.
@@ -479,9 +491,9 @@ Item {
 
                         SvgIcon {
                             anchors.verticalCenter: parent.verticalCenter
-                            iconName: controlCenter.weatherIconName
+                            iconName: controlCenter.weatherAvailable ? controlCenter.weatherIconName : "cloud"
                             iconSize: Tokens.iconLarge
-                            iconColor: controlCenter.textColor
+                            iconColor: controlCenter.weatherAvailable ? controlCenter.textColor : controlCenter.faintTextColor
                         }
 
                         // One line, and no locality. It used to have a row of
@@ -499,8 +511,8 @@ Item {
                                 id: weatherTempText
 
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: controlCenter.weatherTemperatureText
-                                color: controlCenter.textColor
+                                text: controlCenter.weatherAvailable ? controlCenter.weatherTemperatureText : "—°"
+                                color: controlCenter.weatherAvailable ? controlCenter.textColor : controlCenter.faintTextColor
                                 font.family: controlCenter.textFamily
                                 font.pixelSize: Tokens.textBody
                                 font.weight: Tokens.weightTitle
@@ -513,8 +525,8 @@ Item {
                                 // Capped so a long condition cannot push the
                                 // locality out entirely - past that it elides
                                 width: parent.width - weatherTempText.implicitWidth - parent.spacing
-                                text: controlCenter.weatherSummary
-                                color: controlCenter.mutedTextColor
+                                text: controlCenter.weatherAvailable ? controlCenter.weatherSummary : (WeatherService.status.length > 0 ? WeatherService.status : "Loading…")
+                                color: controlCenter.weatherAvailable ? controlCenter.mutedTextColor : controlCenter.faintTextColor
                                 font.family: controlCenter.textFamily
                                 font.pixelSize: Tokens.textCaption
                                 font.weight: Tokens.weightBody
@@ -526,11 +538,8 @@ Item {
 
                 SettingsCard {
                     width: parent.width
-                    // Content-sized, like the weather card. At the fixed
-                    // rowHeight + space2 it was a 66px box around 29px of
-                    // text, and a Column anchored to fill it stacks from the
-                    // top - so the whole card read as top-jammed with a hole
-                    // under it.
+                    // The hidden session content still measures the two-line
+                    // budget: activity must not push a six-week calendar up.
                     height: sessionContent.height + Tokens.padCard * 2
                     cardRadius: Tokens.radiusRow
                     fillColor: controlCenter.cardColor
@@ -545,6 +554,7 @@ Item {
                         anchors.top: parent.top
                         anchors.margins: Tokens.padCard
                         spacing: Tokens.space0
+                        opacity: TimerService.active ? 0 : 1
 
                         Row {
                             width: parent.width
@@ -575,6 +585,8 @@ Item {
                         }
 
                         Text {
+                            id: sessionUptime
+
                             width: parent.width
                             text: SystemMetrics.uptimeText
                             color: controlCenter.faintTextColor
@@ -583,6 +595,83 @@ Item {
                             font.weight: Tokens.weightBody
                             elide: Text.ElideRight
                         }
+                    }
+
+                    Item {
+                        id: activityContent
+
+                        anchors.fill: parent
+                        anchors.margins: Tokens.padCard
+                        visible: TimerService.active
+
+                        readonly property color activityColor: !TimerService.running ? controlCenter.mutedTextColor
+                            : TimerService.activeMode === "pomodoro" && TimerService.pomodoroPhase !== "focus"
+                                ? controlCenter.secondaryAccentColor : controlCenter.accentColor
+
+                        Item {
+                            id: activityHeading
+
+                            width: parent.width
+                            height: sessionUser.implicitHeight
+
+                            Text {
+                                anchors.left: parent.left
+                                anchors.right: activityTime.left
+                                anchors.rightMargin: Tokens.space1
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: TimerService.label.toUpperCase()
+                                color: controlCenter.mutedTextColor
+                                font.family: controlCenter.textFamily
+                                font.pixelSize: Tokens.textCaption
+                                font.weight: Tokens.weightTitle
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                id: activityTime
+
+                                anchors.right: parent.right
+                                height: parent.height
+                                text: TimerService.formatTime(TimerService.remainingSeconds)
+                                color: activityContent.activityColor
+                                font.family: controlCenter.textFamily
+                                font.pixelSize: Tokens.textBody
+                                font.weight: Tokens.weightEmphasis
+                                font.features: { "tnum": 1 }
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                        }
+
+                        Item {
+                            anchors.top: activityHeading.bottom
+                            anchors.topMargin: Tokens.space0
+                            width: parent.width
+                            height: sessionUptime.implicitHeight
+
+                            Rectangle {
+                                id: activityTrack
+
+                                width: parent.width
+                                anchors.verticalCenter: parent.verticalCenter
+                                height: Tokens.borderThick
+                                radius: height / 2
+                                color: controlCenter.offFillColor
+
+                                Rectangle {
+                                    width: parent.width * TimerService.progress
+                                    height: parent.height
+                                    radius: parent.radius
+                                    color: activityContent.activityColor
+                                }
+                            }
+                        }
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: TimerService.active
+                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: controlCenter.tabRequested("timer", "")
                     }
                 }
 
@@ -594,15 +683,43 @@ Item {
                 // was dropped (lock-screen is still reachable by its own
                 // GlobalShortcut) and Power moved to the rail's own bottom
                 // slot, next to the tabs rather than mixed in with these.
-                Row {
+                // Item, not Row: a Row positions children itself, so there is
+                // nowhere to apply per-tile rounding. Plain (width - spacing*3)/4
+                // truncated (e.g. 38.9 -> 38), which left the row short of the
+                // column's full width and its bottom 1px above every other
+                // column's floor. Each tile below gets its own rounded x/width
+                // computed from the real-valued size - the gaps stay exactly
+                // tileGap and the leftover from rounding is absorbed by the
+                // tile widths instead, so the last tile's right edge lands exactly on
+                // `width` (the same edge the cards above end on) with no
+                // half-pixel borders anywhere.
+                Item {
                     id: quickActions
 
                     width: parent.width
-                    spacing: Tokens.space2
+                    height: tileSize
 
-                    readonly property int tileSize: (width - spacing * 3) / 4
+                    readonly property int tileGap: Tokens.space2
+                    readonly property real rawTileSize: (width - tileGap * 3) / 4
+                    readonly property int tileSize: Math.round(rawTileSize)
+                    // Distance from one tile's x to the next tile's x.
+                    readonly property real tileStep: rawTileSize + tileGap
+
+                    readonly property int tile0X: 0
+                    readonly property int tile1X: Math.round(tileStep)
+                    readonly property int tile2X: Math.round(tileStep * 2)
+                    readonly property int tile3X: Math.round(tileStep * 3)
+                    readonly property int tile0W: tile1X - tile0X - tileGap
+                    readonly property int tile1W: tile2X - tile1X - tileGap
+                    readonly property int tile2W: tile3X - tile2X - tileGap
+                    // Pinned to the row's own width rather than another
+                    // rounded step, so this tile's right edge always lands
+                    // exactly on the card edge above it.
+                    readonly property int tile3W: width - tile3X
 
                     QuickAction {
+                        x: quickActions.tile0X
+                        width: quickActions.tile0W
                         iconName: "ban"
                         tooltipText: NotificationService.doNotDisturb ? "Do Not Disturb · on" : "Do Not Disturb"
                         active: NotificationService.doNotDisturb
@@ -614,6 +731,8 @@ Item {
                     }
 
                     QuickAction {
+                        x: quickActions.tile1X
+                        width: quickActions.tile1W
                         iconName: "moon"
                         tooltipText: NightLightService.enabled ? "Night Light · on" : "Night Light"
                         active: NightLightService.enabled
@@ -625,20 +744,32 @@ Item {
                     }
 
                     QuickAction {
-                        iconName: PowerProfileService.icon
-                        tooltipText: PowerProfileService.available ? "Power Profile · " + PowerProfileService.label : "Power Profile"
-                        // "balanced" is the neutral default - only a mode
-                        // the user actually chose lights the tile up, same
-                        // as DND/Night Light only lighting up when turned on.
-                        active: PowerProfileService.available && PowerProfileService.profile !== "balanced"
-                        activeColor: controlCenter.stateColor
-                        onActivated: PowerProfileService.cycle()
+                        x: quickActions.tile2X
+                        width: quickActions.tile2W
+                        iconName: "eye-off"
+                        tooltipText: PrivacyModeService.enabled ? "Privacy Mode · on" : "Privacy Mode"
+                        active: PrivacyModeService.enabled
+                        activeColor: controlCenter.secondaryAccentColor
+                        onActivated: PrivacyModeService.toggle()
+                    }
+
+                    // The performance mode selector moved to Settings; this slot
+                    // is the phone screen. The status poll only runs while the
+                    // panel is open, so a closed panel costs nothing.
+                    Binding {
+                        target: PhoneMirrorService
+                        property: "watching"
+                        value: controlCenter.active
                     }
 
                     QuickAction {
-                        iconName: "layers"
-                        tooltipText: "Clipboard"
-                        onActivated: controlCenter.clipboardRequested()
+                        x: quickActions.tile3X
+                        width: quickActions.tile3W
+                        iconName: "smartphone"
+                        tooltipText: PhoneMirrorService.statusText === "Off" ? "Phone Screen" : "Phone Screen · " + PhoneMirrorService.statusText
+                        active: PhoneMirrorService.running
+                        activeColor: controlCenter.stateColor
+                        onActivated: PhoneMirrorService.toggle()
                     }
                 }
             }
@@ -719,8 +850,15 @@ Item {
                     }
                 }
 
+                // Inset padCard on both sides, same rule as the left column's
+                // clock (see its comment): uncarded text lines up with the
+                // text inside the cards below it, and here that card is the
+                // media panel, whose own content starts padCard in from its
+                // edge. Without this the DISK/NET label started flush with
+                // centerColumn's edge, a few px left of the media panel's text.
                 Column {
-                    width: parent.width
+                    x: Tokens.padCard
+                    width: parent.width - Tokens.padCard * 2
                     spacing: Tokens.space2
 
                     MetricGraph {
@@ -752,17 +890,37 @@ Item {
 
             // Share the slider card's baseline; the player keeps its track
             // details at the top and transport controls at the bottom.
-            MediaLpPanel {
+            MediaCoverPanel {
                 id: mediaLpPanel
 
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                anchors.top: systemGroup.bottom
-                // Unified with every other card-to-card gap in this panel
-                // (space3/12) rather than the wider space4 this used to
-                // mark as a group boundary with.
-                anchors.topMargin: Tokens.space3
+                // Anchored to centerColumn's own top (not systemGroup.bottom)
+                // so topMargin can take the max of two candidates: the usual
+                // card gap under the gauges/graphs, and leftColumnBottom's y.
+                // leftColumn and centerColumn are both direct children of
+                // bodyRow (a Row) and both have height: parent.height, so Row
+                // cannot offset either one vertically - both sit at y=0,
+                // which means leftColumnBottom.y (relative to leftColumn) is
+                // already expressed in the same coordinate frame as this
+                // margin (relative to centerColumn), no conversion needed.
+                // Without the second candidate the media panel's top drifted
+                // a few px above the weather card's top whenever the left
+                // column's bottom group was taller than systemGroup + space3
+                // alone would place it (measured live: weather top ~258 vs
+                // media top ~251 before this fix; equal after, both ~257-260).
+                // Holds with the weather card hidden too, and in five-/
+                // six-week months - leftColumnBottom is bottom-anchored, so
+                // its y never depends on the calendar above it.
+                anchors.top: parent.top
+                // systemGroup.bottom is an AnchorLine, not a coordinate - it
+                // can only be used as another anchor's target (`anchors.top:
+                // systemGroup.bottom`, the old binding), not in arithmetic.
+                // y + height is the actual pixel bottom.
+                // Keep the panel at its documented minimum height when the
+                // left-column alignment point moves down.
+                anchors.topMargin: Math.min(Math.max(systemGroup.y + systemGroup.height + Tokens.space3, leftColumnBottom.y), parent.height - Tokens.mediaPanelHeight)
                 player: controlCenter.mprisPlayer
                 active: controlCenter.active
                 textColor: controlCenter.textColor
@@ -795,52 +953,108 @@ Item {
                 anchors.top: parent.top
                 spacing: Tokens.space3
 
+                // Inset the ring and readings by space2: the gauge's outer
+                // arc starts at 0.08 * gaugeDiameter (9.44px), snapped to 8px.
+                // A 56px ring with a 4px stroke makes the header 64px tall.
+                // Reading boxes start at 0/14/30/44px within the ring, with
+                // heights 12/14/12/12px and 2px gaps; missing estimates keep their box.
                 Item {
-                    width: parent.width
-                    // The runtime caption hangs below the chip rather than beside
-                    // it: at this column's width a "2h 31m to full" alongside the
-                    // VPN badge and the chip would elide down to nothing.
-                    height: Tokens.controlLarge + (batteryTime.visible ? batteryTime.height + Tokens.space0 : 0)
+                    id: batteryHeader
 
-                    VpnBadge {
-                        anchors.left: parent.left
-                        y: (Tokens.controlLarge - height) / 2
-                        active: controlCenter.vpnActive
-                        showInactive: true
-                        stateColor: controlCenter.stateColor
-                        mutedTextColor: controlCenter.mutedTextColor
-                        textColor: controlCenter.textColor
-                        textFamily: controlCenter.textFamily
-                        tooltipBackgroundColor: controlCenter.backgroundColor
-                        tooltipBorderColor: controlCenter.borderColor
+                    width: parent.width
+                    height: contentTopInset + Tokens.space6 + Tokens.space5
+                    readonly property int contentTopInset: Tokens.space2
+
+                    property var batteryDevice: UPower.devices.values.find(function(device) {
+                        return device.isLaptopBattery
+                    })
+                    readonly property real health: batteryDevice
+                        ? batteryDevice.healthSupported
+                            ? batteryDevice.healthPercentage
+                            : batteryDevice.energyCapacity
+                        : -1
+                    readonly property bool standby: (UPower.displayDevice && UPower.displayDevice.state === UPowerDeviceState.Full) || SystemMetrics.batteryPowerFull
+                    readonly property string powerState: standby ? "STB" : !UPower.onBattery ? "AC" : "BAT"
+                    readonly property string powerStateLabel: standby ? "Fully Charged" : !UPower.onBattery ? "AC Connected" : "On Battery"
+                    readonly property bool powerFresh: SystemMetrics.batteryPowerAvailable || SystemMetrics.batteryPowerGraceAvailable
+                    readonly property string powerText: {
+                        if (SystemMetrics.batteryDirectory.length === 0)
+                            return "— W";
+                        if (standby)
+                            return "~0 W";
+                        if (!powerFresh)
+                            return "— W";
+                        return (controlCenter.batteryCharging ? "+" : "") + SystemMetrics.batteryPowerW.toFixed(1) + " W";
                     }
 
-                    BatteryGauge {
-                        id: batteryChip
+                    BatteryRing {
+                        id: batteryRing
 
-                        anchors.right: parent.right
-                        y: (Tokens.controlLarge - height) / 2
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.topMargin: batteryHeader.contentTopInset
+                        width: batteryHeader.height - batteryHeader.contentTopInset
+                        height: width
+                        strokeWidth: Tokens.space1
                         percentage: controlCenter.batteryPercentage
-                        charging: controlCenter.batteryCharging
-                        timeText: controlCenter.batteryTimeText
+                        charging: controlCenter.batteryCharging && !batteryHeader.standby
                         textColor: controlCenter.textColor
                         mutedTextColor: controlCenter.mutedTextColor
                         warningColor: controlCenter.warningColor
                         fillColor: controlCenter.accentColor
+                        backgroundColor: controlCenter.backgroundColor
                         textFamily: controlCenter.textFamily
+                        tooltipText: "Battery " + displayedPercentage + "% · "
+                            + (batteryHeader.standby ? "Fully charged" : charging ? "Charging" : lowBattery ? "Low battery" : "On battery")
+                            + (batteryHeader.health > 0 && batteryHeader.health <= 100
+                                ? " · " + Math.round(batteryHeader.health) + "% health" : "")
                     }
 
-                    Text {
-                        id: batteryTime
+                    Item {
+                        id: batteryDetails
 
+                        anchors.left: batteryRing.right
+                        anchors.leftMargin: Tokens.space2
                         anchors.right: parent.right
-                        anchors.top: batteryChip.bottom
-                        anchors.topMargin: Tokens.space0
-                        text: controlCenter.batteryCharging ? "Charging" : controlCenter.batteryTimeText.length > 0 ? controlCenter.batteryTimeText : "On battery"
-                        color: batteryChip.lowBattery ? controlCenter.warningColor : controlCenter.faintTextColor
-                        font.family: controlCenter.textFamily
-                        font.pixelSize: Tokens.textCaption
-                        font.weight: Tokens.weightBody
+                        anchors.top: batteryRing.top
+                        height: batteryRing.height
+
+                        BatteryReading {
+                            width: parent.width
+                            height: Tokens.space3
+                            text: batteryHeader.powerStateLabel
+                            color: batteryRing.lowBattery ? controlCenter.warningColor
+                                : batteryHeader.standby ? controlCenter.faintTextColor
+                                : batteryHeader.powerState === "AC" ? controlCenter.accentColor : controlCenter.mutedTextColor
+                            font.pixelSize: Tokens.textCaption
+                        }
+
+                        BatteryReading {
+                            y: Tokens.space3 + Tokens.space0
+                            width: parent.width
+                            height: Tokens.space3 + Tokens.space0
+                            text: batteryHeader.powerText
+                            font.pixelSize: Tokens.textBody
+                        }
+
+                        BatteryReading {
+                            y: (Tokens.space3 + Tokens.space0) * 2 + Tokens.space0
+                            width: parent.width
+                            height: Tokens.space3
+                            text: batteryHeader.standby ? "Ready" : controlCenter.batteryDurationText || "—"
+                            color: batteryRing.lowBattery ? controlCenter.warningColor : controlCenter.textColor
+                            font.pixelSize: Tokens.textSmall
+                        }
+
+                        BatteryReading {
+                            y: parent.height - height
+                            width: parent.width
+                            height: Tokens.space3
+                            text: batteryHeader.standby ? "" : batteryHeader.powerState === "AC" ? "to full" : "left"
+                            color: batteryRing.lowBattery ? controlCenter.warningColor : controlCenter.faintTextColor
+                            font.pixelSize: Tokens.textCaption
+                            font.weight: Tokens.weightBody
+                        }
                     }
                 }
 
@@ -849,7 +1063,8 @@ Item {
                     theme: controlCenter
                     iconName: controlCenter.wifiEnabled ? "wifi" : "wifi-off"
                     title: "Wi-Fi"
-                    status: controlCenter.wifiStatusText
+                    // Connected, the status is the network's name.
+                    status: PrivacyModeService.enabled && controlCenter.wifiConnected ? "Connected" : controlCenter.wifiStatusText
                     active: controlCenter.wifiEnabled
                     onToggled: controlCenter.wifiToggleRequested()
                 }
@@ -873,8 +1088,8 @@ Item {
             // Stretched between the toggles and the baseline rather than sized
             // by its own content. This column holds three things where the
             // left holds five, so whatever is left over lands here - and the
-            // amount moves with the panel height *and* with whether UPower has
-            // a runtime estimate to show above. Chasing that with a fixed
+            // amount moves with the panel height; the battery header above
+            // keeps a fixed height in every state. Chasing that with a fixed
             // track height left an 82px hole the first time and would need
             // retuning on every layout change; the sliders are the one control
             // here that simply gets better with height, so they take it.
@@ -944,6 +1159,12 @@ Item {
         }
     }
 
+            ControlCenterLaunchPage {
+                anchors.fill: parent
+                visible: controlCenter.activeTab === "launch"
+                host: controlCenter
+            }
+
             ControlCenterNotificationsPage {
                 anchors.fill: parent
                 visible: controlCenter.activeTab === "notifications"
@@ -953,13 +1174,25 @@ Item {
 
             ControlCenterConnectivityPage {
                 anchors.fill: parent
-                visible: controlCenter.activeTab === "connectivity"
+                visible: controlCenter.activeTab === "connectivity" && controlCenter.connectivityMode === "wifi"
+                host: controlCenter
+            }
+
+            ControlCenterBluetoothPage {
+                anchors.fill: parent
+                visible: controlCenter.activeTab === "connectivity" && controlCenter.connectivityMode === "bluetooth"
                 host: controlCenter
             }
 
             ControlCenterVolumePage {
                 anchors.fill: parent
                 visible: controlCenter.activeTab === "volume"
+                host: controlCenter
+            }
+
+            ControlCenterTimerPage {
+                anchors.fill: parent
+                visible: controlCenter.activeTab === "timer"
                 host: controlCenter
             }
         }
@@ -1022,7 +1255,7 @@ Item {
         // the sliders below instead (see sliderCard's own margin/padding).
         height: 50
         cardRadius: Tokens.radiusRow
-        fillColor: toggleMouse.pressed ? Qt.darker(theme.cardColor, 1.08) : toggleMouse.containsMouse ? Qt.lighter(theme.cardColor, 1.12) : theme.cardColor
+        fillColor: toggleMouse.pressed ? controlCenter.cardWash(theme.cardColor, 0.10) : toggleMouse.containsMouse ? controlCenter.cardWash(theme.cardColor, 0.06) : theme.cardColor
         strokeColor: toggleMouse.containsMouse ? theme.stateColor : theme.softBorderColor
         strokeWidth: Tokens.borderThin
 
@@ -1103,8 +1336,8 @@ Item {
     // the four of them divide the column exactly, rather than each carrying a
     // width that has to be kept in sync with the count.
     //
-    // Half of them are modes and half are one-shot actions, so `active` has to
-    // read at 40px with no room for a label. Same cue as ToggleRow: the tile
+    // All of them are modes, so `active` has to read at 40px with no room for
+    // a label. Same cue as ToggleRow: the tile
     // is the badge here, so the tint that lands on the badge there lands on
     // the tile fill.
     //
@@ -1126,7 +1359,7 @@ Item {
         signal activated()
 
         readonly property color restFillColor: active ? Qt.rgba(activeColor.r, activeColor.g, activeColor.b, 0.22) : controlCenter.cardColor
-        // Lifted ~12% over plain textColor: these four are the only controls
+        // Lifted ~12% over plain textColor: these tiles are the only controls
         // on the panel with nothing but an icon to say what they do (no
         // label), so the glyph itself needs to read as "this is a control"
         // rather than blend in at the same weight as descriptive text.
@@ -1135,7 +1368,7 @@ Item {
         width: quickActions.tileSize
         height: quickActions.tileSize
         cardRadius: Tokens.radiusTile
-        fillColor: quickActionMouse.pressed ? Qt.darker(restFillColor, 1.08) : quickActionMouse.containsMouse ? Qt.lighter(restFillColor, 1.12) : restFillColor
+        fillColor: quickActionMouse.pressed ? controlCenter.cardWash(restFillColor, 0.10) : quickActionMouse.containsMouse ? controlCenter.cardWash(restFillColor, 0.06) : restFillColor
         strokeColor: quickActionMouse.containsMouse ? (danger ? controlCenter.warningColor : activeColor) : active ? Qt.rgba(activeColor.r, activeColor.g, activeColor.b, 0.45) : controlCenter.softBorderColor
         strokeWidth: Tokens.borderThin
 
@@ -1250,6 +1483,23 @@ Item {
         }
     }
 
+    // Fixed line boxes keep the reading grid independent of font leading.
+    component BatteryReading: Text {
+        id: reading
+
+        FontMetrics {
+            id: readingMetrics
+            font: reading.font
+        }
+
+        color: controlCenter.textColor
+        font.family: controlCenter.textFamily
+        font.weight: Tokens.weightTitle
+        baselineOffset: (height - readingMetrics.height) / 2 + readingMetrics.ascent
+        verticalAlignment: Text.AlignVCenter
+        elide: Text.ElideRight
+    }
+
     // Vertical fill track (volume/brightness). Drag or click anywhere in
     // the track to set `value` immediately - no separate thumb, matching
     // the flat style of the toggle rows above.
@@ -1278,6 +1528,12 @@ Item {
         // whatever is left after the readout above it, so the caller does not
         // have to know how tall that readout is.
         property int availableHeight: 0
+
+        function readableOn(fill) {
+            const lin = c => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+            const y = 0.2126 * lin(fill.r) + 0.7152 * lin(fill.g) + 0.0722 * lin(fill.b);
+            return y > 0.30 ? Qt.darker(fill, 4) : "#F4FAEE";
+        }
 
         signal moved(real value)
 
@@ -1325,7 +1581,7 @@ Item {
             // track is a single continuous run rather than a container, and a
             // partial radius on something this narrow reads as a mistake.
             radius: width / 2
-            color: trackMouse.containsMouse ? Qt.lighter(slider.trackColor, 1.5) : slider.trackColor
+            color: trackMouse.containsMouse ? Qt.rgba(slider.trackColor.r, slider.trackColor.g, slider.trackColor.b, Math.min(1, slider.trackColor.a * 1.5)) : slider.trackColor
             opacity: slider.interactive ? 1 : 0.4
             // `clip: true` clips to the bounding RECT, not to the rounded
             // corners, so it cannot hold the fill inside the pill on its own -
@@ -1370,7 +1626,7 @@ Item {
                 // Flips as the fill passes the glyph's own midline: over the
                 // accent fill the panel's light text colour has almost no
                 // contrast left.
-                iconColor: track.iconOnFill ? Qt.darker(slider.fillColor, 4) : slider.textColor
+                iconColor: track.iconOnFill ? slider.readableOn(slider.fillColor) : slider.textColor
 
                 Behavior on iconColor {
                     ColorAnimation { duration: Tokens.durFast; easing.type: Tokens.easeStandard }

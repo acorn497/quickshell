@@ -1,0 +1,1 @@
+Persona: a cognitive psychologist studying attention, task switching, working memory and interruption recovery. Cares about resumption lag, prospective memory ('I need to come back to this'), cognitive load and habit formation.

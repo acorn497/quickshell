@@ -1,182 +1,57 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 
 Item {
+    id: systemPage
     required property var settings
-
-    // Two manually positioned sections separated by one space5 gap.
-    // Keep in sync with the `y` binding on inputProfiles below.
-    implicitHeight: systemContent.implicitHeight + inputProfiles.implicitHeight + Tokens.space5
+    implicitHeight: content.implicitHeight
 
     Column {
-        id: systemContent
-
+        id: content
         width: parent.width
         spacing: Tokens.space3
-        visible: settings.selectedSettingsTab === 2
-
-        SectionLabel {
-            text: "Cursor"
-            textColor: settings.textColor
-            textFamily: settings.textFamily
-        }
-
-        SettingsCard {
-            width: parent.width
-            height: 98
-            fillColor: settings.cardColor
-
-            Column {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.leftMargin: 18
-                anchors.rightMargin: 18
-                spacing: Tokens.space3
-
-                Row {
-                    width: parent.width
-                    height: 30
-                    spacing: Tokens.space2
-
-                    SvgIcon {
-                        anchors.verticalCenter: parent.verticalCenter
-                        iconName: "circle-plus"
-                        iconSize: Tokens.iconSmall
-                        opacity: 0.74
-                    }
-
-                    Column {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - Tokens.iconSmall - Tokens.space2
-                        spacing: Tokens.space0
-
-                        Text {
-                            text: "Cursor Size"
-                            color: settings.textColor
-                            font.family: settings.titleFamily
-                            font.weight: Tokens.weightEmphasis
-                            font.pixelSize: Tokens.textBodyLarge
-                        }
-
-                        Text {
-                            text: "Bibata Modern Classic · 16–48 px"
-                            color: settings.mutedTextColor
-                            font.family: settings.textFamily
-                            font.weight: Tokens.weightBody
-                            font.pixelSize: Tokens.textSmall
-                        }
-                    }
-                }
-
-                Row {
-                    width: parent.width
-                    height: 24
-                    spacing: Tokens.space3
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 24
-                        text: "16"
-                        color: settings.mutedTextColor
-                        font.family: settings.textFamily
-                        font.pixelSize: Tokens.textSmall
-                    }
-
-                    Rectangle {
-                        id: cursorSizeTrack
-
-                        anchors.verticalCenter: parent.verticalCenter
-                        // Row leftovers: 24px min label + 42px readout + two gaps.
-                        width: parent.width - 24 - 42 - Tokens.space3 * 2
-                        height: 3
-                        radius: 2
-                        color: settings.softBorderColor
-
-                        Rectangle {
-                            width: parent.width * (settings.pendingCursorSize - 16) / 32
-                            height: parent.height
-                            radius: parent.radius
-                            color: settings.accentColor
-                        }
-
-                        Rectangle {
-                            x: Math.max(0, Math.min(parent.width - width, parent.width * (settings.pendingCursorSize - 16) / 32 - width / 2))
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 12
-                            height: 12
-                            radius: height / 2
-                            color: settings.textColor
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            anchors.margins: -7
-                            cursorShape: Qt.PointingHandCursor
-                            onPressed: function(mouse) {
-                                settings.setCursorSizeFromPosition(mouse.x - 7, cursorSizeTrack.width);
-                            }
-                            onPositionChanged: function(mouse) {
-                                if (pressed)
-                                    settings.setCursorSizeFromPosition(mouse.x - 7, cursorSizeTrack.width);
-                            }
-                            onReleased: settings.commitCursorSize()
-                            onCanceled: settings.pendingCursorSize = settings.cursorSize
-                        }
-                    }
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 42
-                        text: settings.pendingCursorSize + " px"
-                        color: settings.textColor
-                        font.family: settings.textFamily
-                        font.pixelSize: Tokens.textBody
-                        horizontalAlignment: Text.AlignRight
-                    }
-                }
-            }
-        }
 
         SectionLabel {
             text: "Power"
             textColor: settings.textColor
             textFamily: settings.textFamily
-            topPadding: Tokens.space5 - Tokens.space3
         }
 
         SettingsCard {
             width: parent.width
-            height: 138
+            height: performanceContent.implicitHeight + Tokens.space3 * 4
             fillColor: settings.cardColor
 
             Column {
+                id: performanceContent
+
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                anchors.leftMargin: 18
-                anchors.rightMargin: 18
+                anchors.leftMargin: Tokens.settingsRowInset
+                anchors.rightMargin: Tokens.settingsRowInset
                 spacing: Tokens.space3
 
                 Row {
                     width: parent.width
                     height: 30
-                    spacing: Tokens.space2
+                    spacing: Tokens.settingsIconGap
 
                     SvgIcon {
                         anchors.verticalCenter: parent.verticalCenter
-                        iconName: "moon"
+                        iconName: PowerProfileService.icon
                         iconSize: Tokens.iconSmall
                         opacity: 0.74
                     }
 
                     Column {
                         anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - Tokens.iconSmall - Tokens.space2
+                        width: parent.width - Tokens.iconSmall - Tokens.settingsIconGap
                         spacing: Tokens.space0
 
                         Text {
-                            text: "Lid Close Action"
+                            text: "Performance Mode"
                             color: settings.textColor
                             font.family: settings.titleFamily
                             font.weight: Tokens.weightEmphasis
@@ -184,18 +59,7 @@ Item {
                         }
 
                         Text {
-                            text: {
-                                switch (settings.lidCloseAction) {
-                                case "lock-suspend":
-                                    return "Lock, then suspend";
-                                case "display-off":
-                                    return "Turn the display off";
-                                case "none":
-                                    return "Do nothing";
-                                default:
-                                    return "Suspend the system";
-                                }
-                            }
+                            text: PowerProfileService.available ? PowerProfileService.label : "Not available on this device"
                             color: settings.mutedTextColor
                             font.family: settings.textFamily
                             font.weight: Tokens.weightBody
@@ -205,24 +69,25 @@ Item {
                 }
 
                 Grid {
-                    id: lidCloseActionGrid
+                    id: performanceGrid
 
                     width: parent.width
-                    // Two rows of pills; keep in sync with PillButton.implicitHeight.
-                    height: 28 * 2 + rowSpacing
+                    visible: PowerProfileService.available
+                    // Rows of pills; keep in sync with PillButton.implicitHeight.
+                    height: 28 * Math.ceil(PowerProfileService.choices.length / 2) + rowSpacing * (Math.ceil(PowerProfileService.choices.length / 2) - 1)
                     columns: 2
                     columnSpacing: Tokens.space2
                     rowSpacing: Tokens.space2
 
                     Repeater {
-                        model: settings.lidCloseActionOptions
+                        model: PowerProfileService.choices
 
                         PillButton {
-                            required property var modelData
+                            required property string modelData
 
-                            width: (lidCloseActionGrid.width - lidCloseActionGrid.columnSpacing) / 2
-                            label: modelData.label
-                            selected: settings.lidCloseAction === modelData.value
+                            width: (performanceGrid.width - performanceGrid.columnSpacing) / 2
+                            label: PowerProfileService.labelFor(modelData)
+                            selected: PowerProfileService.profile === modelData
                             interactive: true
                             selectedColor: settings.activeFillColor
                             backgroundColor: settings.mutedCardColor
@@ -230,20 +95,174 @@ Item {
                             mutedTextColor: settings.mutedTextColor
                             textFamily: settings.textFamily
                             textSize: Tokens.textSmall
-                            onClicked: settings.setLidCloseAction(modelData.value)
+                            onClicked: PowerProfileService.setProfile(modelData)
                         }
                     }
                 }
             }
         }
-    }
 
-    SettingsInputProfiles {
-        id: inputProfiles
+        SectionLabel {
+            text: "Startup"
+            textColor: settings.textColor
+            textFamily: settings.textFamily
+            topPadding: Tokens.space5 - Tokens.space3
+        }
 
-        y: systemContent.implicitHeight + Tokens.space5
-        width: parent.width
-        visible: settings.selectedSettingsTab === 2
-        settings: parent.settings
+        SettingsRow {
+            settings: systemPage.settings
+            height: Tokens.settingsRowHeight + Tokens.space3
+            iconName: "rocket"
+            title: "Login Splash"
+            subtitle: "Covers the screen while the shell loads after login"
+            labelWidth: 0
+
+            PillButton {
+                Layout.preferredWidth: 84
+                label: "Preview"
+                interactive: true
+                selected: false
+                selectedColor: settings.activeFillColor
+                backgroundColor: settings.mutedCardColor
+                selectedTextColor: settings.textColor
+                mutedTextColor: settings.mutedTextColor
+                textFamily: settings.textFamily
+                textSize: Tokens.textSmall
+                onClicked: settings.previewSplash()
+            }
+        }
+
+        SectionLabel {
+            text: "Sounds"
+            textColor: settings.textColor
+            textFamily: settings.textFamily
+            topPadding: Tokens.space5 - Tokens.space3
+        }
+
+        SettingsRow {
+            settings: systemPage.settings
+            iconName: "volume-2"
+            title: "Sounds"
+            subtitle: "Play sound effects from the shell"
+            resetKeys: ["soundsEnabled"]
+            labelWidth: 0
+            ToggleSwitch {
+                checked: settings.soundsEnabled
+                onColor: settings.activeFillColor
+                offColor: settings.offFillColor
+                knobColor: settings.textColor
+                onToggled: function(checked) {
+                    settings.setSoundPreference("soundsEnabled", checked);
+                }
+            }
+        }
+
+        SettingsRow {
+            settings: systemPage.settings
+            height: Tokens.settingsRowHeight + Tokens.space3
+            enabled: settings.soundsEnabled
+            opacity: settings.soundsEnabled ? 1 : 0.5
+            iconName: "bell"
+            title: "Notification Sounds"
+            subtitle: "Chime on new notifications, muted by Do Not Disturb"
+            resetKeys: ["soundAlertsEnabled"]
+            labelWidth: 0
+
+            PillButton {
+                Layout.preferredWidth: 72
+                label: "Preview"
+                interactive: true
+                selected: false
+                selectedColor: settings.activeFillColor
+                backgroundColor: settings.mutedCardColor
+                selectedTextColor: settings.textColor
+                mutedTextColor: settings.mutedTextColor
+                textFamily: settings.textFamily
+                textSize: Tokens.textSmall
+                onClicked: SoundService.preview("notification")
+            }
+
+            ToggleSwitch {
+                checked: settings.soundAlertsEnabled
+                onColor: settings.activeFillColor
+                offColor: settings.offFillColor
+                knobColor: settings.textColor
+                onToggled: function(checked) {
+                    settings.setSoundPreference("soundAlertsEnabled", checked);
+                }
+            }
+        }
+
+        SettingsRow {
+            settings: systemPage.settings
+            height: Tokens.settingsRowHeight + Tokens.space3
+            enabled: settings.soundsEnabled
+            opacity: settings.soundsEnabled ? 1 : 0.5
+            iconName: "plug-zap"
+            title: "System Sounds"
+            subtitle: "Charger, low battery and Bluetooth devices"
+            resetKeys: ["soundSystemEnabled"]
+            labelWidth: 0
+
+            PillButton {
+                Layout.preferredWidth: 72
+                label: "Preview"
+                interactive: true
+                selected: false
+                selectedColor: settings.activeFillColor
+                backgroundColor: settings.mutedCardColor
+                selectedTextColor: settings.textColor
+                mutedTextColor: settings.mutedTextColor
+                textFamily: settings.textFamily
+                textSize: Tokens.textSmall
+                onClicked: SoundService.preview("power-plug")
+            }
+
+            ToggleSwitch {
+                checked: settings.soundSystemEnabled
+                onColor: settings.activeFillColor
+                offColor: settings.offFillColor
+                knobColor: settings.textColor
+                onToggled: function(checked) {
+                    settings.setSoundPreference("soundSystemEnabled", checked);
+                }
+            }
+        }
+
+        SettingsRow {
+            settings: systemPage.settings
+            height: Tokens.settingsRowHeight + Tokens.space3
+            enabled: settings.soundsEnabled
+            opacity: settings.soundsEnabled ? 1 : 0.5
+            iconName: "volume-1"
+            title: "Interface Feedback"
+            subtitle: "Volume slider, window and wallpaper drags"
+            resetKeys: ["soundFeedbackEnabled"]
+            labelWidth: 0
+
+            PillButton {
+                Layout.preferredWidth: 72
+                label: "Preview"
+                interactive: true
+                selected: false
+                selectedColor: settings.activeFillColor
+                backgroundColor: settings.mutedCardColor
+                selectedTextColor: settings.textColor
+                mutedTextColor: settings.mutedTextColor
+                textFamily: settings.textFamily
+                textSize: Tokens.textSmall
+                onClicked: SoundService.preview("volume-change")
+            }
+
+            ToggleSwitch {
+                checked: settings.soundFeedbackEnabled
+                onColor: settings.activeFillColor
+                offColor: settings.offFillColor
+                knobColor: settings.textColor
+                onToggled: function(checked) {
+                    settings.setSoundPreference("soundFeedbackEnabled", checked);
+                }
+            }
+        }
     }
 }

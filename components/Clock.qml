@@ -16,8 +16,7 @@ Text {
     property bool fixedWidth: false
     property real reservedContentWidth: 0
 
-    function currentText() {
-        const now = new Date();
+    function currentText(now) {
         const value = Qt.formatDateTime(now, format);
 
         if (!blinkColon || now.getSeconds() % 2 === 0)
@@ -30,7 +29,7 @@ Text {
     font.family: textFamily
     font.weight: Tokens.weightTitle
     font.pixelSize: textSize
-    text: currentText()
+    text: currentText(ClockService.now)
     width: fixedWidth ? Math.ceil(reservedContentWidth) + leftPadding + rightPadding : implicitWidth
 
     TextMetrics {
@@ -181,14 +180,5 @@ Text {
     onBlinkColonChanged: recomputeReservedWidth()
     onTextSizeChanged: recomputeReservedWidth()
     onTextFamilyChanged: recomputeReservedWidth()
-
-    Timer {
-        interval: 1000
-        running: true
-        repeat: true
-        onTriggered: {
-            clock.text = clock.currentText();
-        }
-    }
 
 }

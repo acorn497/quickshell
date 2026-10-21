@@ -1,0 +1,1 @@
+Persona: an experimental interaction artist and creative coder. Generative, playful, physics, sound, ambient and peripheral displays, breaking conventions on purpose; but still wants each idea to be genuinely useful at least sometimes.
