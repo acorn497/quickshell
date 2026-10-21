@@ -85,7 +85,11 @@ QtObject {
     property color accentAltColor: lightScheme ? (useDynamic ? dynamicAccentAltColor : "#14503F") : dimScheme ? (useDynamic ? dynamicAccentAltColor : "#8EEDC0") : dynamicAccentEnabled ? dynamicAccentAltColor : "#78E6B0"
     property color secondaryAccentColor: lightScheme ? (useDynamic ? dynamicAccentSecondaryColor : "#14503F") : dimScheme ? (useDynamic ? dynamicAccentSecondaryColor : "#8EEDC0") : dynamicAccentEnabled ? dynamicAccentSecondaryColor : "#78E6B0"
     property color tertiaryAccentColor: lightScheme ? (useDynamic ? dynamicAccentTertiaryColor : "#5A2E91") : dimScheme ? (useDynamic ? dynamicAccentTertiaryColor : "#E0B8FF") : dynamicAccentEnabled ? dynamicAccentTertiaryColor : "#D7A6FF"
-    property color warningColor: lightScheme ? "#A42828" : dimScheme ? "#FF8A8A" : "#F26D6D"
+    // Bright glass sits over a mid-luminance panel, where a saturated red loses
+    // luminance contrast, so it gets a lighter coral red (about 2:1 against
+    // that panel, versus 1.6:1 for #FF8A8A). Light text only, per the
+    // light-text scheme rule.
+    property color warningColor: lightScheme ? "#A42828" : brightScheme ? "#FFB4AB" : dimScheme ? "#FF8A8A" : "#F26D6D"
     readonly property color onAccentColor: readableForeground(accentColor)
     readonly property color onActiveFillColor: readableForeground(accentColor)
     readonly property color onDangerColor: readableForeground(warningColor)
