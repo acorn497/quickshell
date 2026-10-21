@@ -34,6 +34,13 @@ Singleton {
 
     readonly property int pomodoroDurationSeconds: phaseDuration(pomodoroPhase) + pomodoroDurationAdjustmentSeconds
 
+    // Local date the Today stats count for; the minute tick below keeps it
+    // current so the readouts reset at midnight while the shell runs.
+    property string todayKey: dateKey()
+    readonly property bool statsCurrent: Preferences.timerStatsDate === todayKey
+    readonly property int todaySessions: statsCurrent ? Preferences.timerStatsSessions : 0
+    readonly property int todayFocusSeconds: statsCurrent ? Preferences.timerStatsFocusSeconds : 0
+
     readonly property bool timerActive: timerState === "running" || timerState === "paused"
     readonly property bool pomodoroActive: pomodoroState === "running" || pomodoroState === "paused"
     readonly property bool active: timerActive || pomodoroActive
@@ -52,6 +59,26 @@ Singleton {
         return String(Math.floor(safeSeconds / secondsPerMinute)).padStart(timerTimeDigits, "0") + ":" + String(safeSeconds % secondsPerMinute).padStart(timerTimeDigits, "0");
     }
 
+    // "1h 40m" / "25m" / "0m"; whole minutes, rounded down.
+    function formatFocusTime(totalSeconds) {
+        const minutes = Math.floor(Math.max(0, totalSeconds) / secondsPerMinute);
+        const hours = Math.floor(minutes / 60);
+        return hours > 0 ? hours + "h " + (minutes % 60) + "m" : minutes + "m";
+    }
+
+    function dateKey() {
+        return Qt.formatDate(new Date(), "yyyy-MM-dd");
+    }
+
+    function recordFocusSession(seconds) {
+        todayKey = dateKey();
+        const sessions = todaySessions;
+        const focusSeconds = todayFocusSeconds;
+        Preferences.timerStatsDate = todayKey;
+        Preferences.timerStatsSessions = sessions + 1;
+        Preferences.timerStatsFocusSeconds = focusSeconds + Math.max(0, seconds);
+    }
+
     function formatDuration(totalSeconds) {
         const minutes = Math.round(totalSeconds / secondsPerMinute);
         return minutes + " MIN";
@@ -67,14 +94,25 @@ Singleton {
 
     function phaseName(phase) {
         if (phase === "shortBreak")
-            return "SHORT BREAK";
+            return "Short break";
         if (phase === "longBreak")
-            return "LONG BREAK";
-        return "FOCUS";
+            return "Long break";
+        return "Focus";
     }
 
+    // The timer sound replaces the notification sound; with the alarm off the
+    // notification keeps its own.
     function notify(title, body) {
-        Quickshell.execDetached(["/usr/bin/notify-send", "-a", "Quickshell", title, body]);
+        const args = ["/usr/bin/notify-send", "-a", "Quickshell"];
+        if (Preferences.timerAlarmSound !== "off")
+            args.push("-h", "boolean:suppress-sound:true");
+        args.push(title, body);
+        Quickshell.execDetached(args);
+    }
+
+    function playAlarm() {
+        if (Preferences.timerAlarmSound !== "off")
+            SoundService.play("timer-" + Preferences.timerAlarmSound);
     }
 
     function adjustTimerDuration(minutes) {
@@ -119,6 +157,15 @@ Singleton {
         timerState = "idle";
     }
 
+    // Unlike setTimerPreset, also works on a running countdown: restarts it.
+    function restartWithPreset(minutes) {
+        timerDurationSeconds = minutes * secondsPerMinute;
+        timerRemainingSeconds = timerDurationSeconds;
+        timerDeadline = 0;
+        timerState = "idle";
+        startTimer();
+    }
+
     function startTimer() {
         if (timerState === "running")
             return;
@@ -149,6 +196,7 @@ Singleton {
     function finishTimer() {
         timerRemainingSeconds = 0;
         timerState = "finished";
+        playAlarm();
         notify("Timer finished", "Your " + formatDuration(timerDurationSeconds).toLowerCase() + " countdown is complete.");
     }
 
@@ -182,8 +230,10 @@ Singleton {
 
     function finishPomodoroPhase(completedAt) {
         const nextDeadline = Number.isFinite(completedAt) ? completedAt : pomodoroDeadline;
+        const finishedPhaseSeconds = pomodoroDurationSeconds;
         pomodoroDurationAdjustmentSeconds = 0;
         if (pomodoroPhase === "focus") {
+            recordFocusSession(finishedPhaseSeconds);
             pomodoroCompletedSessions++;
             pomodoroPhase = pomodoroCompletedSessions % pomodoroCycleSessions === 0 ? "longBreak" : "shortBreak";
             notify("Focus session complete", (pomodoroPhase === "longBreak" ? "Long" : "Short") + " break started. Your timer is still running.");
@@ -192,6 +242,7 @@ Singleton {
             notify("Break complete", "Your next focus session has started. Timer is still running.");
         }
 
+        playAlarm();
         pomodoroRemainingSeconds = phaseDuration(pomodoroPhase);
         pomodoroDeadline = nextDeadline + pomodoroRemainingSeconds * millisecondsPerSecond;
         pomodoroRemainingSeconds = Math.max(0, Math.ceil((pomodoroDeadline - Date.now()) / millisecondsPerSecond));
@@ -211,6 +262,13 @@ Singleton {
             if (pomodoroRemainingSeconds === 0)
                 finishPomodoroPhase(pomodoroDeadline);
         }
+    }
+
+    Timer {
+        interval: 60 * millisecondsPerSecond
+        repeat: true
+        running: true
+        onTriggered: timerService.todayKey = timerService.dateKey()
     }
 
     Timer {

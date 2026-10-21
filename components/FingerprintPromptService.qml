@@ -13,6 +13,7 @@ Singleton {
     property string _phase: "idle"
     property int _requestId: 0
     property string _command: ""
+    property string _comm: ""
     property string _origin: ""
     property bool _trusted: false
     property int _timeoutMs: 0
@@ -24,6 +25,7 @@ Singleton {
     readonly property string phase: _phase
     readonly property int requestId: _requestId
     readonly property string command: _command
+    readonly property string comm: _comm
     readonly property string origin: _origin
     readonly property bool trusted: _trusted
     readonly property int timeoutMs: _timeoutMs
@@ -89,6 +91,7 @@ Singleton {
         if (event === "request") {
             _requestId = message.id;
             _command = typeof message.command === "string" ? message.command : "";
+            _comm = typeof message.comm === "string" ? message.comm : "";
             _origin = typeof message.origin === "string" ? message.origin : "";
             _trusted = message.trusted === true;
             _timeoutMs = typeof message.timeoutMs === "number" && isFinite(message.timeoutMs)

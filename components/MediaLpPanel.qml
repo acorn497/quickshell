@@ -20,12 +20,14 @@ Item {
     signal playerTargetToggled
 
     readonly property bool hasTrack: !!player && !!player.trackTitle
+    // Privacy mode keeps the transport and stops naming the track.
+    readonly property bool concealed: PrivacyModeService.enabled
     // Reuses the position-refresh timer already below (LyricsService.
     // currentIndex reads player.position directly, so whatever keeps that
     // fresh keeps this fresh too - no second timer needed). Checked against
     // LyricsService.player, not just hasTrack, so a lyric fetched for a
     // *different* app's track never shows under this app's art.
-    readonly property bool showLyricLine: lyricsEnabled && hasTrack && LyricsService.status === "synced" && LyricsService.player === player && LyricsService.currentIndex >= 0
+    readonly property bool showLyricLine: lyricsEnabled && hasTrack && !concealed && LyricsService.status === "synced" && LyricsService.player === player && LyricsService.currentIndex >= 0
     readonly property string currentLyricText: {
         if (!showLyricLine)
             return "";
@@ -122,7 +124,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     width: implicitWidth
                     height: implicitHeight
-                    artUrl: mediaPanel.hasTrack ? mediaPanel.player.trackArtUrl : ""
+                    artUrl: mediaPanel.hasTrack && !mediaPanel.concealed ? mediaPanel.player.trackArtUrl : ""
                     hasTrack: mediaPanel.hasTrack
                     playing: mediaPanel.isPlaying
                     active: mediaPanel.active
@@ -173,7 +175,7 @@ Item {
                             // that slides to reveal the rest reads better -
                             // truncation loses the ending permanently, a
                             // marquee only costs a few seconds.
-                            text: mediaPanel.hasTrack ? mediaPanel.player.trackTitle : "Your next record"
+                            text: !mediaPanel.hasTrack ? "Your next record" : mediaPanel.concealed ? "Now playing" : mediaPanel.player.trackTitle
                             textColor: mediaPanel.textColor
                             fontFamily: mediaPanel.textFamily
                             fontPixelSize: Tokens.textBody
@@ -182,7 +184,8 @@ Item {
 
                         MediaMarquee {
                             width: parent.width
-                            text: mediaPanel.hasTrack ? (mediaPanel.player.trackArtist || mediaPanel.player.trackAlbum || "") : "Start playing a track"
+                            text: !mediaPanel.hasTrack ? "Start playing a track" : mediaPanel.concealed ? "Hidden by Privacy Mode"
+                : (mediaPanel.player.trackArtist || mediaPanel.player.trackAlbum || "")
                             visible: text.length > 0
                             textColor: mediaPanel.mutedTextColor
                             fontFamily: mediaPanel.textFamily

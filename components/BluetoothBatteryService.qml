@@ -10,9 +10,13 @@ Singleton {
     id: root
 
     property var vendorBatteries: ({})
+    // The same single SPP connection also carries vendor noise-control state.
+    property var vendorNoiseControl: ({})
     property var watchedDevice: null
 
-    // Own the read-only vendor monitor through the existing detail-view watch.
+    signal noiseControlRequested(string mac, int mode)
+
+    // Own the vendor helper (battery + noise control) through the detail-view watch.
     GalaxyBudsBatteryProvider { service: root }
 
     function normalizeMac(mac) {
@@ -45,6 +49,33 @@ Singleton {
         const next = Object.assign({}, vendorBatteries);
         delete next[normalizeMac(mac)];
         vendorBatteries = next;
+    }
+
+    function setVendorNoiseControl(mac, mode) {
+        const key = normalizeMac(mac);
+        if (key.length !== 12 || !Number.isInteger(mode) || mode < 0 || mode > 3) return;
+        const next = Object.assign({}, vendorNoiseControl);
+        next[key] = mode;
+        vendorNoiseControl = next;
+    }
+
+    function clearVendorNoiseControl(mac) {
+        const next = Object.assign({}, vendorNoiseControl);
+        delete next[normalizeMac(mac)];
+        vendorNoiseControl = next;
+    }
+
+    function noiseControlFor(device) {
+        if (!device) return -1;
+        const mode = vendorNoiseControl[normalizeMac(device.address)];
+        return Number.isInteger(mode) && mode >= 0 && mode <= 3 ? mode : -1;
+    }
+
+    function requestNoiseControl(device, mode) {
+        if (!device || !Number.isInteger(mode) || mode < 0 || mode > 3) return;
+        const mac = normalizeMac(device.address);
+        if (mac.length !== 12) return;
+        noiseControlRequested(mac, mode);
     }
 
     function powerLabel(power) {

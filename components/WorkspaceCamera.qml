@@ -20,6 +20,7 @@ PanelWindow {
     property color accentColor: "#8FEA63"
     property color accentAltColor: "#78E6B0"
     property string monoFamily: "SF Mono"
+    property string textFamily: ""
     property real overviewScale: 0.36
     property real cameraScale: 1
     // Hyprland's decoration:rounding in world px. Overlays drawn on a window
@@ -39,6 +40,8 @@ PanelWindow {
     property string carryAddress: ""
     property int carrySourceWorkspaceId: -1
     property int carryTargetWorkspaceId: -1
+    property int carryStartCandidateId: 1
+    property string carryStartSelectedAddress: ""
     property bool keyboardCarry: false
     property real carryPointerX: 0
     property real carryPointerY: 0
@@ -304,6 +307,46 @@ PanelWindow {
         }
     }
 
+    // A held arrow key repeats every ~40ms and a touchpad scroll streams events, but every step
+    // restarts the pan's ease-in-out from rest, so stepping faster than a pan stutters the camera.
+    // Repeated input therefore steps at most once per pan, and a held key stops at the end
+    // instead of bouncing off it on every repeat.
+    property real lastPacedStepMs: 0
+    property real scrollAccum: 0
+
+    function pacedStep(direction, allowBounce) {
+        const next = candidateWorkspaceId + direction;
+        if ((next < 1 || next > workspaceCount) && !allowBounce)
+            return true;
+        const now = Date.now();
+        if (now - lastPacedStepMs < panDuration * 0.85)
+            return false;
+        lastPacedStepMs = now;
+        moveCandidate(direction);
+        return true;
+    }
+
+    function keyStep(direction, autoRepeat) {
+        if (autoRepeat) {
+            pacedStep(direction, false);
+            return;
+        }
+        lastPacedStepMs = Date.now();
+        moveCandidate(direction);
+    }
+
+    // One wheel notch (120) is one step; a touchpad adds up its small deltas to the same distance.
+    function scrollBy(delta) {
+        if (Math.abs(delta) < 1)
+            return;
+        if (scrollAccum !== 0 && (scrollAccum < 0) !== (delta < 0))
+            scrollAccum = 0;
+        scrollAccum += delta;
+        scrollIdle.restart();
+        if (Math.abs(scrollAccum) >= 120 && pacedStep(scrollAccum < 0 ? 1 : -1, true))
+            scrollAccum = 0;
+    }
+
     function moveCandidate(direction) {
         const next = candidateWorkspaceId + direction;
         if (next < 1 || next > workspaceCount) {
@@ -361,6 +404,8 @@ PanelWindow {
     function beginCarry(address, workspaceId, sceneX, sceneY, keyboard, grabFx, grabFy, sticky) {
         if (!open || closing || address.length === 0)
             return;
+        carryStartCandidateId = candidateWorkspaceId;
+        carryStartSelectedAddress = selectedAddress;
         carryAddress = address;
         carrySourceWorkspaceId = workspaceId;
         carryTargetWorkspaceId = keyboard ? candidateWorkspaceId : workspaceId;
@@ -399,7 +444,7 @@ PanelWindow {
         }
         updateCarryPlan();
         carryLiftAnimation.restart();
-        playCarrySound("button-pressed.oga");
+        SoundService.play("carry-pick");
         Qt.callLater(function() { camera.carryMorphReady = camera.carryAddress.length > 0; });
     }
 
@@ -421,13 +466,6 @@ PanelWindow {
         carryLiftAnimation.stop();
         carryTiltRelax.stop();
         stopEdgeDwell();
-    }
-
-    function playCarrySound(fileName) {
-        Quickshell.execDetached(["/usr/bin/canberra-gtk-play",
-            "--file=/usr/share/sounds/ocean/stereo/" + fileName,
-            "--description=Overview window carry",
-            "--cache-control=permanent"]);
     }
 
     function cancelCarry() {
@@ -475,10 +513,21 @@ PanelWindow {
         } else {
             controller.executeDrop(address, sourceId, targetId, plan);
         }
-        playCarrySound("button-pressed-modifier.oga");
+        SoundService.play("carry-drop");
         clearCarry();
-        candidateWorkspaceId = targetId;
-        selectedAddress = address;
+        if (followMovedWindow) {
+            candidateWorkspaceId = targetId;
+            selectedAddress = address;
+        } else {
+            const returnWorkspaceId = Math.max(1, Math.min(workspaceCount, carryStartCandidateId));
+            const returnClients = workspaceClients(returnWorkspaceId);
+            const movedAddresses = addresses;
+            const startAddressStillPresent = movedAddresses.indexOf(carryStartSelectedAddress) < 0
+                && returnClients.some(client => client.address === carryStartSelectedAddress);
+            const firstUnmovedClient = returnClients.find(client => movedAddresses.indexOf(client.address) < 0);
+            candidateWorkspaceId = returnWorkspaceId;
+            selectedAddress = startAddressStillPresent ? carryStartSelectedAddress : firstUnmovedClient ? firstUnmovedClient.address : "";
+        }
         controller.refreshWorkspaceData();
         if (followMovedWindow)
             land(targetId, address, movedToplevel);
@@ -787,11 +836,17 @@ PanelWindow {
         id: keyHandler
         anchors.fill: parent
         focus: camera.open
+        Keys.onReleased: event => {
+            if (!event.isAutoRepeat) {
+                const releasedKey = event.key;
+                Qt.callLater(function() { cameraHint.releaseKey(releasedKey); });
+            }
+        }
         Keys.onPressed: event => {
             // After the handler: marking rebuilds the hint's rows, which would
             // destroy the key that is mid-animation.
             const pressedKey = event.key;
-            Qt.callLater(function() { cameraHint.press(pressedKey); });
+            Qt.callLater(function() { cameraHint.pressKey(pressedKey); });
             if (event.key === Qt.Key_Escape) {
                 event.accepted = true;
                 if (camera.carryAddress.length > 0)
@@ -802,10 +857,10 @@ PanelWindow {
                     camera.closeToOriginal();
             } else if (event.key === Qt.Key_Left || event.key === Qt.Key_Up) {
                 event.accepted = true;
-                camera.moveCandidate(-1);
+                camera.keyStep(-1, event.isAutoRepeat);
             } else if (event.key === Qt.Key_Right || event.key === Qt.Key_Down) {
                 event.accepted = true;
-                camera.moveCandidate(1);
+                camera.keyStep(1, event.isAutoRepeat);
             } else if (event.key === Qt.Key_Tab) {
                 event.accepted = true;
                 if (camera.carryAddress.length === 0)
@@ -903,6 +958,8 @@ PanelWindow {
                     anchors.fill: parent
                     source: camera.wallpaperPath.length > 0 ? "file://" + camera.wallpaperPath : ""
                     fillMode: Image.PreserveAspectCrop
+                    sourceSize.width: Math.max(1, Math.round(camera.screenWidth * (camera.controller.screen ? camera.controller.screen.devicePixelRatio : 1)))
+                    sourceSize.height: Math.max(1, Math.round(camera.screenHeight * (camera.controller.screen ? camera.controller.screen.devicePixelRatio : 1)))
                     asynchronous: true
                     cache: true
                     visible: !camera.pluginModeSession
@@ -948,10 +1005,11 @@ PanelWindow {
                             dragWorkspaceId: plate.workspaceId
                             showIconBadge: false
                             iconSource: camera.controller.clientIconSource(clientSlot.client)
-                            fillColor: "#24101713"
-                            hoverColor: "#30101713"
-                            borderColor: "#30FFFFFF"
+                            fillColor: Qt.rgba(camera.backgroundColor.r, camera.backgroundColor.g, camera.backgroundColor.b, 0.14)
+                            hoverColor: Qt.rgba(camera.backgroundColor.r, camera.backgroundColor.g, camera.backgroundColor.b, 0.19)
+                            borderColor: Qt.rgba(camera.textColor.r, camera.textColor.g, camera.textColor.b, 0.19)
                             textColor: camera.textColor
+                            inkColor: camera.textColor
                             opacity: camera.pluginModeSession ? 0 : camera.carryAddress === clientSlot.client.address ? 0.42 : 1
                             onClicked: modifiers => {
                                 if (modifiers & Qt.ControlModifier)
@@ -1200,8 +1258,9 @@ PanelWindow {
         id: cameraHint
         overview: camera
         anchors.right: parent.right
+        anchors.rightMargin: Tokens.keyHintRightMargin
         anchors.bottom: parent.bottom
-        anchors.margins: Tokens.space4
+        anchors.bottomMargin: Tokens.keyHintBottomMargin
         visible: camera.open && !camera.closing
         z: 600
     }
@@ -1352,9 +1411,10 @@ PanelWindow {
             Rectangle {
                 anchors.fill: parent
                 radius: Tokens.radiusChip
-                color: markerHost.workspaceId === camera.controller.currentWorkspaceId ? "#70303A33" : "#60303A33"
+                color: Qt.rgba(camera.backgroundColor.r, camera.backgroundColor.g, camera.backgroundColor.b,
+                               markerHost.workspaceId === camera.controller.currentWorkspaceId ? 0.44 : 0.38)
                 border.width: markerHost.workspaceId === camera.candidateWorkspaceId ? Tokens.borderThick : Tokens.borderThin
-                border.color: markerHost.workspaceId === camera.candidateWorkspaceId ? camera.accentAltColor : "#35FFFFFF"
+                border.color: markerHost.workspaceId === camera.candidateWorkspaceId ? camera.accentAltColor : Qt.rgba(camera.textColor.r, camera.textColor.g, camera.textColor.b, 0.21)
             }
 
             Row {
@@ -1398,10 +1458,11 @@ PanelWindow {
         }
     }
 
+    // A pause in scrolling forgets the partial distance, so a later small scroll starts fresh.
     Timer {
-        id: wheelThrottle
-        interval: Tokens.durMedium
-        repeat: false
+        id: scrollIdle
+        interval: Tokens.durSlow
+        onTriggered: camera.scrollAccum = 0
     }
 
     Process {
@@ -1496,16 +1557,23 @@ PanelWindow {
         }
     }
 
+    // WheelHandler only sees one axis (vertical by default), so sideways scrolling needs its own.
+    // Each takes the events its axis dominates; a diagonal touchpad scroll counts once.
     WheelHandler {
         enabled: camera.open
         onWheel: event => {
-            if (wheelThrottle.running)
-                return;
-            const delta = Math.abs(event.angleDelta.x) > Math.abs(event.angleDelta.y) ? event.angleDelta.x : event.angleDelta.y;
-            if (Math.abs(delta) < 1)
-                return;
-            wheelThrottle.start();
-            camera.moveCandidate(delta < 0 ? 1 : -1);
+            if (Math.abs(event.angleDelta.y) >= Math.abs(event.angleDelta.x))
+                camera.scrollBy(event.angleDelta.y);
+            event.accepted = true;
+        }
+    }
+
+    WheelHandler {
+        enabled: camera.open
+        orientation: Qt.Horizontal
+        onWheel: event => {
+            if (Math.abs(event.angleDelta.x) > Math.abs(event.angleDelta.y))
+                camera.scrollBy(event.angleDelta.x);
             event.accepted = true;
         }
     }

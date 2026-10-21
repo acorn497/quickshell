@@ -7,6 +7,8 @@ Item {
     property var host
     property string title: ""
     property string countText: ""
+    // Accent-tinted count badge instead of the neutral one.
+    property bool countAccent: false
     default property alias actions: actionRow.data
 
     height: Tokens.pageHeaderHeight
@@ -43,8 +45,8 @@ Item {
             height: Tokens.space5
             visible: pageHeader.countText.length > 0
             radius: Tokens.radiusChip
-            color: pageHeader.host.panelMutedCardColor
-            border.color: pageHeader.host.softBorderColor
+            color: pageHeader.countAccent ? Qt.alpha(pageHeader.host.accentColor, 0.18) : pageHeader.host.panelMutedCardColor
+            border.color: pageHeader.countAccent ? Qt.alpha(pageHeader.host.accentColor, 0.45) : pageHeader.host.softBorderColor
             border.width: Tokens.borderThin
 
             Text {
@@ -52,8 +54,8 @@ Item {
 
                 anchors.centerIn: parent
                 text: pageHeader.countText
-                color: pageHeader.host.mutedTextColor
-                font.family: pageHeader.host.monoFamily
+                color: pageHeader.countAccent ? pageHeader.host.accentColor : pageHeader.host.mutedTextColor
+                font.family: pageHeader.host.textFamily
                 font.pixelSize: Tokens.textCaption
                 font.features: { "tnum": 1 }
             }

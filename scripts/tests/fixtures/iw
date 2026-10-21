@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+case "$*" in
+  "dev wlan0 info") printf 'Interface wlan0\n\ttype managed\n\tchannel 6 (2437 MHz), width: 20 MHz\n';;
+  "dev qsap0 info") printf 'Interface qsap0\n\ttype %s\n\tchannel 6 (2437 MHz), width: 20 MHz\n' "${WIFI_AP_QSAP_TYPE:-AP}";;
+  "dev wlan0") printf 'Interface wlan0\n';;
+  "dev qsap0 station dump") :;;
+  "dev") printf 'phy#0\n\tInterface wlan0\n';;
+  "list") printf 'Supported interface modes:\n * managed\n * AP\n';;
+  "reg get") printf 'country %s: DFS-ETSI\n' "${WIFI_AP_COUNTRY:-KR}";;
+  *) :;;
+esac

@@ -1,20 +1,16 @@
 import QtQuick
-import QtQuick.Controls
 
 Item {
+    id: workspacePage
     required property var settings
 
-    // Two manually positioned sections separated by one space5 gap. Keep in
-    // sync with the `y` binding on launcherContent below. Motion moved to
-    // SettingsCompositorPage.qml.
-    implicitHeight: workspaceContent.implicitHeight + launcherContent.implicitHeight + Tokens.space5
+    implicitHeight: content.implicitHeight
 
     Column {
-        id: workspaceContent
+        id: content
 
         width: parent.width
         spacing: Tokens.space3
-        visible: settings.selectedSettingsTab === 1
 
         SectionLabel {
             text: "Workspace Overview"
@@ -22,244 +18,82 @@ Item {
             textFamily: settings.textFamily
         }
 
-        SettingsCard {
-            width: parent.width
-            height: 54
-            fillColor: settings.cardColor
-
-            Row {
-                anchors.fill: parent
-                anchors.leftMargin: 18
-                anchors.rightMargin: 18
-                spacing: Tokens.space2
-
-                SvgIcon {
-                    anchors.verticalCenter: parent.verticalCenter
-                    iconName: "panel-bottom"
-                    iconSize: Tokens.iconSmall
-                    opacity: 0.74
-                }
-
-                Column {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - 74
-                    spacing: Tokens.space0
-
-                    Text {
-                        text: "Window Drag"
-                        color: settings.textColor
-                        font.family: settings.titleFamily
-                        font.weight: Tokens.weightEmphasis
-                        font.pixelSize: Tokens.textBodyLarge
-                    }
-
-                    Text {
-                        text: "Allow carrying windows between workspaces"
-                        color: settings.mutedTextColor
-                        font.family: settings.textFamily
-                        font.weight: Tokens.weightBody
-                        font.pixelSize: Tokens.textSmall
-                    }
-                }
-
-                ToggleSwitch {
-                    anchors.verticalCenter: parent.verticalCenter
-                    checked: settings.workspaceWindowDragEnabled
-                    onColor: settings.activeFillColor
-                    offColor: settings.offFillColor
-                    knobColor: settings.textColor
-                    onToggled: function(checked) {
-                        settings.workspaceWindowDragSelected(checked);
-                    }
+        SettingsRow {
+            settings: workspacePage.settings
+            iconName: "panel-bottom"
+            title: "Window Drag"
+            subtitle: "Allow carrying windows between workspaces"
+            resetKeys: ["workspaceWindowDragEnabled"]
+            labelWidth: 0
+            ToggleSwitch {
+                checked: settings.workspaceWindowDragEnabled
+                onColor: settings.activeFillColor
+                offColor: settings.offFillColor
+                knobColor: settings.textColor
+                onToggled: function(checked) {
+                    settings.workspaceWindowDragSelected(checked);
                 }
             }
         }
 
-        SettingsCard {
-            width: parent.width
-            height: 54
-            fillColor: settings.cardColor
-
-            Row {
-                anchors.fill: parent
-                anchors.leftMargin: 18
-                anchors.rightMargin: 18
-                spacing: Tokens.space2
-
-                SvgIcon {
-                    anchors.verticalCenter: parent.verticalCenter
-                    iconName: "link"
-                    iconSize: Tokens.iconSmall
-                    opacity: 0.74
-                }
-
-                Column {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - 74
-                    spacing: Tokens.space0
-
-                    Text {
-                        text: "Swap Tiling Windows"
-                        color: settings.textColor
-                        font.family: settings.titleFamily
-                        font.weight: Tokens.weightEmphasis
-                        font.pixelSize: Tokens.textBodyLarge
-                    }
-
-                    Text {
-                        text: "Use drop target for tiled windows"
-                        color: settings.mutedTextColor
-                        font.family: settings.textFamily
-                        font.weight: Tokens.weightBody
-                        font.pixelSize: Tokens.textSmall
-                    }
-                }
-
-                ToggleSwitch {
-                    anchors.verticalCenter: parent.verticalCenter
-                    checked: settings.workspaceTileSwapEnabled
-                    onColor: settings.activeFillColor
-                    offColor: settings.offFillColor
-                    knobColor: settings.textColor
-                    onToggled: function(checked) {
-                        settings.workspaceTileSwapSelected(checked);
-                    }
+        SettingsRow {
+            settings: workspacePage.settings
+            iconName: "link"
+            title: "Swap Tiling Windows"
+            subtitle: "Use drop target for tiled windows"
+            resetKeys: ["workspaceTileSwapEnabled"]
+            labelWidth: 0
+            ToggleSwitch {
+                checked: settings.workspaceTileSwapEnabled
+                onColor: settings.activeFillColor
+                offColor: settings.offFillColor
+                knobColor: settings.textColor
+                onToggled: function(checked) {
+                    settings.workspaceTileSwapSelected(checked);
                 }
             }
         }
 
-        SettingsCard {
-            width: parent.width
-            height: 54
-            fillColor: settings.cardColor
-
-            Row {
-                anchors.fill: parent
-                anchors.leftMargin: 18
-                anchors.rightMargin: 18
-                spacing: Tokens.space3
-
-                SvgIcon {
-                    anchors.verticalCenter: parent.verticalCenter
-                    iconName: "link"
-                    iconSize: Tokens.iconSmall
-                    opacity: 0.74
-                }
-
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 154
-                    text: "Swap Target"
-                    color: settings.textColor
-                    font.family: settings.titleFamily
-                    font.weight: Tokens.weightEmphasis
-                    font.pixelSize: Tokens.textBodyLarge
-                }
-
-                Item {
-                    width: Math.max(0, parent.width - Tokens.iconSmall - 154 - 76 - 72 - Tokens.space3 * 4)
-                    height: 1
-                }
-
-                Repeater {
-                    model: settings.swapTargetOptions
-
-                    PillButton {
-                        required property var modelData
-
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: modelData.width
-                        label: modelData.label
-                        selected: settings.tileSwapTargetMode === modelData.value
-                        interactive: true
-                        selectedColor: settings.activeFillColor
-                        backgroundColor: settings.mutedCardColor
-                        selectedTextColor: settings.textColor
-                        mutedTextColor: settings.mutedTextColor
-                        textFamily: settings.textFamily
-                        textSize: Tokens.textSmall
-                        onClicked: settings.tileSwapTargetModeSelected(modelData.value)
-                    }
+        SettingsRow {
+            settings: workspacePage.settings
+            iconName: "link"
+            title: "Swap Target"
+            resetKeys: ["tileSwapTargetMode"]
+            labelWidth: Tokens.settingsWideLabelWidth
+            contentSpacing: Tokens.space3
+            SettingsSegmented {
+                settings: workspacePage.settings
+                options: settings.swapTargetOptions
+                current: settings.tileSwapTargetMode
+                onSelected: function(value) {
+                    settings.tileSwapTargetModeSelected(value);
                 }
             }
         }
-    }
-
-    Column {
-        id: launcherContent
-
-        y: settings.selectedSettingsTab === 1 ? workspaceContent.implicitHeight + Tokens.space5 : 0
-        width: parent.width
-        spacing: Tokens.space3
-        visible: settings.selectedSettingsTab === 1
 
         SectionLabel {
             text: "Launcher"
             textColor: settings.textColor
             textFamily: settings.textFamily
+            topPadding: Tokens.space5 - Tokens.space3
         }
 
-        SettingsCard {
-            width: parent.width
-            height: 54
-            fillColor: settings.cardColor
-
-            Row {
-                anchors.fill: parent
-                anchors.leftMargin: 18
-                anchors.rightMargin: 18
-                spacing: Tokens.space3
-
-                SvgIcon {
-                    anchors.verticalCenter: parent.verticalCenter
-                    iconName: "search"
-                    iconSize: Tokens.iconSmall
-                    opacity: 0.74
-                }
-
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 154
-                    text: "Default Tab"
-                    color: settings.textColor
-                    font.family: settings.titleFamily
-                    font.weight: Tokens.weightEmphasis
-                    font.pixelSize: Tokens.textBodyLarge
-                }
-
-                Item {
-                    width: Math.max(0, parent.width - Tokens.iconSmall - 154 - 62 - 64 - Tokens.space3 * 4)
-                    height: 1
-                }
-
-                PillButton {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 62
-                    label: "Apps"
-                    selected: settings.launcherDefaultTab === 0
-                    interactive: true
-                    selectedColor: settings.activeFillColor
-                    backgroundColor: settings.mutedCardColor
-                    selectedTextColor: settings.textColor
-                    mutedTextColor: settings.mutedTextColor
-                    textFamily: settings.textFamily
-                    textSize: Tokens.textSmall
-                    onClicked: settings.launcherDefaultTabSelected(0)
-                }
-
-                PillButton {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 64
-                    label: "Files"
-                    selected: settings.launcherDefaultTab === 1
-                    interactive: true
-                    selectedColor: settings.activeFillColor
-                    backgroundColor: settings.mutedCardColor
-                    selectedTextColor: settings.textColor
-                    mutedTextColor: settings.mutedTextColor
-                    textFamily: settings.textFamily
-                    textSize: Tokens.textSmall
-                    onClicked: settings.launcherDefaultTabSelected(1)
+        SettingsRow {
+            settings: workspacePage.settings
+            iconName: "search"
+            title: "Default Tab"
+            resetKeys: ["launcherDefaultTab"]
+            labelWidth: Tokens.settingsWideLabelWidth
+            contentSpacing: Tokens.space3
+            SettingsSegmented {
+                settings: workspacePage.settings
+                options: [
+                    { "label": "Apps", "value": 0 },
+                    { "label": "Files", "value": 1 }
+                ]
+                current: settings.launcherDefaultTab
+                onSelected: function(value) {
+                    settings.launcherDefaultTabSelected(value);
                 }
             }
         }

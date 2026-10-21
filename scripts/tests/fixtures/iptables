@@ -1,0 +1,2 @@
+#!/usr/bin/env bash
+case "$*" in "-nL DOCKER-USER") exit 1;; *) exit 0;; esac

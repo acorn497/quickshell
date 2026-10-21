@@ -12,6 +12,7 @@ Item {
     property color mutedTextColor: "#A7B49F"
     property color warningColor: "#F26D6D"
     property color fillColor: "#8FEA63"
+    property color backgroundColor: "#F0333F36"
     property string textFamily: "SF Pro Text"
     property string tooltipText: ""
     property real strokeWidth: Tokens.space1
@@ -35,7 +36,7 @@ Item {
 
         ShapePath {
             fillColor: "transparent"
-            strokeColor: "#14FFFFFF"
+            strokeColor: Qt.rgba(batteryRing.textColor.r, batteryRing.textColor.g, batteryRing.textColor.b, 0.08)
             strokeWidth: batteryRing.strokeWidth
             capStyle: ShapePath.FlatCap
             PathAngleArc {
@@ -86,8 +87,8 @@ Item {
         parent: batteryRing
         visible: batteryHover.hovered
         text: batteryRing.tooltipText
-        backgroundColor: "#F0333F36"
-        borderColor: "#20FFFFFF"
+        backgroundColor: Qt.rgba(batteryRing.backgroundColor.r, batteryRing.backgroundColor.g, batteryRing.backgroundColor.b, 0.94)
+        borderColor: Qt.rgba(batteryRing.textColor.r, batteryRing.textColor.g, batteryRing.textColor.b, 0.13)
         textColor: batteryRing.textColor
         textFamily: batteryRing.textFamily
     }

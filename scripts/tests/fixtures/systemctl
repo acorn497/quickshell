@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+case "$1" in
+  cat)
+    if [ "${WIFI_AP_SYSTEMCTL_EXECSTART:-}" = unknown ]; then printf '[Service]\n# ExecStart intentionally unavailable\n';
+    elif [ -n "${WIFI_AP_SYSTEMCTL_EXECSTART:-}" ]; then printf '[Service]\nExecStart=%s\n' "$WIFI_AP_SYSTEMCTL_EXECSTART";
+    else exit 1; fi;;
+  is-active)
+    if [ "${WIFI_AP_SYSTEMCTL_IWD_ACTIVE:-0}" = 1 ] && { [ "${2:-}" = iwd ] || { [ "${2:-}" = --quiet ] && [ "${3:-}" = iwd ]; }; }; then
+      [ "${2:-}" = --quiet ] && exit 0
+      printf 'active\n'; exit 0
+    fi
+    exit 3;;
+  is-enabled)
+    if [ "${WIFI_AP_SYSTEMCTL_IWD_ENABLED:-0}" = 1 ] && [ "${2:-}" = iwd ]; then printf 'enabled\n'; exit 0; fi
+    printf 'disabled\n'; exit 1;;
+  daemon-reload) exit 0;;
+  *) exit 1;;
+esac

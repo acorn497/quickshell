@@ -139,10 +139,8 @@ Scope {
     readonly property int idleTimeoutMs: idleTimer.interval
     property real idleRestartedAt: 0
     property int authTimeoutMs: 8000
-    onLockStateChanged: {
-        if (lockState === "locked-password")
-            idleRestartedAt = Date.now();
-    }
+    // Drive the timer explicitly; restart()/stop() would break a running binding.
+    onLockStateChanged: idleTimerRestart()
 
     property string lockState: "idle"
     property bool curtainRevealed: false
@@ -265,7 +263,7 @@ Scope {
 
     function idleTimerRestart() {
         idleRestartedAt = Date.now();
-        if (lockState === "locked-password")
+        if (lockState === "locked-welcome" || lockState === "locked-password")
             idleTimer.restart();
         else
             idleTimer.stop();
@@ -306,8 +304,10 @@ Scope {
     Timer {
         id: idleTimer
         interval: 10000
-        running: lockPreview.lockState === "locked-password"
-        onTriggered: lockPreview.lockState = "locked-password-faded"
+        onTriggered: {
+            if (lockPreview.lockState === "locked-welcome" || lockPreview.lockState === "locked-password")
+                lockPreview.lockState = "locked-password-faded";
+        }
     }
 
     Timer {

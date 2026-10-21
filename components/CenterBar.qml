@@ -10,6 +10,7 @@ Rectangle {
     signal powerRequested()
     signal powerLockRequested()
     signal powerSleepRequested()
+    signal powerSessionEndRequested(string label, string command)
     signal englishInputRequested()
     // Passed straight through from ControlCenter's Wi-Fi password field, the
     // same way Settings/WallpaperPicker/LockScreen's identically-named
@@ -19,11 +20,21 @@ Rectangle {
     // Expanded state and geometry. Callers close other popups and flip
     // this before/after calling toggleControlCenter() (see shell.qml).
     property bool controlCenterOpen: false
+    // Slid up out of its window (e.g. while the wallpaper board previews a photo full screen).
+    property bool tuckedAway: false
     property bool powerMenuOpen: false
     // Published before powerMenuOpen flips, for the same reason as expanding.
     property bool powerMenuEntering: false
     property int powerMenuEnterDelay: 0
     property int powerMenuEnterDuration: 0
+    // The polkit prompt. Follows PolkitService rather than being opened by a
+    // caller; see syncAuthOpen().
+    property bool authOpen: false
+    property bool authHandoff: false
+    property bool authEntering: false
+    property int authEnterDelay: 0
+    property int authEnterDuration: 0
+    property var authResumeMenu: null
     property int launcherDefaultTab: 0
     // Which control-center tab is showing, and which half of "connectivity"
     // if that's the one. Owned here (like controlCenterOpen) rather than in
@@ -127,14 +138,94 @@ Rectangle {
         interval: Tokens.durBarCollapse
     }
 
+    readonly property bool authSettled: !promptActive && !authOpen && !fingerprintPrompt.active
+        && FingerprintPromptService.phase === "idle" && !PolkitService.active && !promptBlockTimer.running
+
+    onAuthSettledChanged: {
+        if (authSettled && authResumeMenu !== null)
+            authResumeTimer.restart();
+        else if (!authSettled)
+            authResumeTimer.stop();
+    }
+
+    Timer {
+        id: authResumeTimer
+        // Let adjacent PAM requests reuse the folded bar without flashing a menu.
+        interval: 150
+        onTriggered: {
+            if (!centerBar.authSettled)
+                return;
+            const menu = centerBar.authResumeMenu;
+            centerBar.authResumeMenu = null;
+            if (!menu)
+                return;
+            if (menu.kind === "power")
+                centerBar.setPowerMenuOpen(true);
+            else if (menu.kind === "controlCenter")
+                centerBar.openControlCenterTab(menu.tab, menu.mode);
+        }
+    }
+
+    function rememberMenuForAuth() {
+        if (authResumeMenu !== null)
+            return;
+        if (controlCenterOpen) {
+            const mode = activeTab === "connectivity" ? connectivityMode
+                : activeTab === "launch" ? launchMode : "";
+            authResumeMenu = { kind: "controlCenter", tab: activeTab, mode: mode };
+        } else if (powerMenuOpen) {
+            authResumeMenu = { kind: "power" };
+        }
+    }
+
+    function forgetAuthResumeMenu() {
+        authResumeMenu = null;
+        authResumeTimer.stop();
+    }
+
+    function resumeMenuFromAuth() {
+        const menu = authResumeMenu;
+        authResumeMenu = null;
+        authResumeTimer.stop();
+        if (!menu)
+            return;
+
+        promptTransition = false;
+        if (menu.kind === "controlCenter") {
+            setActiveTab(menu.tab, menu.mode);
+            overviewResetTimer.stop();
+            expanding = true;
+            promptShape = "none";
+            promptResizeTimer.stop();
+            controlCenterOpen = true;
+        } else if (menu.kind === "power") {
+            powerMenuEnterDelay = bodyExitDuration;
+            powerMenuEnterDuration = Math.max(1, Tokens.durBarExpand - powerMenuEnterDelay);
+            expanding = height < powerStrip.stripHeight;
+            powerMenuEntering = true;
+            promptShape = "none";
+            promptResizeTimer.stop();
+            powerMenuOpen = true;
+        }
+    }
+
     Connections {
         target: FingerprintPromptService
 
         function closeForFingerprintRequest() {
+            const closedPanel = centerBar.controlCenterOpen || centerBar.powerMenuOpen;
+            if (FingerprintPromptService.phase !== "idle"
+                    && closedPanel)
+                centerBar.rememberMenuForAuth();
             if (FingerprintPromptService.phase !== "idle" && centerBar.controlCenterOpen)
                 centerBar.closeControlCenter();
             if (FingerprintPromptService.phase !== "idle" && centerBar.powerMenuOpen)
                 centerBar.closePowerMenu();
+            if (FingerprintPromptService.phase !== "idle" && closedPanel) {
+                fingerprintPrompt.panelExitDuration = centerBar.bodyExitDuration;
+                fingerprintPrompt.enterFromPanel = true;
+                promptBlockTimer.stop();
+            }
         }
 
         function onPhaseChanged() {
@@ -143,6 +234,108 @@ Rectangle {
 
         function onRequestIdChanged() {
             closeForFingerprintRequest();
+        }
+    }
+
+    // A polkit request takes the bar over from the power strip and the control
+    // center once it asks for typed input, and stays open while the request is
+    // active. A fingerprint-first PAM stack keeps the bar on the fingerprint
+    // prompt until polkit asks for the password (handOffToPolkit() then grows
+    // that window straight into this prompt); later fingerprint requests
+    // stay off screen (blocked below) while the reader works without it.
+    function syncAuthOpen() {
+        const open = PolkitService.active
+            && (authOpen || (!promptActive && FingerprintPromptService.phase === "idle" && PolkitService.awaitingInput));
+        if (open === authOpen)
+            return;
+
+        promptTransition = false;
+        if (open) {
+            authHandoff = false;
+            const fromPanel = controlCenterOpen || powerMenuOpen;
+            authEnterDelay = fromPanel ? bodyExitDuration : headerExitDuration;
+            authEnterDuration = Math.max(1, (fromPanel ? Tokens.durBarCollapse : Tokens.durBarExpand) - authEnterDelay);
+            expanding = !fromPanel;
+            authEntering = true;
+            authOpen = true;
+            rememberMenuForAuth();
+            if (powerMenuOpen) {
+                powerMenuEntering = false;
+                powerMenuOpen = false;
+            }
+            if (controlCenterOpen)
+                setControlCenterOpen(false);
+        } else {
+            authHandoff = false;
+            expanding = false;
+            authEntering = false;
+            authOpen = false;
+            if (authResumeMenu !== null && FingerprintPromptService.phase === "idle"
+                    && !fingerprintPrompt.active) {
+                resumeMenuFromAuth();
+            } else {
+                promptBlockTimer.restart();
+            }
+        }
+    }
+
+    function handOffToPolkit(notice, durationMs) {
+        if (!PolkitService.active)
+            return;
+        // The scanner window grows into the password prompt instead of folding back to the bar.
+        authHandoff = true;
+        authEntering = true;
+        authEnterDelay = 0;
+        authEnterDuration = durationMs;
+        polkitPrompt.fallbackNotice = notice;
+        rememberMenuForAuth();
+        authOpen = true;
+        if (powerMenuOpen) {
+            powerMenuEntering = false;
+            powerMenuOpen = false;
+        }
+        if (controlCenterOpen)
+            setControlCenterOpen(false);
+        setPromptShape("none", durationMs, true);
+    }
+
+    // A password the prompt handed over was accepted: fold into the same
+    // verdict capsule a fingerprint match uses instead of collapsing to the bar.
+    function playAuthSuccess() {
+        if (!authOpen)
+            return;
+        if (!fingerprintPrompt.playPasswordVerdict(PolkitService.message))
+            return;
+        authHandoff = false;
+        authEntering = false;
+        authOpen = false;
+    }
+
+    onPromptActiveChanged: syncAuthOpen()
+    Component.onCompleted: syncAuthOpen()
+
+    Connections {
+        target: PolkitService
+
+        function onActiveChanged() {
+            centerBar.syncAuthOpen();
+        }
+
+        function onAwaitingInputChanged() {
+            centerBar.syncAuthOpen();
+        }
+
+        function onSucceededChanged() {
+            if (PolkitService.succeeded)
+                centerBar.playAuthSuccess();
+        }
+    }
+
+    Connections {
+        target: FingerprintPromptService
+
+        function onPhaseChanged() {
+            centerBar.syncAuthOpen();
         }
     }
 
@@ -157,7 +350,7 @@ Rectangle {
     readonly property int headerReturnDuration: Math.round(Tokens.durBarCollapse * 0.6)
 
     function setPowerMenuOpen(open) {
-        if (open && (promptActive || FingerprintPromptService.phase !== "idle"))
+        if (open && (promptActive || authOpen || FingerprintPromptService.phase !== "idle"))
             return;
         if (open === powerMenuOpen)
             return;
@@ -186,7 +379,7 @@ Rectangle {
     function closePowerMenu() { setPowerMenuOpen(false); }
 
     function setControlCenterOpen(open) {
-        if (open && (promptActive || FingerprintPromptService.phase !== "idle"))
+        if (open && (promptActive || authOpen || FingerprintPromptService.phase !== "idle"))
             return;
         if (open === controlCenterOpen)
             return;
@@ -273,13 +466,42 @@ Rectangle {
     }
 
     anchors.horizontalCenter: parent.horizontalCenter
+    // y, not a transform: the window's input/blur masks and the wallpaper board's bar hole all read it.
+    // The window starts at the screen top, so padRow is the gap above the bar and a negative y slides
+    // it off screen. `tuck` runs 0 (home) .. 1 (above the screen): leaving, the bar dips a few px
+    // before it shoots up (InBack); coming back it drops in past home and settles (OutBack).
+    property real tuck: 0
+    y: Tokens.padRow - tuck * (height + Tokens.padRow * 2)
+
+    NumberAnimation {
+        id: tuckAnim
+        target: centerBar
+        property: "tuck"
+    }
+
+    onTuckedAwayChanged: {
+        tuckAnim.stop();
+        tuckAnim.to = tuckedAway ? 1 : 0;
+        tuckAnim.duration = Math.round(Tokens.durModalEnter * (tuckedAway ? 1.5 : 1.8));
+        tuckAnim.easing.type = tuckedAway ? Easing.InBack : Easing.OutBack;
+        tuckAnim.easing.overshoot = tuckedAway ? 1.2 : 0.9;
+        tuckAnim.start();
+    }
+
+    // Put the bar straight back while something opaque (the wallpaper shutter) covers it.
+    function snapHome() {
+        tuckAnim.stop();
+        tuck = 0;
+    }
     width: promptShape === "window" ? fingerprintPrompt.windowWidth
         : promptShape === "capsule" ? fingerprintPrompt.capsuleWidth
+        : authOpen ? polkitPrompt.stripWidth
         : powerMenuOpen ? powerStrip.stripWidth : controlCenterOpen ? expandedWidth : Math.ceil(contentRow.implicitWidth + contentLeftPadding + contentRightPadding)
     height: promptShape === "window" ? fingerprintPrompt.windowHeight
         : promptShape === "capsule" ? Tokens.barHeight
+        : authOpen ? polkitPrompt.stripHeight
         : powerMenuOpen ? powerStrip.stripHeight : controlCenterOpen ? expandedHeight : Tokens.barHeight
-    radius: promptShape === "window" ? fingerprintPrompt.windowRadius : barRadius
+    radius: promptShape === "window" || authOpen ? fingerprintPrompt.windowRadius : barRadius
     color: backgroundColor
     border.width: Tokens.borderThin + 0.5
     border.color: fingerprintPrompt.borderOverride ? fingerprintPrompt.borderOverrideColor : borderColor
@@ -323,7 +545,7 @@ Rectangle {
     // expanded placeholder area below) toggles the control center.
     MouseArea {
         anchors.fill: parent
-        enabled: !centerBar.promptActive && !centerBar.powerMenuOpen
+        enabled: !centerBar.promptActive && !centerBar.powerMenuOpen && !centerBar.authOpen
         onClicked: centerBar.controlCenterRequested()
     }
 
@@ -342,8 +564,8 @@ Rectangle {
         // collapsed-only controls (notifications, clock, media disc,
         // battery) fade out and stop accepting input rather than sitting
         // underneath/behind the control center content.
-        opacity: centerBar.controlCenterOpen || centerBar.promptActive || centerBar.powerMenuOpen ? 0 : 1
-        enabled: !centerBar.controlCenterOpen && !centerBar.promptActive && !centerBar.powerMenuOpen
+        opacity: centerBar.controlCenterOpen || centerBar.promptActive || centerBar.powerMenuOpen || centerBar.authOpen ? 0 : 1
+        enabled: !centerBar.controlCenterOpen && !centerBar.promptActive && !centerBar.powerMenuOpen && !centerBar.authOpen
 
         // Staged against the bar's resize rather than sharing its duration:
         // on open the header clears out well before the body arrives, on
@@ -359,6 +581,51 @@ Rectangle {
 
                 NumberAnimation {
                     duration: centerBar.expanding ? centerBar.headerExitDuration : centerBar.headerReturnDuration
+                    easing.type: Tokens.easeStandard
+                }
+            }
+        }
+
+        // Neighbours slide on the bar's own idle resize curve, so items
+        // open and close their gap in step with the bar's width instead
+        // of snapping into place while the edge is still animating.
+        // A move can cancel an unfinished add transition when the status
+        // icon, media disc and battery all appear in one tick. Finish the
+        // fade here so its opacity cannot stay at 0 or mid-fade all session.
+        move: Transition {
+            NumberAnimation {
+                properties: "x"
+                duration: Tokens.durBarCollapse
+                easing.type: Tokens.easeStandard
+            }
+
+            NumberAnimation {
+                property: "opacity"
+                to: 1
+                duration: Math.round(Tokens.durBarCollapse * 0.6)
+                easing.type: Tokens.easeStandard
+            }
+        }
+
+        // A newly shown child (the media disc and its divider) would
+        // otherwise appear at full opacity on top of neighbours that are
+        // still sliding out of its way. AnimatedStatusIcon keeps its glyph
+        // hidden until its slot has opened, so this is a no-op for those.
+        add: Transition {
+            SequentialAnimation {
+                PropertyAction {
+                    property: "opacity"
+                    value: 0
+                }
+
+                PauseAnimation {
+                    duration: Math.round(Tokens.durBarCollapse * 0.4)
+                }
+
+                NumberAnimation {
+                    property: "opacity"
+                    to: 1
+                    duration: Math.round(Tokens.durBarCollapse * 0.6)
                     easing.type: Tokens.easeStandard
                 }
             }
@@ -399,6 +666,76 @@ Rectangle {
             iconName: "shield-check"
             iconColor: centerBar.accentColor
             tooltipText: "VPN active"
+            tooltipBackgroundColor: centerBar.backgroundColor
+            tooltipBorderColor: centerBar.borderColor
+            tooltipTextColor: centerBar.textColor
+            tooltipTextFamily: centerBar.textFamily
+            barResizeDuration: Tokens.durBarCollapse
+            anchors.verticalCenter: parent.verticalCenter
+        }
+
+        // The tooltip carries no SSID: tooltip text is auto-formatted and the
+        // SSID is outside data. The SSID is shown in the Wi-Fi tab banner.
+        AnimatedStatusIcon {
+            active: ConnectivityService.apRunning
+            iconName: "radio-tower"
+            iconColor: centerBar.accentColor
+            tooltipText: "AP Mode is on"
+            tooltipBackgroundColor: centerBar.backgroundColor
+            tooltipBorderColor: centerBar.borderColor
+            tooltipTextColor: centerBar.textColor
+            tooltipTextFamily: centerBar.textFamily
+            barResizeDuration: Tokens.durBarCollapse
+            anchors.verticalCenter: parent.verticalCenter
+        }
+
+        // All that says privacy mode is on once the control center is closed.
+        AnimatedStatusIcon {
+            active: PrivacyModeService.enabled
+            iconName: "eye-off"
+            iconColor: centerBar.textColor
+            tooltipText: "Privacy Mode is on"
+            tooltipBackgroundColor: centerBar.backgroundColor
+            tooltipBorderColor: centerBar.borderColor
+            tooltipTextColor: centerBar.textColor
+            tooltipTextFamily: centerBar.textFamily
+            barResizeDuration: Tokens.durBarCollapse
+            anchors.verticalCenter: parent.verticalCenter
+        }
+
+        // Capture indicators: the only notice that something is listening
+        // or watching, so they carry the warning colour and name the program.
+        AnimatedStatusIcon {
+            active: PrivacyService.micActive
+            iconName: "mic"
+            iconColor: centerBar.warningColor
+            tooltipText: PrivacyService.summary("Microphone in use", PrivacyService.micApps)
+            tooltipBackgroundColor: centerBar.backgroundColor
+            tooltipBorderColor: centerBar.borderColor
+            tooltipTextColor: centerBar.textColor
+            tooltipTextFamily: centerBar.textFamily
+            barResizeDuration: Tokens.durBarCollapse
+            anchors.verticalCenter: parent.verticalCenter
+        }
+
+        AnimatedStatusIcon {
+            active: PrivacyService.cameraActive
+            iconName: "video"
+            iconColor: centerBar.warningColor
+            tooltipText: PrivacyService.summary("Camera in use", PrivacyService.cameraApps)
+            tooltipBackgroundColor: centerBar.backgroundColor
+            tooltipBorderColor: centerBar.borderColor
+            tooltipTextColor: centerBar.textColor
+            tooltipTextFamily: centerBar.textFamily
+            barResizeDuration: Tokens.durBarCollapse
+            anchors.verticalCenter: parent.verticalCenter
+        }
+
+        AnimatedStatusIcon {
+            active: PrivacyService.screenActive
+            iconName: "monitor"
+            iconColor: centerBar.warningColor
+            tooltipText: PrivacyService.summary("Screen is being shared", PrivacyService.screenApps)
             tooltipBackgroundColor: centerBar.backgroundColor
             tooltipBorderColor: centerBar.borderColor
             tooltipTextColor: centerBar.textColor
@@ -674,6 +1011,7 @@ Rectangle {
         onCloseRequested: centerBar.closePowerMenu()
         onLockRequested: centerBar.powerLockRequested()
         onSleepRequested: centerBar.powerSleepRequested()
+        onSessionEndRequested: function(label, command) { centerBar.powerSessionEndRequested(label, command); }
         // A tile widening must not inherit the overshoot curve the bar opened
         // with: the tiles animate on durBarCollapse / easeStandard, and the
         // bar's width Behavior has to pick the same pair to stay flush with
@@ -685,12 +1023,34 @@ Rectangle {
         }
     }
 
+    PolkitPrompt {
+        id: polkitPrompt
+
+        anchors.fill: parent
+        shown: centerBar.authOpen
+        handoff: centerBar.authHandoff
+        entering: centerBar.authEntering
+        enterDelay: centerBar.authEnterDelay
+        enterDuration: centerBar.authEnterDuration
+        exitDuration: centerBar.bodyExitDuration
+        textColor: centerBar.textColor
+        mutedTextColor: centerBar.mutedTextColor
+        accentColor: centerBar.accentColor
+        warningColor: centerBar.warningColor
+        softBorderColor: centerBar.softBorderColor
+        fieldColor: centerBar.offFillColor
+        hoverFillColor: centerBar.cardColor
+        textFamily: centerBar.textFamily
+        titleFamily: centerBar.titleFamily
+        onInputFocusChanged: function(focused) { centerBar.englishInputFocusChanged(focused); }
+    }
+
     FingerprintPrompt {
         id: fingerprintPrompt
 
         anchors.fill: parent
         clip: true
-        blocked: centerBar.controlCenterOpen || centerBar.powerMenuOpen || promptBlockTimer.running
+        blocked: centerBar.controlCenterOpen || centerBar.powerMenuOpen || centerBar.authOpen || promptBlockTimer.running
         headerExitDuration: centerBar.headerExitDuration
         textColor: centerBar.textColor
         mutedTextColor: centerBar.mutedTextColor
@@ -699,8 +1059,17 @@ Rectangle {
         borderColor: centerBar.borderColor
         textFamily: centerBar.textFamily
         monoFamily: centerBar.monoFamily
+        titleFamily: centerBar.titleFamily
         onShapeRequested: function(shape, durationMs, grow) {
-            centerBar.setPromptShape(shape, durationMs, grow);
+            if (shape === "none" && fingerprintPrompt.view === "leaving"
+                    && centerBar.authResumeMenu !== null && !centerBar.authOpen && !PolkitService.active) {
+                centerBar.resumeMenuFromAuth();
+            } else {
+                centerBar.setPromptShape(shape, durationMs, grow);
+            }
+        }
+        onHandoffRequested: function(notice, durationMs) {
+            centerBar.handOffToPolkit(notice, durationMs);
         }
     }
 

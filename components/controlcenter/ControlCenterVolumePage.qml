@@ -4,6 +4,7 @@ import QtQml.Models
 import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Pipewire
+import Qt5Compat.GraphicalEffects
 import ".."
 
 Item {
@@ -38,11 +39,56 @@ Item {
     // PwPeakStream::handleProcess (Quickshell 0.3.1) returns cbrt(amplitude),
     // with software volume normalized out: 20*log10(peak^3) = 60*log10(peak).
     readonly property real levelDb: outputMuted || peakMonitor.peak <= 0 ? -Infinity : 60 * Math.log10(peakMonitor.peak)
-    property var levelHistory: []
+    // Meter state per channel in dBFS: smoothed bar level and peak-hold tick.
+    property var meterLevels: []
+    property var meterHolds: []
+    // Time each hold has been held, in ms; only the timer reads it.
+    property var holdAges: []
     property int sampleRate: 0
+    readonly property int meterInterval: 50
+    readonly property real meterFloorDb: -60
+    readonly property real meterReleaseDbPerTick: 12 * meterInterval / 100
+    readonly property int meterHoldMs: 1000
+    readonly property real meterFallDbPerTick: 20 * meterInterval / 1000
+
+    function resetMeter() {
+        meterLevels = [];
+        meterHolds = [];
+        holdAges = [];
+    }
+
+    function stepMeter() {
+        const peaks = peakMonitor.peaks;
+        const count = Math.min(2, peaks.length);
+        const levels = [];
+        const holds = [];
+        const ages = [];
+        for (let i = 0; i < count; ++i) {
+            const p = peaks[i];
+            const raw = outputMuted || !(p > 0) ? meterFloorDb : Math.max(meterFloorDb, Math.min(0, 60 * Math.log10(p)));
+            const previous = i < meterLevels.length ? meterLevels[i] : meterFloorDb;
+            // Attack is instant; release is limited so the bars don't flicker.
+            levels.push(raw >= previous ? raw : Math.max(raw, previous - meterReleaseDbPerTick));
+            let hold = i < meterHolds.length ? meterHolds[i] : meterFloorDb;
+            let age = i < holdAges.length ? holdAges[i] : 0;
+            if (raw >= hold) {
+                hold = raw;
+                age = 0;
+            } else {
+                age += meterInterval;
+                if (age > meterHoldMs)
+                    hold = Math.max(levels[i], hold - meterFallDbPerTick);
+            }
+            holds.push(hold);
+            ages.push(age);
+        }
+        meterLevels = levels;
+        meterHolds = holds;
+        holdAges = ages;
+    }
 
     onPageActiveChanged: {
-        levelHistory = [];
+        resetMeter();
         if (pageActive) {
             sampleRate = 0;
             rateQuery.running = true;
@@ -50,9 +96,8 @@ Item {
             devicePicker.popup.close();
         }
     }
-    onSinkChanged: levelHistory = []
-    onLevelAvailableChanged: { if (!levelAvailable) levelHistory = []; }
-    onLevelHistoryChanged: levelGraph.requestPaint()
+    onSinkChanged: resetMeter()
+    onLevelAvailableChanged: { if (!levelAvailable) resetMeter(); }
 
     // Keep the default devices bound independently of discovery/list updates.
     PwObjectTracker {
@@ -76,14 +121,10 @@ Item {
     }
 
     Timer {
-        interval: 100
+        interval: volumePage.meterInterval
         running: volumePage.levelAvailable
         repeat: true
-        onTriggered: {
-            const history = volumePage.levelHistory.slice(-31);
-            history.push(volumePage.levelDb);
-            volumePage.levelHistory = history;
-        }
+        onTriggered: volumePage.stepMeter()
     }
 
     Process {
@@ -117,7 +158,7 @@ Item {
             Text {
                 id: rateLabel
                 anchors.centerIn: parent
-                text: "PIPEWIRE · " + Number((volumePage.sampleRate / 1000).toFixed(1)) + " kHz"
+                text: "PipeWire · " + Number((volumePage.sampleRate / 1000).toFixed(1)) + " kHz"
                 color: volumePage.host.accentColor
                 font.family: volumePage.host.textFamily
                 font.pixelSize: Tokens.textCaption
@@ -235,76 +276,76 @@ Item {
                     }
                 }
 
-                Rectangle {
-                    id: emblem
-                    anchors.top: devicePicker.bottom
-                    anchors.topMargin: Tokens.space1
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: Tokens.space5 * 2
-                    height: width
-                    radius: width / 2
-                    color: volumePage.host.panelActiveFillColor
-                    border.color: volumePage.host.softBorderColor
-                    border.width: Tokens.borderThin
-
-                    SvgIcon {
-                        anchors.centerIn: parent
-                        visible: !volumePage.headphones || volumePage.outputMuted
-                        iconName: volumePage.outputMuted ? "volume-x" : "volume-2"
-                        iconSize: Tokens.space6
-                        iconColor: volumePage.outputMuted || !volumePage.hasOutput ? volumePage.host.faintTextColor : volumePage.host.accentColor
-                    }
-
-                    Canvas {
-                        id: headphoneIcon
-                        anchors.centerIn: parent
-                        width: Tokens.space6
-                        height: width
-                        visible: volumePage.headphones && !volumePage.outputMuted
-                        onVisibleChanged: requestPaint()
-                        Connections {
-                            target: volumePage.host
-                            function onAccentColorChanged() { headphoneIcon.requestPaint(); }
-                        }
-                        onPaint: {
-                            const ctx = getContext("2d");
-                            ctx.clearRect(0, 0, width, height);
-                            ctx.strokeStyle = volumePage.host.accentColor;
-                            ctx.lineWidth = Tokens.borderThick;
-                            ctx.lineCap = "round";
-                            ctx.lineJoin = "round";
-                            ctx.beginPath();
-                            ctx.arc(width / 2, height / 2, width * 3 / 8, Math.PI, 0);
-                            ctx.lineTo(width * 7 / 8, height * 7 / 8);
-                            ctx.lineTo(width * 5 / 8, height * 7 / 8);
-                            ctx.lineTo(width * 5 / 8, height * 5 / 8);
-                            ctx.lineTo(width * 7 / 8, height * 5 / 8);
-                            ctx.moveTo(width / 8, height / 2);
-                            ctx.lineTo(width / 8, height * 7 / 8);
-                            ctx.lineTo(width * 3 / 8, height * 7 / 8);
-                            ctx.lineTo(width * 3 / 8, height * 5 / 8);
-                            ctx.lineTo(width / 8, height * 5 / 8);
-                            ctx.stroke();
-                        }
-                    }
-                }
-
                 Item {
                     id: reading
                     anchors.left: parent.left
                     anchors.right: parent.right
-                    anchors.top: emblem.bottom
+                    anchors.top: devicePicker.bottom
                     anchors.topMargin: Tokens.space1
                     height: Tokens.textDisplay
 
-                    Row {
+                    Rectangle {
+                        id: emblem
                         anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Tokens.controlLarge
+                        height: width
+                        radius: width / 2
+                        color: volumePage.host.panelActiveFillColor
+                        border.color: volumePage.host.softBorderColor
+                        border.width: Tokens.borderThin
+
+                        SvgIcon {
+                            anchors.centerIn: parent
+                            visible: !volumePage.headphones || volumePage.outputMuted
+                            iconName: volumePage.outputMuted ? "volume-x" : "volume-2"
+                            iconSize: Tokens.iconLarge
+                            iconColor: volumePage.outputMuted || !volumePage.hasOutput ? volumePage.host.faintTextColor : volumePage.host.accentColor
+                        }
+
+                        Canvas {
+                            id: headphoneIcon
+                            anchors.centerIn: parent
+                            width: Tokens.space5
+                            height: width
+                            visible: volumePage.headphones && !volumePage.outputMuted
+                            onVisibleChanged: requestPaint()
+                            Connections {
+                                target: volumePage.host
+                                function onAccentColorChanged() { headphoneIcon.requestPaint(); }
+                            }
+                            onPaint: {
+                                const ctx = getContext("2d");
+                                ctx.clearRect(0, 0, width, height);
+                                ctx.strokeStyle = volumePage.host.accentColor;
+                                ctx.lineWidth = Tokens.borderThick;
+                                ctx.lineCap = "round";
+                                ctx.lineJoin = "round";
+                                ctx.beginPath();
+                                ctx.arc(width / 2, height / 2, width * 3 / 8, Math.PI, 0);
+                                ctx.lineTo(width * 7 / 8, height * 7 / 8);
+                                ctx.lineTo(width * 5 / 8, height * 7 / 8);
+                                ctx.lineTo(width * 5 / 8, height * 5 / 8);
+                                ctx.lineTo(width * 7 / 8, height * 5 / 8);
+                                ctx.moveTo(width / 8, height / 2);
+                                ctx.lineTo(width / 8, height * 7 / 8);
+                                ctx.lineTo(width * 3 / 8, height * 7 / 8);
+                                ctx.lineTo(width * 3 / 8, height * 5 / 8);
+                                ctx.lineTo(width / 8, height * 5 / 8);
+                                ctx.stroke();
+                            }
+                        }
+                    }
+
+                    Row {
+                        anchors.left: emblem.right
+                        anchors.leftMargin: Tokens.space2
                         anchors.verticalCenter: parent.verticalCenter
                         Text {
                             id: outputNumber
                             text: volumePage.hasOutput ? Math.round(volumePage.outputVolume * 100) : "—"
                             color: volumePage.outputMuted || !volumePage.hasOutput ? volumePage.host.faintTextColor : volumePage.host.accentColor
-                            font.family: volumePage.host.monoFamily
+                            font.family: volumePage.host.textFamily
                             font.pixelSize: Tokens.textDisplay
                             font.weight: Tokens.weightEmphasis
                             font.features: { "tnum": 1 }
@@ -314,7 +355,7 @@ Item {
                             text: "%"
                             visible: volumePage.hasOutput
                             color: outputNumber.color
-                            font.family: volumePage.host.monoFamily
+                            font.family: volumePage.host.textFamily
                             font.pixelSize: Tokens.textCaption
                         }
                     }
@@ -352,30 +393,23 @@ Item {
                             text: modelData
                             horizontalAlignment: index === 0 ? Text.AlignLeft : index === 1 ? Text.AlignHCenter : Text.AlignRight
                             color: volumePage.host.faintTextColor
-                            font.family: volumePage.host.monoFamily
+                            font.family: volumePage.host.textFamily
                             font.pixelSize: Tokens.textCaption
                             font.features: { "tnum": 1 }
                         }
                     }
                 }
 
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: volumeScale.bottom
-                    height: Tokens.borderThin
-                    color: volumePage.host.softBorderColor
-                }
-
-                // This slot and the smaller emblem reserve a graph even before
-                // capture starts; the scale has a full space3 gap below it.
+                // Height budget (summary column 338 = 394 page - 44 header - 12 gap;
+                // output card inner = 338 - 12 - input card 106 - 2 * padCard = 196):
+                // label 16 + 4 + picker 28 + 4 + reading 42 + slider 20 + scale 16
+                // = 130, leaving 66 for this block = label 16 + 4 + meter 36 + 10 slack.
                 Item {
                     id: levelBlock
                     anchors.left: parent.left
                     anchors.right: parent.right
-                    anchors.top: volumeScale.bottom
-                    anchors.topMargin: Tokens.space3
-                    height: Tokens.space4 + Tokens.space1 + Tokens.space5
+                    anchors.bottom: parent.bottom
+                    height: levelLabel.height + Tokens.space1 + levelMeter.height
 
                     ControlCenterSectionLabel {
                         id: levelLabel
@@ -387,49 +421,16 @@ Item {
                         countText: volumePage.levelAvailable ? (isFinite(volumePage.levelDb) ? volumePage.levelDb.toFixed(1) : "−∞") + " dBFS" : "—"
                     }
 
-                    Canvas {
-                        id: levelGraph
+                    ControlCenterLevelMeter {
+                        id: levelMeter
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.top: levelLabel.bottom
                         anchors.topMargin: Tokens.space1
-                        height: Tokens.space5
-                        onWidthChanged: requestPaint()
-                        onHeightChanged: requestPaint()
-                        Connections {
-                            target: volumePage.host
-                            function onAccentColorChanged() { levelGraph.requestPaint(); }
-                            function onFaintTextColorChanged() { levelGraph.requestPaint(); }
-                        }
-                        onPaint: {
-                            const ctx = getContext("2d");
-                            ctx.clearRect(0, 0, width, height);
-                            ctx.strokeStyle = volumePage.host.softBorderColor;
-                            ctx.lineWidth = Tokens.borderThin;
-                            ctx.beginPath();
-                            ctx.moveTo(0, height - Tokens.borderThin);
-                            ctx.lineTo(width, height - Tokens.borderThin);
-                            ctx.stroke();
-                            const history = volumePage.levelHistory;
-                            if (history.length < 2 || height <= 0)
-                                return;
-                            ctx.strokeStyle = volumePage.outputMuted ? volumePage.host.faintTextColor : volumePage.host.accentColor;
-                            ctx.lineWidth = Tokens.borderThin;
-                            ctx.beginPath();
-                            for (let i = 0; i < history.length; ++i) {
-                                const x = width * (32 - history.length + i) / 31;
-                                const level = Math.max(0, Math.min(1, (history[i] + 60) / 60));
-                                const y = Tokens.borderThin + (1 - level) * (height - Tokens.borderThin * 2);
-                                if (i === 0) ctx.moveTo(x, y);
-                                else ctx.lineTo(x, y);
-                            }
-                            ctx.stroke();
-                            ctx.lineTo(width, height);
-                            ctx.lineTo(width * (32 - history.length) / 31, height);
-                            ctx.closePath();
-                            ctx.fillStyle = volumePage.outputMuted ? volumePage.host.panelOffFillColor : volumePage.host.panelActiveFillColor;
-                            ctx.fill();
-                        }
+                        host: volumePage.host
+                        levels: volumePage.meterLevels
+                        holds: volumePage.meterHolds
+                        muted: volumePage.outputMuted
                     }
                 }
             }
@@ -476,6 +477,13 @@ Item {
             anchors.bottom: parent.bottom
             anchors.margins: Tokens.padCard
             clip: true
+            layer.enabled: true
+            layer.effect: OpacityMask {
+                maskSource: streamFadeMask
+            }
+
+            // Two cards (or one card plus the player strip) fill the viewport.
+            readonly property real slotHeight: (height - Tokens.space3) / 2
 
             Flickable {
                 id: streamFlickable
@@ -487,48 +495,77 @@ Item {
                 Grid {
                     id: streamGrid
                     width: parent.width
-                    columns: 2
+                    // One full-width column up to two streams, then two columns.
+                    columns: volumePage.streams.length >= 3 ? 2 : 1
                     spacing: Tokens.space3
 
                     Repeater {
                         model: ScriptModel { values: volumePage.streams }
                         ControlCenterVolumeRow {
                             required property var modelData
-                            width: (streamGrid.width - Tokens.space3) / 2
-                            // Four streams occupy the same viewport as the empty state.
-                            height: (streamViewport.height - Tokens.space3) / 2
+                            width: (streamGrid.width - (streamGrid.columns - 1) * Tokens.space3) / streamGrid.columns
+                            height: streamViewport.slotHeight
                             host: volumePage.host
                             node: modelData
                             streamMode: true
+                            wide: streamGrid.columns === 1
                             scrollViewport: streamFlickable
                         }
                     }
                 }
             }
 
-            Text {
-                anchors.fill: parent
+            // Empty top slot.
+            Column {
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: (streamViewport.slotHeight - height) / 2
                 visible: volumePage.streams.length === 0
-                text: "No application streams"
-                color: volumePage.host.mutedTextColor
-                font.family: volumePage.host.textFamily
-                font.pixelSize: Tokens.textBody
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignVCenter
+                spacing: Tokens.space2
+
+                SvgIcon {
+                    anchors.verticalCenter: undefined
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    iconName: "app-window"
+                    iconSize: Tokens.controlLarge
+                    iconColor: volumePage.host.faintTextColor
+                }
+
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "No apps playing audio"
+                    color: volumePage.host.mutedTextColor
+                    font.family: volumePage.host.textFamily
+                    font.pixelSize: Tokens.textBody
+                }
             }
 
-            Rectangle {
+            ControlCenterNowPlayingStrip {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                height: Tokens.barHeight
-                visible: streamFlickable.contentHeight > streamFlickable.height + Tokens.borderThin
-                    && streamFlickable.contentY < streamFlickable.contentHeight - streamFlickable.height - Tokens.borderThin
-                gradient: Gradient {
-                    GradientStop { position: 0; color: Qt.alpha(volumePage.host.panelBackgroundColor, 0) }
-                    GradientStop { position: 0.5; color: Qt.alpha(volumePage.host.panelBackgroundColor, volumePage.host.panelBackgroundColor.a / 2) }
-                    GradientStop { position: 1; color: volumePage.host.panelBackgroundColor }
-                }
+                height: streamViewport.slotHeight
+                visible: volumePage.streams.length < 2
+                host: volumePage.host
+            }
+        }
+
+        // Alpha mask for the viewport: opaque in the middle, fading out over
+        // space4 at an edge only while content lies beyond it.
+        Rectangle {
+            id: streamFadeMask
+
+            readonly property real fadeFraction: height > 0 ? Math.min(0.5, Tokens.space4 / height) : 0
+            readonly property bool fadeTop: streamFlickable.contentY > Tokens.borderThin
+            readonly property bool fadeBottom: streamFlickable.contentY < streamFlickable.contentHeight - streamFlickable.height - Tokens.borderThin
+
+            anchors.fill: streamViewport
+            visible: false
+            layer.enabled: true
+            gradient: Gradient {
+                GradientStop { position: 0; color: Qt.alpha("white", streamFadeMask.fadeTop ? 0 : 1) }
+                GradientStop { position: streamFadeMask.fadeTop ? streamFadeMask.fadeFraction : 0; color: "white" }
+                GradientStop { position: streamFadeMask.fadeBottom ? 1 - streamFadeMask.fadeFraction : 1; color: "white" }
+                GradientStop { position: 1; color: Qt.alpha("white", streamFadeMask.fadeBottom ? 0 : 1) }
             }
         }
     }

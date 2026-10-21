@@ -1,2 +1,5 @@
 # Compiled from scripts/geoclue-helper.c
 scripts/geoclue-helper
+
+# Python bytecode from the test scripts
+__pycache__/

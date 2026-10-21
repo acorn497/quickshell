@@ -231,9 +231,10 @@ PanelWindow {
             Rectangle {
                 anchors.fill: parent
                 radius: Tokens.radiusChip
-                color: markerHost.workspaceId === camera.controller.currentWorkspaceId ? "#70303A33" : "#60303A33"
+                color: Qt.rgba(camera.backgroundColor.r, camera.backgroundColor.g, camera.backgroundColor.b,
+                               markerHost.workspaceId === camera.controller.currentWorkspaceId ? 0.44 : 0.38)
                 border.width: markerHost.workspaceId === camera.candidateWorkspaceId ? Tokens.borderThick : Tokens.borderThin
-                border.color: markerHost.workspaceId === camera.candidateWorkspaceId ? camera.accentAltColor : "#35FFFFFF"
+                border.color: markerHost.workspaceId === camera.candidateWorkspaceId ? camera.accentAltColor : Qt.rgba(camera.textColor.r, camera.textColor.g, camera.textColor.b, 0.21)
             }
 
             Row {

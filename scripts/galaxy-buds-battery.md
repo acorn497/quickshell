@@ -4,8 +4,8 @@ Feasible from the upstream protocol: Galaxy Buds3 Pro is explicitly supported
 as `Models.Buds3Pro = 10` (SM-R630). It shares modern framing and the Samsung
 SPP UUID with Buds2 Pro (6) and Buds FE (7), **but not their entire extended
 status layout**. Buds3/3 Pro charging is at payload offset 42; FE uses 43;
-Buds2 Pro uses 43 starting at revision 11. This is not an inferred Buds2 Pro
-fallback. Live compatibility with this device's firmware remains unverified.
+Buds2 Pro uses 43 starting at revision 11. Live protocol measurements on the
+user's Buds3 Pro (D0:56:FB:72:03:6E, firmware revision 4) are recorded below.
 
 ## Exact upstream sources
 
@@ -19,13 +19,13 @@ Line ranges below refer to that commit, read from a checkout outside this repo.
 | [Model/Specifications/Buds3ProDeviceSpec.cs](https://github.com/timschneeb/GalaxyBudsClient/blob/754b6fdfb1c151b022cece775c8aaad4eb185afa/GalaxyBudsClient/Model/Specifications/Buds3ProDeviceSpec.cs#L40-L67) | 40, 51–54, 66–67 | Charging support, explicit Buds3 Pro model, Samsung UUID, modern SOM/EOM. |
 | [Buds2ProDeviceSpec.cs](https://github.com/timschneeb/GalaxyBudsClient/blob/754b6fdfb1c151b022cece775c8aaad4eb185afa/GalaxyBudsClient/Model/Specifications/Buds2ProDeviceSpec.cs#L48-L64), [BudsFeDeviceSpec.cs](https://github.com/timschneeb/GalaxyBudsClient/blob/754b6fdfb1c151b022cece775c8aaad4eb185afa/GalaxyBudsClient/Model/Specifications/BudsFeDeviceSpec.cs#L42-L58) | 48–51, 63–64; 42–45, 57–58 | Same UUID and framing for Buds2 Pro and FE. |
 | [Message/SppMessageEnums.cs](https://github.com/timschneeb/GalaxyBudsClient/blob/754b6fdfb1c151b022cece775c8aaad4eb185afa/GalaxyBudsClient/Message/SppMessageEnums.cs#L126-L128) | 126–128, 288–295 | STATUS_UPDATED `0x60`, EXTENDED_STATUS_UPDATED `0x61`, SOM `0xFD`, EOM `0xDD`. |
-| [Message/SppMessage.cs](https://github.com/timschneeb/GalaxyBudsClient/blob/754b6fdfb1c151b022cece775c8aaad4eb185afa/GalaxyBudsClient/Message/SppMessage.cs#L69-L105) | 24–35, 69–105, 139–177 | Two-byte little-endian header; low 10 bits count ID + payload + two CRC bytes; `0x2000` fragment flag, `0x1000` type flag. CRC covers ID/payload and is transmitted little-endian. |
+| [Message/SppMessage.cs](https://github.com/timschneeb/GalaxyBudsClient/blob/754b6fdfb1c151b022cece775c8aaad4eb185afa/GalaxyBudsClient/Message/SppMessage.cs#L69-L105) | 24–35, 69–105, 139–177 | Two-byte little-endian header; low 10 bits count ID + payload + two CRC bytes; `0x2000` fragment flag and `0x1000` type flag are interpreted, while other high bits are tolerated. CRC covers ID/payload and is transmitted little-endian. |
 | [Utils/Crc16.cs](https://github.com/timschneeb/GalaxyBudsClient/blob/754b6fdfb1c151b022cece775c8aaad4eb185afa/GalaxyBudsClient/Utils/Crc16.cs#L35-L55) | 10–32, 35–55 | CRC16-CCITT polynomial `0x1021`, initial 0; independent sample ending in CRC bytes `0F F3`, used in tests. |
 | [Message/Decoder/StatusUpdateDecoder.cs](https://github.com/timschneeb/GalaxyBudsClient/blob/754b6fdfb1c151b022cece775c8aaad4eb185afa/GalaxyBudsClient/Message/Decoder/StatusUpdateDecoder.cs#L70-L97) | 70–97 | Payload: revision 0, left 1, right 2, placement 5, case 6, charging 7. Charging masks: left `0x10`, right `0x04`, case `0x01`. |
 | [Message/Decoder/ExtendedStatusUpdateDecoder.cs](https://github.com/timschneeb/GalaxyBudsClient/blob/754b6fdfb1c151b022cece775c8aaad4eb185afa/GalaxyBudsClient/Message/Decoder/ExtendedStatusUpdateDecoder.cs#L199-L208) | 199–208, 261–276, 562–592, 602–652 | Payload: revision 0, left 2, right 3, placement 6, case 7. Buds3/Pro reader starts at 34, consumes seven fields through 40, head tracking 41, charging 42. FE has an additional field; Buds2 Pro has revision gates. Same charging masks. |
 | [Interface/ViewModels/Controls/EarbudCompactStatusUnitViewModel.cs](https://github.com/timschneeb/GalaxyBudsClient/blob/754b6fdfb1c151b022cece775c8aaad4eb185afa/GalaxyBudsClient/Interface/ViewModels/Controls/EarbudCompactStatusUnitViewModel.cs#L51-L58) | 51–58 | Case values 0 or >100 are unavailable; disconnected earbuds are not online. |
 | [GalaxyBudsClient.Platform.Linux/BluetoothService.cs](https://github.com/timschneeb/GalaxyBudsClient/blob/754b6fdfb1c151b022cece775c8aaad4eb185afa/GalaxyBudsClient.Platform.Linux/BluetoothService.cs#L187-L209), [BluetoothSocket.cs](https://github.com/timschneeb/GalaxyBudsClient/blob/754b6fdfb1c151b022cece775c8aaad4eb185afa/GalaxyBudsClient.Platform.Linux/BluetoothSocket.cs#L57-L80) | 187–209, 239–248; 57–80 | Upstream registers a BlueZ client profile, calls ConnectProfile(UUID), and receives the fd in NewConnection. It delegates SDP/channel discovery to BlueZ; no fixed Buds3 Pro channel. |
-| [App.axaml.cs](https://github.com/timschneeb/GalaxyBudsClient/blob/754b6fdfb1c151b022cece775c8aaad4eb185afa/GalaxyBudsClient/App.axaml.cs#L206-L210), [HomePageViewModel.cs](https://github.com/timschneeb/GalaxyBudsClient/blob/754b6fdfb1c151b022cece775c8aaad4eb185afa/GalaxyBudsClient/Interface/ViewModels/Pages/HomePageViewModel.cs#L42-L46) | 206–210, 225–241; 42–46 | No status request in the main connect handler; status updates follow changes. Upstream sends manager information after receiving extended status. This monitor deliberately sends no RFCOMM data. |
+| [App.axaml.cs](https://github.com/timschneeb/GalaxyBudsClient/blob/754b6fdfb1c151b022cece775c8aaad4eb185afa/GalaxyBudsClient/App.axaml.cs#L206-L210), [HomePageViewModel.cs](https://github.com/timschneeb/GalaxyBudsClient/blob/754b6fdfb1c151b022cece775c8aaad4eb185afa/GalaxyBudsClient/Interface/ViewModels/Pages/HomePageViewModel.cs#L42-L46) | 206–210, 225–241; 42–46 | No status request in the main connect handler; status updates follow changes. Upstream sends manager information after receiving extended status. This helper sends only explicit noise-control commands. |
 
 ## Implementation and scope
 
@@ -62,6 +62,25 @@ Line ranges below refer to that commit, read from a checkout outside this repo.
   manual and UI monitors competing. Unexpected exit backs off 30 seconds,
   including across closing/reopening details.
 
+## Noise control and helper contract
+
+The helper accepts newline-terminated stdin commands `noise N` for N=0..3.
+It sends exactly one frame, message 0x78 (NOISE_CONTROLS), for each valid
+command. Other input is ignored with one stderr line; stdin EOF only disables
+command input. Stdout remains one compact JSON object per line: battery
+objects keep their existing fields, while mode updates are separate
+`{"noiseControl":N}` objects (0 Off, 1 ANC/noise reduction, 2 Ambient sound,
+3 Adaptive). Modes are reported from extended status 0x61 payload[12], change
+notification 0x77 payload[0], and acknowledgement 0x42 with payload `78 NN`.
+The model gate matches battery support: Buds2 Pro, FE, Buds3 and Buds3 Pro.
+
+Live capture on 2026-10-16: 0x61 arrived about 0.1 s after RFCOMM connect with
+no request; payload[12] reported mode 1, then 3 after selecting Adaptive.
+Touch-and-hold changes emitted 0x77. A mode command was acknowledged about
+0.4 s later by 0x42 payload `78 NN`. The four mode frames are verified in the
+offline tests. SDP remains a metadata query; RFCOMM sends occur only after an
+explicit stdin command.
+
 ## Validation and live testing
 
 Run offline tests and lint from the repo:
@@ -71,11 +90,12 @@ python3 -B scripts/test_galaxy_buds_battery.py
 qmllint -I /usr/lib/qt6/qml components/GalaxyBudsBatteryProvider.qml components/BluetoothBatteryService.qml
 ```
 
-All 15 offline tests passed. They cover a known upstream CRC example, synthetic
+Offline tests cover a known upstream CRC example, synthetic
 Buds3 Pro/status frames, individual charging flags, missing values, model
 offsets, all stream split points, coalescing/corruption, 10-bit lengths,
 fragments, SDP records/continuation, model identification, the connected guard,
-and one receive-only RFCOMM connection with cleanup. Both QML files lint clean.
+and an RFCOMM connection that sends only the commanded mode frame with cleanup.
+Both QML files lint clean.
 An isolated offscreen QML harness with a synthetic helper passed watch gating,
 remote-name/alias detection, JSON publication, close/disconnect clearing,
 reconnect, and failure backoff across close/reopen. The harness itself logged

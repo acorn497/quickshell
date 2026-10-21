@@ -268,16 +268,17 @@ Scope {
     property bool batteryCharging: false
     property string batteryTimeText: ""
 
-    // ---- state machine: idle -> locked-welcome -> locked-password (<-> locked-password-faded) -> authenticating -> unlocking -> idle ----
+    // ---- state machine: idle -> locked-welcome / locked-password -> locked-password-faded -> authenticating -> unlocking -> idle ----
     readonly property int idleTimeoutMs: idleTimer.interval
     property real idleRestartedAt: 0
     readonly property int authTimeoutMs: pamTimeoutTimer.interval
     onLockStateChanged: {
-        if (lockState === "locked-password") {
+        if (lockState === "locked-welcome" || lockState === "locked-password") {
             idleRestartedAt = Date.now();
             // Drive this timer explicitly; restart()/stop() would break a running binding.
             idleTimer.restart();
-            refreshFaillock();
+            if (lockState === "locked-password")
+                refreshFaillock();
         } else {
             idleTimer.stop();
         }
@@ -1143,7 +1144,7 @@ Scope {
 
         interval: 10000
         onTriggered: {
-            if (lockScreen.lockState === "locked-password")
+            if (lockScreen.lockState === "locked-welcome" || lockScreen.lockState === "locked-password")
                 lockScreen.lockState = "locked-password-faded";
         }
     }
@@ -1243,7 +1244,9 @@ Scope {
     // works because lockScreen's own id IS reachable there.
     function idleTimerRestart() {
         idleRestartedAt = Date.now();
-        if (lockState === "locked-password")
+        if (lockState === "locked-welcome" || lockState === "locked-password")
             idleTimer.restart();
+        else
+            idleTimer.stop();
     }
 }

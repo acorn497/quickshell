@@ -17,12 +17,17 @@ Item {
     property color pressOverlayColor: "#55000000"
     property color playGlyphColor: "#F8FFF5"
     property string textFamily: "SF Pro Text"
+    // Preserve the original revolution time while stepping at 20 fps.
+    readonly property int spinPeriodMs: 7000
+    readonly property int spinFrameMs: 50
 
     // Resolved centrally so this and the control center's player follow the
     // same client - the chip that picks it lives over there.
     readonly property var player: PlayerTargetService.player
     readonly property bool available: player !== null && player !== undefined && player.trackTitle.length > 0
     readonly property bool playing: available && player.isPlaying
+    // Privacy mode keeps the disc and stops naming what is on it.
+    readonly property bool concealed: PrivacyModeService.enabled
     visible: available
     width: available ? 175 : 0
     height: 32
@@ -75,7 +80,7 @@ Item {
                     anchors.centerIn: parent
                     width: 18
                     height: 18
-                    source: mediaVinyl.available ? mediaVinyl.player.trackArtUrl : ""
+                    source: mediaVinyl.available && !mediaVinyl.concealed ? mediaVinyl.player.trackArtUrl : ""
                     sourceSize.width: 64
                     sourceSize.height: 64
                     fillMode: Image.PreserveAspectCrop
@@ -113,12 +118,13 @@ Item {
                     border.color: mediaVinyl.spindleBorderColor
                 }
 
-                RotationAnimator on rotation {
-                    from: 0
-                    to: 360
-                    duration: 7000
-                    loops: Animation.Infinite
+                // Each frame redraws the whole bar window, so the disc steps at 20 fps;
+                // a render-thread Animator would stall the bar's GUI-driven animations.
+                Timer {
+                    interval: mediaVinyl.spinFrameMs
+                    repeat: true
                     running: mediaVinyl.playing
+                    onTriggered: spinningRecord.rotation = (spinningRecord.rotation + 360 * mediaVinyl.spinFrameMs / mediaVinyl.spinPeriodMs) % 360
                 }
             }
 
@@ -167,7 +173,7 @@ Item {
 
                 Text {
                     width: parent.width
-                    text: mediaVinyl.available ? mediaVinyl.player.trackTitle : ""
+                    text: !mediaVinyl.available ? "" : mediaVinyl.concealed ? "Now playing" : mediaVinyl.player.trackTitle
                     color: mediaVinyl.textColor
                     font.family: mediaVinyl.textFamily
                     font.weight: Tokens.weightEmphasis
@@ -178,7 +184,7 @@ Item {
 
                 Text {
                     width: parent.width
-                    text: mediaVinyl.available ? mediaVinyl.player.trackArtist : ""
+                    text: !mediaVinyl.available ? "" : mediaVinyl.concealed ? "Hidden" : mediaVinyl.player.trackArtist
                     color: mediaVinyl.mutedTextColor
                     font.family: mediaVinyl.textFamily
                     font.weight: Tokens.weightBody

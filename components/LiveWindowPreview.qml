@@ -32,6 +32,7 @@ Rectangle {
     property color fillColor: "#283F4A3F"
     property color hoverColor: fillColor
     property color borderColor: "#22FFFFFF"
+    property color inkColor: "#FFFFFF"
     property color overlayColor: "transparent"
     property color textColor: "#F4FAEE"
     property string textFamily: "SF Pro Text"
@@ -83,8 +84,8 @@ Rectangle {
         width: preview.iconSize
         height: width
         radius: Tokens.radiusChip
-        color: Qt.rgba(0, 0, 0, screencopy.hasContent ? 0.26 : 0.14)
-        border.color: Qt.rgba(1, 1, 1, 0.16)
+        color: Qt.rgba(preview.inkColor.r, preview.inkColor.g, preview.inkColor.b, screencopy.hasContent ? 0.26 : 0.14)
+        border.color: Qt.rgba(preview.inkColor.r, preview.inkColor.g, preview.inkColor.b, 0.16)
         border.width: Tokens.borderThin
         visible: preview.showIconBadge && preview.iconSource.length > 0
         z: 3

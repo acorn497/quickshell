@@ -10,7 +10,36 @@ ControlCenterCard {
     property bool busy: false
     property bool actionEnabled: false
     readonly property var batteries: BluetoothBatteryService.batteriesFor(device)
+    readonly property int reportedNoiseControl: BluetoothBatteryService.noiseControlFor(device)
+    readonly property int displayedNoiseControl: pendingNoiseControl >= 0 ? pendingNoiseControl : reportedNoiseControl
+    readonly property int noiseControlPendingTimeout: 3000
+    property int pendingNoiseControl: -1
     signal actionRequested()
+
+    function requestNoiseControl(mode) {
+        if (mode === displayedNoiseControl) return;
+        pendingNoiseControl = mode;
+        pendingNoiseTimer.restart();
+        BluetoothBatteryService.requestNoiseControl(device, mode);
+    }
+
+    onDeviceChanged: {
+        pendingNoiseTimer.stop();
+        pendingNoiseControl = -1;
+    }
+    onReportedNoiseControlChanged: {
+        if (pendingNoiseControl >= 0 && reportedNoiseControl === pendingNoiseControl) {
+            pendingNoiseTimer.stop();
+            pendingNoiseControl = -1;
+        }
+    }
+
+    Timer {
+        id: pendingNoiseTimer
+        interval: detailPage.noiseControlPendingTimeout
+        repeat: false
+        onTriggered: detailPage.pendingNoiseControl = -1
+    }
 
     Flickable {
         anchors.fill: parent
@@ -71,6 +100,7 @@ ControlCenterCard {
                     label: detailPage.busy ? (detailPage.device && detailPage.device.pairing ? "Pairing…" : "Working…")
                         : detailPage.device && detailPage.device.connected ? "Disconnect" : "Connect"
                     iconName: detailPage.device && detailPage.device.connected ? "x" : "circle-plus"
+                    danger: detailPage.device !== null && detailPage.device.connected
                     accessibleName: label + " " + (detailPage.device ? detailPage.device.name : "")
                     enabled: detailPage.actionEnabled
                     onClicked: detailPage.actionRequested()
@@ -81,7 +111,6 @@ ControlCenterCard {
                 width: parent.width
                 label: "MAC address"
                 value: detailPage.device ? detailPage.device.address : ""
-                monospace: true
             }
             DetailRow {
                 width: parent.width
@@ -100,6 +129,46 @@ ControlCenterCard {
                 label: "Trusted"
                 active: detailPage.device !== null && detailPage.device.trusted
                 value: active ? "Yes" : "No"
+            }
+
+            Column {
+                width: parent.width
+                visible: detailPage.reportedNoiseControl >= 0
+                spacing: Tokens.space3
+
+                Rectangle {
+                    width: parent.width
+                    height: Tokens.borderThin
+                    color: detailPage.host.softBorderColor
+                }
+                ControlCenterSectionLabel {
+                    width: parent.width
+                    host: detailPage.host
+                    label: "Noise control"
+                }
+                Row {
+                    width: parent.width
+                    spacing: Tokens.space2
+
+                    Repeater {
+                        model: [
+                            { label: "Off", mode: 0 },
+                            { label: "ANC", mode: 1 },
+                            { label: "Adaptive", mode: 3 },
+                            { label: "Ambient", mode: 2 }
+                        ]
+
+                        ControlCenterSmallButton {
+                            required property var modelData
+                            width: (parent.width - Tokens.space2 * 3) / 4
+                            host: detailPage.host
+                            label: modelData.label
+                            accessibleName: "Noise control: " + modelData.label
+                            selected: detailPage.displayedNoiseControl === modelData.mode
+                            onClicked: detailPage.requestNoiseControl(modelData.mode)
+                        }
+                    }
+                }
             }
 
             Rectangle {
@@ -136,7 +205,7 @@ ControlCenterCard {
                     Rectangle {
                         anchors.left: batteryLabel.right
                         anchors.leftMargin: Tokens.space3
-                        anchors.right: chargingGlyph.left
+                        anchors.right: chargingGlyph.visible ? chargingGlyph.left : percentage.left
                         anchors.rightMargin: Tokens.space3
                         anchors.verticalCenter: parent.verticalCenter
                         height: Tokens.borderThick
@@ -144,7 +213,7 @@ ControlCenterCard {
                         Rectangle {
                             width: parent.width * batteryRow.modelData.level
                             height: parent.height
-                            color: detailPage.host.accentColor
+                            color: percentage.levelColor
                         }
                     }
                     SvgIcon {
@@ -153,20 +222,15 @@ ControlCenterCard {
                         anchors.rightMargin: Tokens.space2
                         iconName: "plug-zap"
                         iconSize: Tokens.iconSmall
-                        iconColor: detailPage.host.accentColor
+                        iconColor: percentage.levelColor
                         visible: batteryRow.modelData.charging === true
                     }
-                    Text {
+                    ControlCenterBatteryChip {
                         id: percentage
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
-                        width: Tokens.rowHeightCompact
-                        text: Math.round(batteryRow.modelData.level * 100) + "%"
-                        color: detailPage.host.accentColor
-                        horizontalAlignment: Text.AlignRight
-                        font.family: detailPage.host.monoFamily
-                        font.pixelSize: Tokens.textCaption
-                        font.features: { "tnum": 1 }
+                        host: detailPage.host
+                        level: batteryRow.modelData.level
                     }
                 }
             }
@@ -186,7 +250,6 @@ ControlCenterCard {
         property string label
         property string value
         property bool active: false
-        property bool monospace: false
         height: Tokens.space5
 
         Text {
@@ -206,8 +269,9 @@ ControlCenterCard {
             anchors.verticalCenter: parent.verticalCenter
             text: parent.value
             color: parent.active ? detailPage.host.accentColor : detailPage.host.mutedTextColor
-            font.family: parent.monospace ? detailPage.host.monoFamily : detailPage.host.textFamily
+            font.family: detailPage.host.textFamily
             font.pixelSize: Tokens.textCaption
+            font.features: { "tnum": 1 }
         }
     }
 }

@@ -35,7 +35,10 @@ Item {
     property string welcomeGreeting: greetingForHour(new Date().getHours())
     property real lockoutNow: Date.now()
     readonly property bool finiteLockout: !lock.lockoutPermanent && lock.lockoutUntil > lockoutNow
-    readonly property bool passwordLayout: lock.lockState !== "locked-welcome" && lock.lockState !== "idle"
+    property string lastActiveLockState: lock.lockState
+    readonly property bool passwordLayout: lock.lockState === "locked-password-faded"
+        ? lastActiveLockState !== "locked-welcome" && lastActiveLockState !== "idle"
+        : lock.lockState !== "locked-welcome" && lock.lockState !== "idle"
     readonly property string greetingText: welcomeGreeting + (lock.username.length > 0 ? ", " + lock.username + "!" : "!")
     readonly property string countdownText: {
         const seconds = Math.max(0, Math.ceil((lock.lockoutUntil - lockoutNow) / 1000));
@@ -51,8 +54,22 @@ Item {
         return { kind: kind, text: text };
     }
 
+    // Keys the hint row shows; it stays lit while the key is down (press/release below).
+    function hintKeyLabel(key) {
+        if (key === Qt.Key_Escape)
+            return "Esc";
+        if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space)
+            return "↵";
+        return "";
+    }
+
+    function hintKeyReleased(event) {
+        if (!event.isAutoRepeat)
+            shortcutHints.release(hintKeyLabel(event.key));
+    }
+
     function enterAction() {
-        enterShortcut.press(0, 1);
+        shortcutHints.flash("↵");
         if (lock.lockState === "locked-welcome" || lock.lockState === "locked-password-faded")
             lock.requestUnlockForm();
         else if (lock.lockState === "locked-password")
@@ -60,7 +77,7 @@ Item {
     }
 
     function escapeAction() {
-        escapeShortcut.press(0, 1);
+        shortcutHints.flash("Esc");
         if (lock.lockState === "locked-welcome")
             lock.dismissWelcome();
         else if (lock.lockState === "locked-password-faded")
@@ -108,6 +125,8 @@ Item {
         target: lock
         function onLockoutUntilChanged() { surfaceContent.lockoutNow = Date.now(); }
         function onLockStateChanged() {
+            if (lock.lockState !== "locked-password-faded")
+                surfaceContent.lastActiveLockState = lock.lockState;
             if (lock.lockState === "locked-welcome")
                 surfaceContent.welcomeGreeting = surfaceContent.greetingForHour(new Date().getHours());
         }
@@ -130,9 +149,14 @@ Item {
             && (lock.lockState === "locked-welcome" || lock.lockState === "locked-password-faded")
         focus: enabled
         onActiveFocusChanged: lock.englishInputFocusChanged(activeFocus)
+        Keys.onReleased: function(event) { surfaceContent.hintKeyReleased(event); }
         Keys.onPressed: function(event) {
-            if (event.key === Qt.Key_Escape) {
-                escapeShortcut.press(0, 1);
+            lock.idleTimerRestart();
+            shortcutHints.press(surfaceContent.hintKeyLabel(event.key));
+            if (event.key === Qt.Key_Escape && lock.lockState === "locked-password-faded") {
+                lock.cancelPasswordForm();
+            } else if (event.key === Qt.Key_Escape) {
+                shortcutHints.flash("Esc");
                 lock.dismissWelcome();
             } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
                 surfaceContent.enterAction();
@@ -142,6 +166,8 @@ Item {
                 lock.requestUnlockForm();
                 passwordField.text = event.text;
                 passwordField.cursorPosition = passwordField.text.length;
+            } else if (lock.lockState === "locked-password-faded") {
+                lock.cancelPasswordForm();
             } else {
                 return;
             }
@@ -154,7 +180,9 @@ Item {
         enabled: surfaceContent.isPrimarySurface && (lock.lockState === "authenticating"
             || (lock.lockState === "locked-password" && surfaceContent.finiteLockout))
         focus: enabled
+        Keys.onReleased: function(event) { surfaceContent.hintKeyReleased(event); }
         Keys.onPressed: function(event) {
+            shortcutHints.press(surfaceContent.hintKeyLabel(event.key));
             if (event.key === Qt.Key_Escape) {
                 surfaceContent.escapeAction();
             } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
@@ -578,7 +606,8 @@ Item {
 
     // Passive tap tracking also catches input consumed by the card or media controls.
     TapHandler {
-        enabled: surfaceContent.isPrimarySurface && lock.lockState === "locked-password"
+        enabled: surfaceContent.isPrimarySurface && (lock.lockState === "locked-welcome"
+            || lock.lockState === "locked-password")
         onPressedChanged: {
             if (pressed)
                 lock.idleTimerRestart();
@@ -592,7 +621,9 @@ Item {
         anchors.margins: Tokens.space6
         spacing: Tokens.space1
         transform: Translate { y: lock.lockState === "unlocking" ? curtain.y : 0 }
-        opacity: lock.lockState === "unlocking" || surfaceContent.elementsRevealed ? 1 : 0
+        opacity: lock.lockState === "unlocking" ? 1
+            : (surfaceContent.elementsRevealed ? 1 : 0)
+                * (lock.lockState === "locked-password-faded" ? Tokens.lockIdleDimOpacity : 1)
 
         Behavior on opacity {
             enabled: lock.lockState !== "unlocking"
@@ -638,7 +669,9 @@ Item {
         anchors.margins: Tokens.space6
         anchors.verticalCenter: undefined
         transform: Translate { y: lock.lockState === "unlocking" ? curtain.y : 0 }
-        opacity: lock.lockState === "unlocking" || surfaceContent.elementsRevealed ? 1 : 0
+        opacity: lock.lockState === "unlocking" ? 1
+            : (surfaceContent.elementsRevealed ? 1 : 0)
+                * (lock.lockState === "locked-password-faded" ? Tokens.lockIdleDimOpacity : 1)
         percentage: lock.batteryPercentage
         present: lock.batteryPresent
         charging: lock.batteryCharging
@@ -660,25 +693,22 @@ Item {
     // (rather than always showing MediaLpPanel's own "Your next
     // record" empty state, which reads fine parked in the control
     // center but is clutter on a glance-first lock screen) ----
-    MediaLpPanel {
-        id: lockMediaPanel
+    LockNowPlaying {
 
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Tokens.space6
-        width: 380
         visible: surfaceContent.isPrimarySurface && hasTrack
         transform: Translate { y: lock.lockState === "unlocking" ? curtain.y : 0 }
-        opacity: lock.lockState === "unlocking" || surfaceContent.elementsRevealed ? 1 : 0
+        opacity: lock.lockState === "unlocking" ? 1
+            : (surfaceContent.elementsRevealed ? 1 : 0)
+                * (lock.lockState === "locked-password-faded" ? Tokens.lockIdleDimOpacity : 1)
         player: lock.mediaPlayer
         active: surfaceContent.elementsRevealed || lock.lockState === "unlocking"
         lyricsEnabled: true
         textColor: lock.textColor
         mutedTextColor: lock.mutedTextColor
         accentColor: lock.accentColor
-        accentTintColor: lock.accentTintColor
-        softBorderColor: lock.softBorderColor
-        cardColor: lock.backgroundColor
         textFamily: lock.textFamily
 
         Behavior on opacity {
@@ -690,12 +720,12 @@ Item {
         }
     }
 
-    Row {
+    KeycapHintRow {
         id: shortcutHints
         anchors.right: parent.right
+        anchors.rightMargin: Tokens.keyHintRightMargin
         anchors.bottom: parent.bottom
-        anchors.margins: Tokens.space6
-        spacing: Tokens.space2
+        anchors.bottomMargin: Tokens.keyHintBottomMargin
         visible: surfaceContent.isPrimarySurface
         readonly property bool showCancel: lock.lockState !== "locked-welcome"
             && lock.lockState !== "locked-password-faded" && lock.lockState !== "idle"
@@ -710,81 +740,24 @@ Item {
             NumberAnimation { duration: Tokens.durSlow * lock.motionScale; easing.type: Tokens.easeExit }
         }
 
-        Item {
-            visible: shortcutHints.showCancel
-            implicitWidth: escapeHint.implicitWidth
-            implicitHeight: escapeHint.implicitHeight
-            Row {
-                id: escapeHint
-                spacing: Tokens.space1
-                ShortcutHintKey {
-                    id: escapeShortcut
-                    text: "Esc"
-                    hintColor: lock.mutedTextColor
-                    hintFontFamily: lock.textFamily
-                    hintOutlineColor: lock.backgroundColor
-                }
-                Text {
-                    text: "cancel"
-                    color: lock.mutedTextColor
-                    font.family: lock.textFamily
-                    font.pixelSize: Tokens.textCaption
-                    style: Text.Outline
-                    styleColor: lock.backgroundColor
-                }
-            }
-            MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: surfaceContent.escapeAction()
-            }
+        groups: {
+            const list = [];
+            if (showCancel)
+                list.push({ keys: ["Esc"], label: "Cancel", clickable: true, role: "escape" });
+            if (showCountdown)
+                list.push({ keys: [], label: "Try again in " + surfaceContent.countdownText, labelColor: lock.warningColor });
+            else
+                list.push({ keys: ["↵"], label: "Unlock", clickable: true, role: "enter" });
+            return list;
         }
-        Text {
-            visible: shortcutHints.showCancel
-            text: "·"
-            color: lock.mutedTextColor
-            font.family: lock.textFamily
-            font.pixelSize: Tokens.textCaption
-            style: Text.Outline
-            styleColor: lock.backgroundColor
-        }
-        Item {
-            visible: !shortcutHints.showCountdown
-            implicitWidth: enterHint.implicitWidth
-            implicitHeight: enterHint.implicitHeight
-            Row {
-                id: enterHint
-                spacing: Tokens.space1
-                ShortcutHintKey {
-                    id: enterShortcut
-                    text: "Enter"
-                    hintColor: lock.mutedTextColor
-                    hintFontFamily: lock.textFamily
-                    hintOutlineColor: lock.backgroundColor
-                }
-                Text {
-                    text: "unlock"
-                    color: lock.mutedTextColor
-                    font.family: lock.textFamily
-                    font.pixelSize: Tokens.textCaption
-                    style: Text.Outline
-                    styleColor: lock.backgroundColor
-                }
-            }
-            MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: surfaceContent.enterAction()
-            }
-        }
-        Text {
-            visible: shortcutHints.showCountdown
-            text: "try again in " + surfaceContent.countdownText
-            color: lock.warningColor
-            font.family: lock.textFamily
-            font.pixelSize: Tokens.textCaption
-            style: Text.Outline
-            styleColor: lock.backgroundColor
+        textColor: lock.textColor
+        accentColor: lock.accentColor
+        fontFamily: lock.textFamily
+        onActivated: function(group) {
+            if (group.role === "escape")
+                surfaceContent.escapeAction();
+            else if (group.role === "enter")
+                surfaceContent.enterAction();
         }
     }
 
@@ -1533,14 +1506,17 @@ Item {
                             passwordDots.changeLength(previousLength, text.length, silentClear, stateEntryClear);
                             previousLength = text.length;
                         }
+                        Keys.onReleased: function(event) { surfaceContent.hintKeyReleased(event); }
                         Keys.onPressed: function(event) {
                             lock.idleTimerRestart();
+                            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Escape)
+                                shortcutHints.press(surfaceContent.hintKeyLabel(event.key));
                             if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                                enterShortcut.press(0, 1);
+                                shortcutHints.flash("↵");
                                 lock.submitPassword(text);
                                 event.accepted = true;
                             } else if (event.key === Qt.Key_Escape) {
-                                escapeShortcut.press(0, 1);
+                                shortcutHints.flash("Esc");
                                 lock.cancelPasswordForm();
                                 event.accepted = true;
                             } else {

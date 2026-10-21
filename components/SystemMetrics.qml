@@ -229,14 +229,15 @@ Singleton {
         root.refreshBrightness();
 
         if (root.batteryDirectory.length > 0) {
-            batteryStatusFile.reload();
-            batteryPowerFile.reload();
-            if (batteryPowerFile.path.length > 0)
-                root.parseBatteryPower(batteryPowerFile.text(), "", "", batteryStatusFile.text());
-            else {
-                batteryCurrentFile.reload();
-                batteryVoltageFile.reload();
-                root.parseBatteryPower("", batteryCurrentFile.text(), batteryVoltageFile.text(), batteryStatusFile.text());
+            if (batteryStatusFile.path.length > 0)
+                batteryStatusFile.reload();
+            if (batteryPowerFile.path.length > 0) {
+                batteryPowerFile.reload();
+            } else {
+                if (batteryCurrentFile.path.length > 0)
+                    batteryCurrentFile.reload();
+                if (batteryVoltageFile.path.length > 0)
+                    batteryVoltageFile.reload();
             }
             root.batteryPowerGraceAvailable = root.batteryPowerLastValidMs > 0
                 && Date.now() - root.batteryPowerLastValidMs <= root.batteryPowerGraceMs;
@@ -634,32 +635,36 @@ Singleton {
     FileView {
         id: batteryPowerFile
 
-        blockLoading: true
-        blockAllReads: true
         printErrors: false
+        onLoaded: {
+            const status = batteryStatusFile.text();
+            if (status.trim().length === 0 && root.batteryPowerAvailable)
+                return;
+            root.parseBatteryPower(batteryPowerFile.text(), "", "", status);
+        }
     }
 
     FileView {
         id: batteryCurrentFile
 
-        blockLoading: true
-        blockAllReads: true
         printErrors: false
+        onLoaded: {
+            const status = batteryStatusFile.text();
+            if (status.trim().length === 0 && root.batteryPowerAvailable)
+                return;
+            root.parseBatteryPower("", batteryCurrentFile.text(), batteryVoltageFile.text(), status);
+        }
     }
 
     FileView {
         id: batteryVoltageFile
 
-        blockLoading: true
-        blockAllReads: true
         printErrors: false
     }
 
     FileView {
         id: batteryStatusFile
 
-        blockLoading: true
-        blockAllReads: true
         printErrors: false
     }
 

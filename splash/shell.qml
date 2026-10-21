@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Shapes
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
@@ -9,29 +8,20 @@ Scope {
 
     // Must equal Hyprland's misc.background_color so the surface maps with
     // no visible step.
+    readonly property color mapColor: "#000000"
     readonly property color backdropColor: "#111111"
     property color accentColor: "#8FEA63"
     property string phase: "covering"
     property string stage: "session"
-    readonly property var stageOrder: ["session", "shell", "wallpaper"]
-    readonly property var stageLabels: ({ "session": "Starting session", "shell": "Loading shell", "wallpaper": "Setting wallpaper" })
+    readonly property var stageOrder: ["session", "shell", "wallpaper-service", "wallpaper", "colors"]
+    readonly property var stageLabels: ({ "session": "Starting session", "shell": "Loading shell", "wallpaper-service": "Starting wallpaper service", "wallpaper": "Setting wallpaper", "colors": "Matching colors" })
     property bool spinnerShown: false
+    property bool logoShown: false
+    property bool backdropShown: false
     readonly property int spinnerDelay: 250
-    readonly property int spinnerFadeDuration: 200
     readonly property int settleDelay: 150
     readonly property int fadeDuration: 360
     readonly property int maxCoverTime: 8000
-    readonly property int spinnerSize: 20
-    readonly property real spinnerStroke: 2
-    readonly property int spinnerBottomMargin: 160
-    readonly property int statusSpacing: 14
-    readonly property int statusTextSize: 12
-    readonly property string statusFontFamily: "SF Pro Text"
-    readonly property color statusTextColor: "#99FFFFFF"
-    readonly property int logoSize: 96
-    readonly property int spinnerPeriod: 900
-    readonly property real spinnerSweep: 90
-    readonly property real spinnerTrackOpacity: 0.16
 
     function setStage(name) {
         if (phase !== "covering")
@@ -76,6 +66,15 @@ Scope {
     }
 
     Component.onCompleted: loadAccent()
+
+    Timer {
+        interval: 16
+        running: true
+        onTriggered: {
+            root.logoShown = true
+            root.backdropShown = true
+        }
+    }
 
     IpcHandler {
         target: "splash"
@@ -129,99 +128,23 @@ Scope {
             WlrLayershell.namespace: "quickshell-splash"
             WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
-            Rectangle {
+            SplashCover {
                 anchors.fill: parent
-                color: root.backdropColor
+                color: root.backdropShown ? root.backdropColor : root.mapColor
+                Behavior on color {
+                    ColorAnimation { duration: 360; easing.type: Easing.InOutQuad }
+                }
+                accentColor: root.accentColor
+                statusText: root.stageLabels[root.stage]
+                spinnerShown: root.spinnerShown
+                spinning: root.spinnerShown && root.phase !== "leaving"
+                logoOpacity: root.logoShown ? 1 : 0
+                Behavior on logoOpacity {
+                    NumberAnimation { duration: 360; easing.type: Easing.OutCubic }
+                }
                 opacity: root.phase === "leaving" ? 0 : 1
                 Behavior on opacity {
                     NumberAnimation { duration: root.fadeDuration; easing.type: Easing.InOutQuad }
-                }
-
-                Image {
-                    anchors.centerIn: parent
-                    width: root.logoSize
-                    height: root.logoSize
-                    source: "arch-logo.svg"
-                    sourceSize: Qt.size(Math.ceil(root.logoSize * Screen.devicePixelRatio), Math.ceil(root.logoSize * Screen.devicePixelRatio))
-                    smooth: true
-                    asynchronous: false
-                }
-
-                Item {
-                    id: spinner
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.bottom: parent.bottom
-                    anchors.bottomMargin: root.spinnerBottomMargin
-                    width: root.spinnerSize
-                    height: root.spinnerSize
-                    opacity: root.spinnerShown ? 1 : 0
-                    Behavior on opacity {
-                        NumberAnimation { duration: root.spinnerFadeDuration; easing.type: Easing.OutCubic }
-                    }
-
-                    Shape {
-                        width: root.spinnerSize
-                        height: root.spinnerSize
-                        preferredRendererType: Shape.CurveRenderer
-
-                        ShapePath {
-                            strokeWidth: root.spinnerStroke
-                            strokeColor: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, root.spinnerTrackOpacity)
-                            fillColor: "transparent"
-                            PathAngleArc {
-                                centerX: root.spinnerSize / 2
-                                centerY: root.spinnerSize / 2
-                                radiusX: (root.spinnerSize - root.spinnerStroke) / 2
-                                radiusY: (root.spinnerSize - root.spinnerStroke) / 2
-                                startAngle: 0
-                                sweepAngle: 360
-                            }
-                        }
-                    }
-
-                    Shape {
-                        width: root.spinnerSize
-                        height: root.spinnerSize
-                        preferredRendererType: Shape.CurveRenderer
-
-                        ShapePath {
-                            strokeWidth: root.spinnerStroke
-                            strokeColor: root.accentColor
-                            capStyle: ShapePath.RoundCap
-                            fillColor: "transparent"
-                            PathAngleArc {
-                                centerX: root.spinnerSize / 2
-                                centerY: root.spinnerSize / 2
-                                radiusX: (root.spinnerSize - root.spinnerStroke) / 2
-                                radiusY: (root.spinnerSize - root.spinnerStroke) / 2
-                                startAngle: 0
-                                sweepAngle: root.spinnerSweep
-                            }
-                        }
-
-                        RotationAnimator on rotation {
-                            from: 0
-                            to: 360
-                            duration: root.spinnerPeriod
-                            loops: Animation.Infinite
-                            running: root.spinnerShown && root.phase !== "leaving"
-                        }
-                    }
-                }
-
-                Text {
-                    anchors.top: spinner.bottom
-                    anchors.topMargin: root.statusSpacing
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: root.stageLabels[root.stage]
-                    color: root.statusTextColor
-                    font.family: root.statusFontFamily
-                    font.pixelSize: root.statusTextSize
-                    font.weight: Font.Medium
-                    opacity: root.spinnerShown ? 1 : 0
-                    Behavior on opacity {
-                        NumberAnimation { duration: root.spinnerFadeDuration; easing.type: Easing.OutCubic }
-                    }
                 }
             }
         }

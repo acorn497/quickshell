@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Read-only Galaxy Buds battery monitor (stdlib + busctl, Linux/BlueZ).
+"""Galaxy Buds battery and noise-control helper (stdlib + busctl, Linux/BlueZ).
 
 Protocol references and limitations: galaxy-buds-battery.md alongside this file.
-No bytes are ever sent over the RFCOMM socket. SDP only queries service metadata.
+Only an explicit stdin noise command sends RFCOMM data, as one NOISE_CONTROLS frame.
 """
 
 import argparse
@@ -11,6 +11,7 @@ import fcntl
 import json
 import os
 import re
+import select
 import signal
 import socket
 import struct
@@ -22,6 +23,9 @@ import uuid
 SAMSUNG_SPP = "2e73a4ad-332d-41fc-90e2-16bef06523f2"
 STATUS_UPDATED = 0x60
 EXTENDED_STATUS_UPDATED = 0x61
+NOISE_CONTROLS_UPDATE = 0x77
+NOISE_CONTROLS = 0x78
+ACKNOWLEDGEMENT = 0x42
 BUDS2_PRO, BUDS_FE, BUDS3, BUDS3_PRO = 6, 7, 9, 10
 
 
@@ -56,7 +60,7 @@ class FrameParser:
                 break
             header = int.from_bytes(self.buffer[1:3], "little")
             size = header & 0x3ff
-            if size < 3 or header & 0xcc00:
+            if size < 3:
                 del self.buffer[0]
                 continue
             total = size + 4
@@ -72,6 +76,46 @@ class FrameParser:
             if not header & 0x2000:
                 messages.append((body[0], bytes(body[1:])))
         return messages
+
+
+def encode_frame(message_id, payload):
+    body = bytes([message_id]) + bytes(payload)
+    size = len(body) + 2
+    if size > 0x3ff:
+        raise ValueError("frame payload is too large")
+    return (b"\xfd" + struct.pack("<H", size) + body
+            + struct.pack("<H", binascii.crc_hqx(body, 0)) + b"\xdd")
+
+
+def decode_noise_control(message_id, payload, model=BUDS3_PRO):
+    if model not in (BUDS2_PRO, BUDS_FE, BUDS3, BUDS3_PRO):
+        raise MonitorError("unsupported Galaxy Buds model")
+    if message_id == EXTENDED_STATUS_UPDATED and len(payload) > 12:
+        mode = payload[12]
+    elif message_id == NOISE_CONTROLS_UPDATE and payload:
+        mode = payload[0]
+    elif message_id == ACKNOWLEDGEMENT and len(payload) > 1 and payload[0] == NOISE_CONTROLS:
+        mode = payload[1]
+    else:
+        return None
+    return mode if mode in range(4) else None
+
+
+def consume_stdin(buffer, data):
+    buffer.extend(data)
+    lines = []
+    while b"\n" in buffer:
+        line, _, rest = buffer.partition(b"\n")
+        buffer[:] = rest
+        try:
+            fields = line.decode("ascii").strip().split()
+            if len(fields) == 2 and fields[0] == "noise" and fields[1] in ("0", "1", "2", "3"):
+                lines.append(int(fields[1]))
+            else:
+                lines.append(None)
+        except UnicodeDecodeError:
+            lines.append(None)
+    return lines
 
 
 def decode_batteries(message_id, payload, model=BUDS3_PRO):
@@ -267,20 +311,35 @@ def monitor(mac):
             parser = FrameParser()
             initial_deadline = time.monotonic() + 20
             received_status = False
+            stdin_open = True
+            stdin_buffer = bytearray()
             while True:
                 if not received_status and time.monotonic() >= initial_deadline:
-                    raise MonitorError("no battery status received within 20 s (passive read-only monitor)")
-                try:
+                    raise MonitorError("no battery status received within 20 s")
+                readers = [stream] + ([0] if stdin_open else [])
+                readable, _, _ = select.select(readers, [], [], 1)
+                if stream in readable:
                     data = stream.recv(4096)
-                except socket.timeout:
-                    continue
-                if not data:
-                    raise MonitorError("RFCOMM connection closed")
-                for message_id, payload in parser.feed(data):
-                    batteries = decode_batteries(message_id, payload, model)
-                    if batteries is not None:
-                        received_status = True
-                        print(json.dumps(batteries, separators=(",", ":")), flush=True)
+                    if not data:
+                        raise MonitorError("RFCOMM connection closed")
+                    for message_id, payload in parser.feed(data):
+                        batteries = decode_batteries(message_id, payload, model)
+                        if batteries is not None:
+                            received_status = True
+                            print(json.dumps(batteries, separators=(",", ":")), flush=True)
+                        mode = decode_noise_control(message_id, payload, model)
+                        if mode is not None:
+                            print(json.dumps({"noiseControl": mode}, separators=(",", ":")), flush=True)
+                if stdin_open and 0 in readable:
+                    chunk = os.read(0, 4096)
+                    if not chunk:
+                        stdin_open = False
+                        continue
+                    for mode in consume_stdin(stdin_buffer, chunk):
+                        if mode is None:
+                            print("galaxy-buds-battery: ignored invalid stdin command", file=sys.stderr)
+                        else:
+                            stream.sendall(encode_frame(NOISE_CONTROLS, bytes([mode])))
 
 
 def main():

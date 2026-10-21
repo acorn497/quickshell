@@ -18,7 +18,10 @@ Item {
     property string lastError: ""
 
     function clearEntries() {
-        if (publishedMac.length > 0) service.clearVendorBatteries(publishedMac);
+        if (publishedMac.length > 0) {
+            service.clearVendorBatteries(publishedMac);
+            service.clearVendorNoiseControl(publishedMac);
+        }
         publishedMac = "";
     }
 
@@ -55,6 +58,12 @@ Item {
         let status;
         try { status = JSON.parse(line); } catch (_) { return; }
         if (!status || typeof status !== "object") return;
+        if (typeof status.noiseControl === "number" && Number.isInteger(status.noiseControl)
+                && status.noiseControl >= 0 && status.noiseControl <= 3) {
+            publishedMac = processMac;
+            service.setVendorNoiseControl(publishedMac, status.noiseControl);
+            return;
+        }
         const entries = [];
         for (const side of ["left", "right", "case"]) {
             const level = status[side];
@@ -93,6 +102,7 @@ Item {
 
     Process {
         id: process
+        stdinEnabled: true
 
         stdout: SplitParser {
             onRead: data => root.publish(data)
@@ -111,6 +121,14 @@ Item {
             root.processMac = "";
             root.stopping = false;
             Qt.callLater(root.reconcile);
+        }
+    }
+
+    Connections {
+        target: service
+        function onNoiseControlRequested(mac, mode) {
+            if (process.running && !root.stopping && service.normalizeMac(root.processMac) === mac)
+                process.write("noise " + mode + "\n");
         }
     }
 }

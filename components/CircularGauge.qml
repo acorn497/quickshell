@@ -83,7 +83,11 @@ Item {
     // majorColor/minorColor, so contrast is decided purely by what's
     // underneath, never by which metric the label happens to belong to.
     readonly property color arcLabelOnTrackColor: textColor
-    readonly property color arcLabelOnFillColor: Qt.darker(textColor, 6)
+    function readableOn(fill) {
+        const lin = c => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+        const y = 0.2126 * lin(fill.r) + 0.7152 * lin(fill.g) + 0.0722 * lin(fill.b);
+        return y > 0.30 ? Qt.darker(fill, 4) : "#F4FAEE";
+    }
 
     // Ring's outer edge sits at 0.84 of the full diameter (0.42*2), not
     // at the diameter itself, so the ring reads as a compact badge with
@@ -296,8 +300,8 @@ Item {
         // the arc's own majorColor/minorColor - contrast against whichever
         // surface a glyph sits on is the only goal here, independent of
         // which metric this label happens to belong to.
-        property color onFillColor: "black"
-        property color onTrackColor: "white"
+        property color onFillColor: "#F4FAEE"
+        property color onTrackColor: gauge.textColor
         property string fontFamily: ""
         property int pixelSize: 10
         property int fontWeight: Font.Bold
@@ -401,7 +405,7 @@ Item {
         }
         fillBoundaryAngle: gauge.majorFillBoundaryAngle
         fillTowardIncreasing: true
-        onFillColor: gauge.arcLabelOnFillColor
+        onFillColor: gauge.readableOn(gauge.majorColor)
         onTrackColor: gauge.arcLabelOnTrackColor
         fontFamily: gauge.textFamily
         pixelSize: gauge.arcLabelPixelSize
@@ -420,7 +424,7 @@ Item {
             NumberAnimation { duration: Tokens.durFast; easing.type: Tokens.easeStandard }
         }
         fillTowardIncreasing: false
-        onFillColor: gauge.arcLabelOnFillColor
+        onFillColor: gauge.readableOn(gauge.minorColor)
         onTrackColor: gauge.arcLabelOnTrackColor
         fontFamily: gauge.textFamily
         pixelSize: gauge.arcLabelPixelSize

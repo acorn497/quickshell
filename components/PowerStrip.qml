@@ -1,5 +1,4 @@
 import QtQuick
-import Quickshell.Io
 
 Item {
     id: powerStrip
@@ -7,6 +6,7 @@ Item {
     signal closeRequested()
     signal lockRequested()
     signal sleepRequested()
+    signal sessionEndRequested(string label, string command)
 
     property bool shown: false
     property bool entering: false
@@ -27,8 +27,12 @@ Item {
     // width for every tile, so the bar holds still while the pointer slides
     // from tile to tile.
     readonly property int cellExpandExtra: 60
+    // The confirm view's side padding. Its content is 28-32px tall in an
+    // 84px strip, so the tiles' 12px inset reads as cramped there.
+    readonly property int confirmInset: Tokens.space5
+    readonly property int confirmExtraWidth: (confirmInset - cellInset) * 2
     readonly property int baseWidth: cellSize * 5 + cellGap * 4 + cellInset * 2
-    readonly property int stripWidth: baseWidth + cellExpandExtra * expandedCount
+    readonly property int stripWidth: baseWidth + expandedExtra
     readonly property bool confirming: confirmIndex >= 0
 
     property color textColor: "#E7ECD8"
@@ -51,11 +55,10 @@ Item {
     // crosses the gaps between tiles - dropping it there would shrink the
     // bar and slide a different tile under the pointer on every crossing.
     property int hoveredIndex: -1
-    // How many tiles are widened (the confirm view counts as one). Assigned
-    // by syncExpansion(), never bound: CenterBar's width Behavior reads its
-    // curve when stripWidth changes, so resizeRequested() has to reach
-    // CenterBar before this number moves.
-    property int expandedCount: 0
+    // How many px the strip is widened by. Assigned by syncExpansion(), never
+    // bound: CenterBar's width Behavior reads its curve when stripWidth
+    // changes, so resizeRequested() has to reach CenterBar before it moves.
+    property int expandedExtra: 0
     property bool resetting: false
     property int confirmIndex: -1
     property int shownConfirmIndex: -1
@@ -64,19 +67,19 @@ Item {
 
     readonly property var powerItems: [{
         "label": "Lock", "icon": "lock", "accent": powerStrip.accentColor,
-        "danger": false, "command": "", "confirmTitle": ""
+        "danger": false, "command": "", "confirmTitle": "", "outroLabel": ""
     }, {
         "label": "Sleep", "icon": "moon", "accent": powerStrip.accentAltColor,
-        "danger": false, "command": "", "confirmTitle": ""
+        "danger": false, "command": "", "confirmTitle": "", "outroLabel": ""
     }, {
         "label": "Logout", "icon": "log-out", "accent": powerStrip.secondaryAccentColor,
-        "danger": false, "command": "hyprctl dispatch 'hl.dsp.exit()'", "confirmTitle": "Log out now?"
+        "danger": false, "command": "hyprctl dispatch 'hl.dsp.exit()'", "confirmTitle": "Log out now?", "outroLabel": "Logging out"
     }, {
         "label": "Reboot", "icon": "rotate-ccw", "accent": powerStrip.tertiaryAccentColor,
-        "danger": false, "command": "systemctl reboot", "confirmTitle": "Reboot now?"
+        "danger": false, "command": "systemctl reboot", "confirmTitle": "Reboot now?", "outroLabel": "Restarting"
     }, {
         "label": "Shutdown", "icon": "power", "accent": powerStrip.dangerColor,
-        "danger": true, "command": "systemctl poweroff", "confirmTitle": "Shut down now?"
+        "danger": true, "command": "systemctl poweroff", "confirmTitle": "Shut down now?", "outroLabel": "Shutting down"
     }]
 
     function activate(index) {
@@ -104,7 +107,7 @@ Item {
         } else if (index === 1) {
             sleepRequested();
         } else {
-            commandProcess.exec(["/usr/bin/bash", "-lc", item.command]);
+            sessionEndRequested(item.outroLabel, item.command);
         }
     }
 
@@ -116,12 +119,13 @@ Item {
         const selected = selectedIndex >= 0 && selectedIndex !== hoveredIndex ? 1 : 0;
         // confirmIndex, not `confirming`: this runs from confirmIndex's own
         // change handler, before that binding is guaranteed to have updated.
-        const count = confirmIndex >= 0 ? 1 : hovered + selected;
-        if (count === expandedCount)
+        const extra = confirmIndex >= 0 ? cellExpandExtra + confirmExtraWidth
+                                        : cellExpandExtra * (hovered + selected);
+        if (extra === expandedExtra)
             return;
 
         resizeRequested();
-        expandedCount = count;
+        expandedExtra = extra;
     }
 
     onHoveredIndexChanged: syncExpansion()
@@ -141,7 +145,7 @@ Item {
             selectedIndex = -1;
             hoveredIndex = -1;
             confirmIndex = -1;
-            expandedCount = 0;
+            expandedExtra = 0;
             resetting = false;
             keyHandler.forceActiveFocus();
         }
@@ -150,12 +154,14 @@ Item {
     clip: true
     enabled: shown
 
-    Process {
-        id: commandProcess
-    }
-
-    // The root fills the bar, so this is "the pointer left the bar".
+    // The root fills the bar, so this is "the pointer left the bar". Only
+    // while the strip is shown: an enabled HoverHandler here takes every
+    // hover event away from the header row and the control center stacked
+    // under this item (measured on Qt 6.12; `blocking` being false does not
+    // change it, nor does this item being disabled). Their buttons then get
+    // no hover at all, and one that was clicked keeps containsMouse for good.
     HoverHandler {
+        enabled: powerStrip.shown
         onHoveredChanged: {
             if (!hovered)
                 powerStrip.hoveredIndex = -1;
@@ -287,7 +293,7 @@ Item {
                 width: Tokens.tileSmall
                 height: Tokens.tileSmall
                 anchors.left: parent.left
-                anchors.leftMargin: powerStrip.cellInset
+                anchors.leftMargin: powerStrip.confirmInset
                 anchors.verticalCenter: parent.verticalCenter
                 radius: Tokens.radiusTile
                 color: Qt.rgba(confirmView.pendingItem.accent.r, confirmView.pendingItem.accent.g,
@@ -324,8 +330,8 @@ Item {
 
                 Text {
                     width: parent.width
-                    // The confirm view is as wide as the strip with one
-                    // widened tile (432px), which leaves 215px between the
+                    // The confirm view is 456px wide (one widened tile plus
+                    // confirmExtraWidth), leaving 215px between the
                     // icon and the buttons - enough for this 178px hint.
                     text: "Enter to confirm · Esc to go back"
                     color: powerStrip.mutedTextColor
@@ -339,7 +345,7 @@ Item {
                 id: buttonRow
 
                 anchors.right: parent.right
-                anchors.rightMargin: powerStrip.cellInset
+                anchors.rightMargin: powerStrip.confirmInset
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: Tokens.space2
 
@@ -365,7 +371,7 @@ Item {
         property int itemIndex: -1
         property string itemLabel: ""
         property string itemIcon: ""
-        property color itemAccent: "#8FEA63"
+        property color itemAccent: powerStrip.accentColor
         property bool itemDanger: false
         property bool selected: false
         readonly property bool hovered: powerStrip.hoveredIndex === itemIndex

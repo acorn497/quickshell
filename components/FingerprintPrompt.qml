@@ -6,6 +6,7 @@ Item {
     id: fingerprintPrompt
 
     signal shapeRequested(string shape, int durationMs, bool grow)
+    signal handoffRequested(string notice, int durationMs)
 
     readonly property int windowWidth: 520 // Scanner window width in pixels.
     readonly property int windowHeight: 96 // Scanner window height in pixels.
@@ -32,6 +33,8 @@ Item {
     readonly property int verdictIconScaleDuration: 190 // Verdict icon scale duration.
     readonly property int closeFadeDuration: 120 // Close button fade duration.
     readonly property int endHoldDuration: 1400 // Timeout and exhausted answer hold.
+    readonly property int handoffHoldDuration: 700 // Failure line hold before a polkit handoff; the password prompt repeats the reason.
+    readonly property int handoffDuration: 320 // Bar grows from the scanner window into the password prompt.
     readonly property int leaveDuration: 340 // Prompt exit duration.
     readonly property int leaveFadeDuration: Math.round(leaveDuration * 0.6) // Content must be gone before the bar finishes shrinking.
     readonly property int leaveCopyFadeDuration: Math.round(leaveDuration * 0.5) // Must clear capsule copy within the first 60% of exit.
@@ -89,12 +92,18 @@ Item {
     property color borderColor: "#33FFFFFF"
     property string textFamily: "SF Pro Text"
     property string monoFamily: "monospace"
+    property string titleFamily: "Google Sans"
+    property string polkitMessage: ""
+    property bool passwordVerdict: false
     property string view: "hidden"
     property string verdictKind: ""
     property int shownRequestId: 0
     property real countdownFraction: 1
     property real glyphBreath: 1
     property int headerExitDuration: 0
+    property bool enterFromPanel: false
+    property int panelExitDuration: 0
+    property bool openingFromPanel: false
     property real artRevealProgress: 0
     property real windowContentOpacity: 0
     property real wipeProgress: 0
@@ -109,7 +118,9 @@ Item {
     property bool capsuleCopyVisible: false
 
     readonly property bool active: view !== "hidden"
-    readonly property bool borderOverride: active && view !== "leaving"
+    // The watcher reports polkit's PAM fingerprint request under this truncated helper comm.
+    readonly property bool polkitMode: passwordVerdict || FingerprintPromptService.comm === "polkit-agent-he"
+    readonly property bool borderOverride: !passwordVerdict && active && view !== "leaving" && view !== "handoff"
         && (!FingerprintPromptService.trusted || failureWarning)
     readonly property color borderOverrideColor: !FingerprintPromptService.trusted
         ? Qt.rgba(warningColor.r, warningColor.g, warningColor.b,
@@ -118,15 +129,15 @@ Item {
                   mismatchFlashBaseAlpha + warningFlashLevel * mismatchFlashRangeAlpha)
     readonly property bool windowContentVisible: view === "opening" || view === "window"
         || view === "reopening" || view === "failed"
-    readonly property bool artWindowSized: windowContentVisible || view === "hidden"
+    readonly property bool artWindowSized: windowContentVisible || view === "hidden" || view === "handoff"
     readonly property bool failureWarning: view === "failed" && verdictKind !== "timeout"
     readonly property string failureText: verdictKind === "mismatch"
         ? (FingerprintPromptService.triesLeft > 0
            ? "Not recognized · " + FingerprintPromptService.triesLeft
              + (FingerprintPromptService.triesLeft === 1 ? " try left" : " tries left")
            : "Not recognized")
-        : verdictKind === "exhausted" ? "Fingerprint failed · password in terminal"
-        : verdictKind === "timeout" ? "Timed out · password in terminal" : ""
+        : verdictKind === "exhausted" ? (polkitMode ? "Not recognized · use your password" : "Fingerprint failed · password in terminal")
+        : verdictKind === "timeout" ? (polkitMode ? "Timed out · use your password" : "Timed out · password in terminal") : ""
     readonly property color ringColor: (!FingerprintPromptService.trusted || countdownLow || failureWarning) ? warningColor : accentColor
     readonly property color glyphColor: (!FingerprintPromptService.trusted || failureWarning) ? warningColor : textColor
     readonly property bool countdownLow: FingerprintPromptService.timeoutMs > 0
@@ -141,8 +152,13 @@ Item {
     }
 
     visible: active
-    enabled: active
+    enabled: active && view !== "leaving"
     opacity: view === "leaving" ? 0 : 1
+
+    onViewChanged: {
+        if (view !== "opening")
+            openingFromPanel = false;
+    }
 
     Behavior on opacity {
         NumberAnimation { duration: fingerprintPrompt.leaveFadeDuration; easing.type: Tokens.easeStandard }
@@ -153,10 +169,23 @@ Item {
             return;
 
         shownRequestId = FingerprintPromptService.requestId;
+        if (PolkitService.message.length > 0)
+            polkitMessage = PolkitService.message;
         mismatchPresented = false;
         mismatchPending = FingerprintPromptService.phase === "mismatch";
         startCountdown(false);
         enterOpening();
+    }
+
+    function playPasswordVerdict(message) {
+        if (view !== "hidden")
+            return false;
+
+        passwordVerdict = true;
+        if (message.length > 0)
+            polkitMessage = message;
+        enterFolding("match");
+        return true;
     }
 
     function scheduleAdvance(durationMs) {
@@ -212,14 +241,16 @@ Item {
     }
 
     function artOpacity() {
-        if (view === "hidden" || view === "leaving" || view === "verdict")
+        if (view === "hidden" || view === "leaving" || view === "verdict" || view === "handoff")
             return 0;
 
         return view === "opening" ? artLitOpacity * artRevealProgress : artLitOpacity;
     }
 
     function enterOpening() {
-        shapeRequested("window", openingDuration, true);
+        openingFromPanel = enterFromPanel;
+        enterFromPanel = false;
+        shapeRequested("window", openingDuration, !openingFromPanel);
         artRevealProgress = 0;
         glyphBreath = 1;
         wipeProgress = 0;
@@ -232,6 +263,7 @@ Item {
     }
 
     function enterWindow() {
+        openingFromPanel = false;
         view = "window";
         windowStartedAt = Date.now();
         scheduleAdvance(windowMinimumDuration);
@@ -284,7 +316,22 @@ Item {
             warningFlashLevel = warningFlashBaseLevel;
             mismatchFlashAnimation.restart();
         }
-        scheduleAdvance(kind === "mismatch" ? mismatchHoldDuration : endHoldDuration);
+        scheduleAdvance(kind === "mismatch" ? mismatchHoldDuration
+            : polkitMode ? handoffHoldDuration : endHoldDuration);
+    }
+
+    function enterHandoff() {
+        freezeCountdown();
+        capsuleRevealTimer.stop();
+        verdictIconAnimation.stop();
+        matchWipeAnimation.stop();
+        mismatchFlashAnimation.stop();
+        view = "handoff";
+        const notice = verdictKind === "timeout"
+            ? "Fingerprint timed out · enter your password"
+            : "Fingerprint not recognized · enter your password";
+        handoffRequested(notice, handoffDuration);
+        scheduleAdvance(handoffDuration);
     }
 
     function enterReopening() {
@@ -314,11 +361,15 @@ Item {
     function enterHidden() {
         freezeCountdown();
         const acknowledgedId = shownRequestId;
+        const wasPasswordVerdict = passwordVerdict;
         view = "hidden";
         verdictKind = "";
         capsuleCopyVisible = false;
         windowContentOpacity = 0;
-        FingerprintPromptService.acknowledge(acknowledgedId);
+        if (wasPasswordVerdict)
+            passwordVerdict = false;
+        else
+            FingerprintPromptService.acknowledge(acknowledgedId);
         startIfNeeded();
     }
 
@@ -353,14 +404,18 @@ Item {
                 enterLeaving();
             }
         } else if (view === "folding") {
-            if (phase === "match")
+            if (passwordVerdict)
+                enterVerdict();
+            else if (phase === "match")
                 enterVerdict();
             else if (phase === "waiting" || phase === "mismatch")
                 enterReopening();
             else
                 enterLeaving();
         } else if (view === "verdict") {
-            if (phase === "waiting" || phase === "mismatch")
+            if (passwordVerdict)
+                enterLeaving();
+            else if (phase === "waiting" || phase === "mismatch")
                 enterReopening();
             else
                 enterLeaving();
@@ -381,8 +436,14 @@ Item {
                        && verdictKind !== reason) {
                 enterFailed(reason);
             } else {
-                enterLeaving();
+                if (polkitMode && PolkitService.active
+                        && (verdictKind === "exhausted" || verdictKind === "timeout"))
+                    enterHandoff();
+                else
+                    enterLeaving();
             }
+        } else if (view === "handoff") {
+            enterHidden();
         } else if (view === "reopening") {
             enterWindow();
         } else if (view === "leaving") {
@@ -394,6 +455,8 @@ Item {
         target: FingerprintPromptService
 
         function onPhaseChanged() {
+            if (fingerprintPrompt.passwordVerdict)
+                return;
             if (FingerprintPromptService.phase === "mismatch")
                 fingerprintPrompt.mismatchPending = true;
 
@@ -430,6 +493,10 @@ Item {
         }
 
         function onRequestIdChanged() {
+            if (fingerprintPrompt.passwordVerdict)
+                return;
+            if (PolkitService.message.length > 0)
+                fingerprintPrompt.polkitMessage = PolkitService.message;
             if (fingerprintPrompt.view === "hidden") {
                 fingerprintPrompt.startIfNeeded();
             } else if (fingerprintPrompt.view !== "leaving") {
@@ -443,6 +510,15 @@ Item {
                 else if (fingerprintPrompt.view === "opening" || fingerprintPrompt.view === "reopening")
                     fingerprintPrompt.startCountdown(false);
             }
+        }
+    }
+
+    Connections {
+        target: PolkitService
+
+        function onMessageChanged() {
+            if (PolkitService.message.length > 0)
+                fingerprintPrompt.polkitMessage = PolkitService.message;
         }
     }
 
@@ -583,7 +659,8 @@ Item {
     Behavior on windowContentOpacity {
         SequentialAnimation {
             PauseAnimation {
-                duration: fingerprintPrompt.view === "opening" ? fingerprintPrompt.headerExitDuration
+                duration: fingerprintPrompt.view === "opening"
+                    ? fingerprintPrompt.openingFromPanel ? fingerprintPrompt.panelExitDuration : fingerprintPrompt.headerExitDuration
                     : fingerprintPrompt.view === "reopening"
                         ? fingerprintPrompt.reopenDuration - fingerprintPrompt.contentHandoffDuration : 0
             }
@@ -736,12 +813,37 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         spacing: Tokens.space1
         opacity: fingerprintPrompt.windowContentOpacity
+        visible: fingerprintPrompt.view !== "handoff"
         Behavior on x { NumberAnimation { duration: fingerprintPrompt.textMoveDuration; easing.type: Tokens.easeStandard } }
 
         Text {
             width: windowCopy.width
+            text: "Authentication required"
+            visible: fingerprintPrompt.polkitMode
+            color: fingerprintPrompt.textColor
+            font.family: fingerprintPrompt.titleFamily
+            font.pixelSize: Tokens.textBody
+            font.weight: Tokens.weightTitle
+            elide: Text.ElideRight
+        }
+
+        Text {
+            width: windowCopy.width
+            text: fingerprintPrompt.polkitMessage
+            visible: fingerprintPrompt.polkitMode
+            textFormat: Text.PlainText
+            color: fingerprintPrompt.mutedTextColor
+            font.family: fingerprintPrompt.textFamily
+            font.pixelSize: Tokens.textSmall
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+        }
+
+        Text {
+            width: windowCopy.width
             text: "Unknown requester"
-            visible: !FingerprintPromptService.trusted
+            visible: !fingerprintPrompt.polkitMode && !FingerprintPromptService.trusted
             color: fingerprintPrompt.warningColor
             font.family: fingerprintPrompt.textFamily
             font.pixelSize: Tokens.textCaption
@@ -755,7 +857,7 @@ Item {
         Text {
             width: windowCopy.width
             text: FingerprintPromptService.command
-            visible: FingerprintPromptService.trusted || FingerprintPromptService.command.length > 0
+            visible: !fingerprintPrompt.polkitMode && (FingerprintPromptService.trusted || FingerprintPromptService.command.length > 0)
             color: fingerprintPrompt.textColor
             font.family: fingerprintPrompt.monoFamily
             font.pixelSize: Tokens.textBody
@@ -767,7 +869,7 @@ Item {
         Text {
             width: windowCopy.width
             text: FingerprintPromptService.origin
-            visible: FingerprintPromptService.origin.length > 0
+            visible: !fingerprintPrompt.polkitMode && FingerprintPromptService.origin.length > 0
             color: fingerprintPrompt.mutedTextColor
             font.family: fingerprintPrompt.monoFamily
             font.pixelSize: Tokens.textCaption
@@ -810,10 +912,12 @@ Item {
 
         Text {
             width: capsuleCopy.width
-            text: FingerprintPromptService.command
+            text: fingerprintPrompt.polkitMode
+                ? (fingerprintPrompt.polkitMessage.length > 0 ? fingerprintPrompt.polkitMessage : "Authentication required")
+                : FingerprintPromptService.command
             color: fingerprintPrompt.capsuleColorAt(fingerprintPrompt.capsuleCopyLeft,
                                                       fingerprintPrompt.textColor)
-            font.family: fingerprintPrompt.monoFamily
+            font.family: fingerprintPrompt.polkitMode ? fingerprintPrompt.textFamily : fingerprintPrompt.monoFamily
             font.pixelSize: Tokens.textBody
             font.weight: Tokens.weightEmphasis
             elide: Text.ElideRight
@@ -833,7 +937,7 @@ Item {
     }
 
     readonly property string verdictSubtitle: verdictKind === "match"
-        ? (FingerprintPromptService.origin.length > 0 ? "Verified · " + FingerprintPromptService.origin : "Verified") : ""
+        ? (polkitMode ? "Verified" : FingerprintPromptService.origin.length > 0 ? "Verified · " + FingerprintPromptService.origin : "Verified") : ""
 
     MouseArea {
         anchors.right: parent.right
@@ -842,10 +946,10 @@ Item {
         anchors.topMargin: fingerprintPrompt.closeButtonInset
         width: Tokens.controlSmall
         height: Tokens.controlSmall
-        visible: fingerprintPrompt.active
-        enabled: fingerprintPrompt.active && fingerprintPrompt.view !== "leaving"
+        visible: fingerprintPrompt.active && fingerprintPrompt.view !== "handoff"
+        enabled: fingerprintPrompt.active && fingerprintPrompt.view !== "leaving" && fingerprintPrompt.view !== "handoff"
         opacity: fingerprintPrompt.view === "leaving" ? 0 : 1
-        onClicked: FingerprintPromptService.cancel()
+        onClicked: fingerprintPrompt.polkitMode ? PolkitService.cancel() : FingerprintPromptService.cancel()
 
         Behavior on opacity { NumberAnimation { duration: fingerprintPrompt.closeFadeDuration; easing.type: Tokens.easeStandard } }
 

@@ -1,5 +1,7 @@
 import QtQuick
+import Qt5Compat.GraphicalEffects
 import Quickshell.Bluetooth
+import Quickshell.Services.Pipewire
 import ".."
 
 Item {
@@ -14,14 +16,37 @@ Item {
     readonly property var devices: radioOn ? adapter.devices.values.slice().filter(d =>
         d.paired || d.bonded || d.connected || d.pairing || (d.deviceName || "").length > 0).sort((a, b) =>
         Number(b.connected) - Number(a.connected) || Number(b.paired) - Number(a.paired) || a.name.localeCompare(b.name)) : []
-    readonly property int connectedCount: devices.filter(d => d.connected).length
+    readonly property var connectedDevices: devices.filter(d => d.connected)
+    readonly property int connectedCount: connectedDevices.length
+    readonly property int pairedCount: devices.filter(d => d.paired || d.bonded).length
+    readonly property string headline: !radioOn ? "Bluetooth is off" : connectedCount === 0 ? "No device connected"
+        : connectedDevices[0].name + (connectedCount > 1 ? " +" + (connectedCount - 1) : "")
     readonly property bool discoverable: radioOn && adapter.discoverable
+    readonly property bool pageActive: visible && !!host && host.active
+    // Audio link: only when the default sink is a Bluetooth node.
+    readonly property var audioSink: Pipewire.defaultAudioSink
+    readonly property var sinkProps: audioSink && audioSink.ready ? audioSink.properties : ({})
+    readonly property bool audioLinkShown: radioOn && String(sinkProps["api.bluez5.address"] || "").length > 0
+    readonly property string audioCodec: String(sinkProps["api.bluez5.codec"] || "").toUpperCase()
+    readonly property string audioProfile: {
+        const raw = String(sinkProps["api.bluez5.profile"] || "");
+        if (raw === "a2dp-sink")
+            return "A2DP (hi-fi)";
+        if (raw === "headset-head-unit" || raw.indexOf("hfp") === 0 || raw.indexOf("hsp") === 0)
+            return "HFP (call)";
+        return raw;
+    }
+    readonly property int audioRate: Number(sinkProps["audio.rate"] || 0)
     property string pendingPath: ""
     property string selectedAddress: ""
     readonly property var selectedDevice: devices.find(d => d.address === selectedAddress) || null
 
     onSelectedDeviceChanged: {
         if (!selectedDevice) selectedAddress = "";
+    }
+
+    PwObjectTracker {
+        objects: bluetoothPage.pageActive && bluetoothPage.audioSink ? [bluetoothPage.audioSink] : []
     }
 
     Binding {
@@ -43,20 +68,36 @@ Item {
 
     function countText(count) { return String(count).padStart(2, "0"); }
 
+    // BlueZ Icon strings; order matters (audio-headset before generic audio).
+    function iconHas(icon, words) {
+        const key = (icon || "").toLowerCase();
+        return words.some(w => key.indexOf(w) >= 0);
+    }
+
     function deviceType(icon) {
-        if (icon.indexOf("headset") >= 0 || icon.indexOf("headphone") >= 0) return "Headphones";
-        if (icon.indexOf("mouse") >= 0) return "Mouse";
-        if (icon.indexOf("keyboard") >= 0) return "Keyboard";
-        if (icon.indexOf("audio") >= 0 || icon.indexOf("speaker") >= 0) return "Speaker";
-        if (icon.indexOf("phone") >= 0) return "Phone";
-        if (icon.indexOf("computer") >= 0) return "Computer";
+        if (iconHas(icon, ["headset", "headphone"])) return "Headphones";
+        if (iconHas(icon, ["audio-card", "speaker"])) return "Speaker";
+        if (iconHas(icon, ["phone"])) return "Phone";
+        if (iconHas(icon, ["keyboard"])) return "Keyboard";
+        if (iconHas(icon, ["mouse", "tablet", "pointing"])) return "Mouse";
+        if (iconHas(icon, ["gaming", "joystick"])) return "Game controller";
+        if (iconHas(icon, ["computer"])) return "Computer";
+        if (iconHas(icon, ["video-display", "tv"])) return "Display";
+        if (iconHas(icon, ["watch", "wearable"])) return "Watch";
+        if (iconHas(icon, ["audio"])) return "Speaker";
         return "Bluetooth device";
     }
 
     function deviceIcon(icon) {
-        if (icon.indexOf("keyboard") >= 0) return "keyboard";
-        if (icon.indexOf("speaker") >= 0 || icon === "audio-card") return "volume-2";
-        if (icon.indexOf("computer") >= 0) return "monitor";
+        if (iconHas(icon, ["headset", "headphone"])) return "headphones";
+        if (iconHas(icon, ["audio-card", "speaker"])) return "speaker";
+        if (iconHas(icon, ["phone"])) return "smartphone";
+        if (iconHas(icon, ["keyboard"])) return "keyboard";
+        if (iconHas(icon, ["mouse", "tablet", "pointing"])) return "mouse";
+        if (iconHas(icon, ["gaming", "joystick"])) return "gamepad-2";
+        if (iconHas(icon, ["computer"])) return "laptop";
+        if (iconHas(icon, ["video-display", "tv"])) return "monitor";
+        if (iconHas(icon, ["watch", "wearable"])) return "watch";
         return "bluetooth";
     }
 
@@ -92,52 +133,35 @@ Item {
             onClicked: BluetoothService.startDiscovery()
         }
 
-        Item {
-            width: radioLabel.implicitWidth + Tokens.space2 + radioToggle.width
-            height: Tokens.tileSmall
-
-            Text {
-                id: radioLabel
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                text: "Bluetooth"
-                color: bluetoothPage.host.mutedTextColor
-                font.family: bluetoothPage.host.textFamily
-                font.pixelSize: Tokens.textCaption
+        ToggleSwitch {
+            id: radioToggle
+            width: Tokens.controlLarge
+            height: Tokens.space5
+            checked: bluetoothPage.radioOn
+            interactive: BluetoothService.available
+            onColor: bluetoothPage.host.accentColor
+            offColor: bluetoothPage.host.panelOffFillColor
+            knobColor: checked ? bluetoothPage.host.panelBackgroundColor : bluetoothPage.host.mutedTextColor
+            activeFocusOnTab: true
+            Accessible.role: Accessible.CheckBox
+            Accessible.name: "Bluetooth radio"
+            Accessible.checked: checked
+            Accessible.onPressAction: { if (interactive) BluetoothService.toggleRadio(); }
+            Keys.onPressed: event => {
+                if (interactive && (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+                    BluetoothService.toggleRadio();
+                    event.accepted = true;
+                }
             }
-
-            ToggleSwitch {
-                id: radioToggle
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                width: Tokens.controlMedium
-                height: Tokens.space5
-                checked: bluetoothPage.radioOn
-                interactive: BluetoothService.available
-                onColor: bluetoothPage.host.accentColor
-                offColor: bluetoothPage.host.panelOffFillColor
-                knobColor: checked ? bluetoothPage.host.panelBackgroundColor : bluetoothPage.host.mutedTextColor
-                activeFocusOnTab: true
-                Accessible.role: Accessible.CheckBox
-                Accessible.name: "Bluetooth radio"
-                Accessible.checked: checked
-                Accessible.onPressAction: { if (interactive) BluetoothService.toggleRadio(); }
-                Keys.onPressed: event => {
-                    if (interactive && (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
-                        BluetoothService.toggleRadio();
-                        event.accepted = true;
-                    }
-                }
-                onToggled: BluetoothService.toggleRadio()
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: -Tokens.borderThick
-                    radius: Tokens.radiusTile
-                    color: "transparent"
-                    border.width: Tokens.borderThin
-                    border.color: bluetoothPage.host.accentColor
-                    visible: radioToggle.activeFocus
-                }
+            onToggled: BluetoothService.toggleRadio()
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: -Tokens.borderThick
+                radius: Tokens.radiusTile
+                color: "transparent"
+                border.width: Tokens.borderThin
+                border.color: bluetoothPage.host.accentColor
+                visible: radioToggle.activeFocus
             }
         }
     }
@@ -164,10 +188,15 @@ Item {
 
         Item {
             id: emblem
-            anchors.top: linkLabel.bottom
-            anchors.topMargin: Tokens.space4
+            // The emblem and the optional Audio link card form one stack,
+            // centred in the gap between the label and the info block.
+            readonly property real freeTop: linkLabel.y + linkLabel.height
+            readonly property real freeHeight: infoBlock.y - freeTop
+            readonly property real stackHeight: height + (bluetoothPage.audioLinkShown ? Tokens.space3 + audioLink.height : 0)
+            y: freeTop + Math.max(0, (freeHeight - stackHeight) / 2)
             anchors.horizontalCenter: parent.horizontalCenter
-            width: Tokens.space6 * 3
+            // Grows to fill the gap when there is no Audio link card.
+            width: bluetoothPage.audioLinkShown ? Tokens.space6 * 2 : Tokens.space6 * 4
             height: width
             opacity: bluetoothPage.radioOn ? 1 : Tokens.disabledControlOpacity
 
@@ -176,16 +205,16 @@ Item {
                 radius: width / 2
                 color: "transparent"
                 border.width: Tokens.borderThin
-                border.color: bluetoothPage.host.softBorderColor
+                border.color: Qt.alpha(bluetoothPage.host.accentColor, bluetoothPage.radioOn ? 0.30 : 0.12)
             }
             Rectangle {
                 anchors.centerIn: parent
-                width: Tokens.space6 * 2
+                width: emblem.width * 2 / 3
                 height: width
                 radius: width / 2
                 color: "transparent"
                 border.width: Tokens.borderThin
-                border.color: bluetoothPage.host.softBorderColor
+                border.color: Qt.alpha(bluetoothPage.host.accentColor, bluetoothPage.radioOn ? 0.18 : 0.08)
             }
             SvgIcon {
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -193,79 +222,130 @@ Item {
                 iconSize: Tokens.tileSmall
                 iconColor: bluetoothPage.radioOn ? bluetoothPage.host.accentColor : bluetoothPage.host.faintTextColor
             }
-            Rectangle {
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.topMargin: Tokens.space4
-                width: Tokens.space1 + Tokens.space0
-                height: width
-                radius: width / 2
-                visible: bluetoothPage.connectedCount > 0
-                color: bluetoothPage.host.accentColor
+
+            // One dot per connected device (max 4) on the outer ring, starting at top-right.
+            Repeater {
+                model: bluetoothPage.radioOn ? Math.min(bluetoothPage.connectedCount, 4) : 0
+
+                Item {
+                    id: peer
+                    required property int index
+                    readonly property real angle: (-45 + index * 90) * Math.PI / 180
+                    readonly property real ringRadius: emblem.width / 2
+                    // Halo is twice the dot; the pulse only runs while visible and the radio is on.
+                    readonly property real dotSize: Tokens.space1 + Tokens.space0
+                    property real haloScale: 1
+                    x: emblem.width / 2 + Math.cos(angle) * ringRadius
+                    y: emblem.height / 2 + Math.sin(angle) * ringRadius
+
+                    SequentialAnimation on haloScale {
+                        running: bluetoothPage.visible && bluetoothPage.radioOn && bluetoothPage.host.active
+                        loops: Animation.Infinite
+                        NumberAnimation { to: 1.35; duration: Tokens.durSlow * 5; easing.type: Tokens.easeInOut }
+                        NumberAnimation { to: 1; duration: Tokens.durSlow * 5; easing.type: Tokens.easeInOut }
+                    }
+
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: peer.dotSize * 2 * peer.haloScale
+                        height: width
+                        radius: width / 2
+                        color: Qt.alpha(bluetoothPage.host.secondaryAccentColor, 0.25)
+                    }
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: peer.dotSize
+                        height: width
+                        radius: width / 2
+                        color: bluetoothPage.host.secondaryAccentColor
+                    }
+                }
+            }
+        }
+
+        // Audio link card height: label + gap + up to three rows.
+        // 16 + 4 + 3 * 16 = 68; stack with the 64 emblem and a 12 gap = 144,
+        // inside the ~178 gap above the 120 info block (page 394 - 44 header - 12).
+        Column {
+            id: audioLink
+            visible: bluetoothPage.audioLinkShown
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: Tokens.padCard
+            anchors.rightMargin: Tokens.padCard
+            y: emblem.y + emblem.height + Tokens.space3
+            spacing: Tokens.space0
+
+            Text {
+                width: parent.width
+                height: Tokens.space4
+                text: "Audio link"
+                color: bluetoothPage.host.mutedTextColor
+                font.family: bluetoothPage.host.textFamily
+                font.pixelSize: Tokens.textCaption
+                font.weight: Tokens.weightTitle
+                verticalAlignment: Text.AlignVCenter
+            }
+            SummaryRow {
+                width: parent.width
+                visible: bluetoothPage.audioCodec.length > 0
+                label: "Codec"
+                value: bluetoothPage.audioCodec
+            }
+            SummaryRow {
+                width: parent.width
+                visible: bluetoothPage.audioProfile.length > 0
+                label: "Profile"
+                value: bluetoothPage.audioProfile
+            }
+            SummaryRow {
+                width: parent.width
+                visible: bluetoothPage.audioRate > 0
+                label: "Sample rate"
+                value: (bluetoothPage.audioRate / 1000) + " kHz"
             }
         }
 
         Column {
+            id: infoBlock
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.top: emblem.bottom
             anchors.bottom: parent.bottom
             anchors.margins: Tokens.padCard
-            spacing: Tokens.space3
+            spacing: Tokens.space2
 
             Text {
                 width: parent.width
                 height: Tokens.space5
-                text: bluetoothPage.radioOn ? bluetoothPage.connectedCount + (bluetoothPage.connectedCount === 1 ? " device connected" : " devices connected") : "Bluetooth is off"
-                color: bluetoothPage.radioOn ? bluetoothPage.host.accentColor : bluetoothPage.host.mutedTextColor
+                text: bluetoothPage.headline
+                color: bluetoothPage.radioOn && bluetoothPage.connectedCount > 0 ? bluetoothPage.host.accentColor : bluetoothPage.host.mutedTextColor
                 font.family: bluetoothPage.host.textFamily
                 font.pixelSize: Tokens.textSmall
                 font.weight: Tokens.weightTitle
-                font.features: { "tnum": 1 }
                 verticalAlignment: Text.AlignVCenter
+                textFormat: Text.PlainText
                 elide: Text.ElideRight
             }
             SummaryRow {
                 width: parent.width
-                label: "CONNECTED"
-                value: bluetoothPage.countText(bluetoothPage.connectedCount)
-                valueColor: bluetoothPage.radioOn ? bluetoothPage.host.accentColor : bluetoothPage.host.faintTextColor
+                label: "Connected"
+                value: bluetoothPage.connectedCount + " / " + bluetoothPage.pairedCount
             }
             SummaryRow {
                 width: parent.width
-                label: "ADAPTER"
+                label: "Adapter"
                 value: bluetoothPage.adapter ? bluetoothPage.adapter.adapterId : "Unavailable"
             }
-            Rectangle {
+            SummaryRow {
                 width: parent.width
-                height: Tokens.borderThin
-                color: bluetoothPage.host.softBorderColor
-            }
-            Text {
-                width: parent.width
-                text: bluetoothPage.adapter ? bluetoothPage.adapter.name : "No Bluetooth adapter"
-                color: bluetoothPage.host.mutedTextColor
-                font.family: bluetoothPage.host.textFamily
-                font.pixelSize: Tokens.textCaption
-                elide: Text.ElideRight
+                label: "Local name"
+                value: bluetoothPage.adapter ? bluetoothPage.adapter.name : "—"
             }
             SummaryRow {
                 width: parent.width
-                label: "DISCOVERABLE"
-                value: bluetoothPage.discoverable ? "ON" : "OFF"
+                label: "Discoverable"
+                value: bluetoothPage.discoverable ? "On" : "Off"
                 valueColor: bluetoothPage.discoverable ? bluetoothPage.host.accentColor : bluetoothPage.host.faintTextColor
-            }
-            Rectangle {
-                width: parent.width
-                height: Tokens.space1
-                radius: height / 2
-                color: bluetoothPage.host.panelOffFillColor
-                Rectangle {
-                    width: bluetoothPage.discoverable ? parent.width : 0
-                    height: parent.height
-                    radius: height / 2
-                    color: bluetoothPage.host.accentColor
-                }
             }
         }
     }
@@ -291,11 +371,32 @@ Item {
         }
 
         Item {
+            id: viewport
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: devicesLabel.bottom
             anchors.bottom: parent.bottom
             anchors.margins: Tokens.padCard
+            // Alpha fade instead of painted panel colour, which would show as a band on the translucent card.
+            readonly property bool fadeTop: deviceFlickable.contentY > Tokens.borderThin
+            readonly property bool fadeBottom: deviceFlickable.contentHeight > deviceFlickable.height + Tokens.borderThin
+                && deviceFlickable.contentY < deviceFlickable.contentHeight - deviceFlickable.height - Tokens.borderThin
+            layer.enabled: fadeTop || fadeBottom
+            layer.effect: OpacityMask {
+                maskSource: Item {
+                    width: viewport.width
+                    height: viewport.height
+                    Rectangle {
+                        anchors.fill: parent
+                        gradient: Gradient {
+                            GradientStop { position: 0; color: viewport.fadeTop ? "transparent" : "black" }
+                            GradientStop { position: Math.min(0.5, Tokens.space4 / Math.max(1, viewport.height)); color: "black" }
+                            GradientStop { position: Math.max(0.5, 1 - Tokens.space4 / Math.max(1, viewport.height)); color: "black" }
+                            GradientStop { position: 1; color: viewport.fadeBottom ? "transparent" : "black" }
+                        }
+                    }
+                }
+            }
             clip: true
 
             Flickable {
@@ -382,33 +483,14 @@ Item {
                                 }
                             }
 
-                            Column {
+                            ControlCenterBatteryChip {
                                 id: batterySlot
                                 anchors.right: deviceAction.left
                                 anchors.rightMargin: Tokens.space2
                                 anchors.verticalCenter: parent.verticalCenter
-                                width: Tokens.rowHeightCompact
-                                spacing: Tokens.space1
+                                host: bluetoothPage.host
+                                level: deviceRow.batteryLevel
                                 visible: deviceRow.batteries.length > 0
-                                Text {
-                                    width: parent.width
-                                    text: Math.round(deviceRow.batteryLevel * 100) + "%"
-                                    horizontalAlignment: Text.AlignRight
-                                    color: bluetoothPage.host.accentColor
-                                    font.family: bluetoothPage.host.monoFamily
-                                    font.pixelSize: Tokens.textCaption
-                                    font.features: { "tnum": 1 }
-                                }
-                                Rectangle {
-                                    width: parent.width
-                                    height: Tokens.borderThick
-                                    color: bluetoothPage.host.panelOffFillColor
-                                    Rectangle {
-                                        width: parent.width * deviceRow.batteryLevel
-                                        height: parent.height
-                                        color: bluetoothPage.host.accentColor
-                                    }
-                                }
                             }
 
                             ControlCenterSmallButton {
@@ -419,6 +501,7 @@ Item {
                                 host: bluetoothPage.host
                                 label: deviceRow.modelData.connected ? "Disconnect" : "Connect"
                                 iconName: deviceRow.modelData.connected ? "x" : "circle-plus"
+                                danger: deviceRow.modelData.connected
                                 accessibleName: label + " " + deviceRow.modelData.name
                                 enabled: bluetoothPage.radioOn && !deviceRow.busy && ConnectivityService.actionStatus.length === 0
                                 onClicked: bluetoothPage.activateDevice(deviceRow.modelData)
@@ -429,6 +512,11 @@ Item {
                                 }
                             }
                         }
+                    }
+
+                    Item {
+                        width: 1
+                        height: Tokens.space2
                     }
                 }
             }
@@ -444,19 +532,6 @@ Item {
                 verticalAlignment: Text.AlignVCenter
             }
 
-            Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                height: Tokens.barHeight
-                visible: deviceFlickable.contentHeight > deviceFlickable.height + Tokens.borderThin
-                    && deviceFlickable.contentY < deviceFlickable.contentHeight - deviceFlickable.height - Tokens.borderThin
-                gradient: Gradient {
-                    GradientStop { position: 0; color: Qt.alpha(bluetoothPage.host.panelBackgroundColor, 0) }
-                    GradientStop { position: 0.5; color: Qt.alpha(bluetoothPage.host.panelBackgroundColor, bluetoothPage.host.panelBackgroundColor.a / 2) }
-                    GradientStop { position: 1; color: bluetoothPage.host.panelBackgroundColor }
-                }
-            }
         }
     }
 
@@ -498,7 +573,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             text: parent.value
             color: parent.valueColor
-            font.family: bluetoothPage.host.monoFamily
+            font.family: bluetoothPage.host.textFamily
             font.pixelSize: Tokens.textCaption
             font.features: { "tnum": 1 }
         }

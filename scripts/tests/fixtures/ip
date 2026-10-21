@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+if [ "${WIFI_AP_IP_LOG:-}" ]; then printf 'ip %s\n' "$*" >> "$WIFI_AP_IP_LOG"; fi
+case "$*" in
+  "-4 route")
+    if [ "${WIFI_AP_OVERLAP_ALL:-0}" = 1 ]; then
+      for n in $(seq 77 99); do printf '192.168.%s.0/24 dev test\n' "$n"; done
+    else printf '%s\n' "${WIFI_AP_ROUTE:-}"; fi;;
+  "-4 addr") printf '%s\n' "${WIFI_AP_ADDR:-}";;
+  "link set qsap0 up")
+    if [ -n "${WIFI_AP_IP_FAILS:-}" ]; then
+      count=0; [ ! -r "$WIFI_AP_IP_COUNT" ] || count=$(cat "$WIFI_AP_IP_COUNT")
+      count=$((count+1)); printf '%s\n' "$count" > "$WIFI_AP_IP_COUNT"
+      if [ "$count" -le "$WIFI_AP_IP_FAILS" ]; then echo 'RTNETLINK answers: Device or resource busy' >&2; exit 1; fi
+    fi;;
+  *) :;;
+esac

@@ -44,6 +44,44 @@ def sdp_attributes(channel=7):
 
 
 class BatteryProtocolTests(unittest.TestCase):
+    def test_encode_noise_control_reference_frames_and_round_trip(self):
+        references = ("fd 04 00 78 00 f0 81 dd", "fd 04 00 78 01 d1 91 dd",
+                      "fd 04 00 78 02 b2 a1 dd", "fd 04 00 78 03 93 b1 dd")
+        for mode, expected in enumerate(references):
+            encoded = buds.encode_frame(0x78, bytes([mode]))
+            self.assertEqual(encoded, bytes.fromhex(expected))
+            self.assertEqual(buds.FrameParser().feed(encoded), [(0x78, bytes([mode]))])
+
+    def test_noise_control_decoding(self):
+        payload = bytearray(13)
+        payload[12] = 3
+        self.assertEqual(buds.decode_noise_control(0x61, payload), 3)
+        self.assertEqual(buds.decode_noise_control(0x77, b"\x02\x01"), 2)
+        self.assertEqual(buds.decode_noise_control(0x42, b"\x78\x01"), 1)
+        self.assertIsNone(buds.decode_noise_control(0x42, b"\x60\x01"))
+        self.assertIsNone(buds.decode_noise_control(0x77, b"\x04"))
+        self.assertIsNone(buds.decode_noise_control(0x61, b"\x00" * 12))
+        self.assertIsNone(buds.decode_noise_control(0x42, b"\x78"))
+
+    def test_captured_acknowledgement_with_cycling_header_bits(self):
+        captured = bytes.fromhex("fd 05 d0 42 78 01 1c e2 dd")
+        messages = buds.FrameParser().feed(captured)
+        self.assertEqual(messages, [(0x42, b"\x78\x01")])
+        self.assertEqual(buds.decode_noise_control(*messages[0]), 1)
+
+    def test_cycling_header_bits_and_type_flag_are_accepted(self):
+        for cycling_bits in (0x0000, 0x4000, 0x8000, 0xc000):
+            with self.subTest(cycling_bits=cycling_bits):
+                self.assertEqual(
+                    buds.FrameParser().feed(frame(0x42, b"\x78\x01", cycling_bits | 0x1000)),
+                    [(0x42, b"\x78\x01")])
+
+    def test_stdin_command_parsing(self):
+        pending = bytearray()
+        self.assertEqual(buds.consume_stdin(pending, b"noise 2\nnoise x\nnoise 4\n"), [2, None, None])
+        self.assertEqual(buds.consume_stdin(pending, b"noi"), [])
+        self.assertEqual(buds.consume_stdin(pending, b"se 1\n"), [1])
+
     def test_documented_crc_capture(self):
         # Known independent example from upstream Utils/Crc16.cs, lines 35-55.
         body = bytes.fromhex("61 02 00 4b 5f 01 00 00 00 01 05 00 02 00 13")
@@ -165,7 +203,7 @@ class DeviceTests(unittest.TestCase):
             with self.assertRaisesRegex(buds.MonitorError, "not connected"):
                 buds.bluez_device(mac)
 
-    def test_single_rfcomm_connection_receive_only_and_cleanup(self):
+    def test_rfcomm_sends_only_explicit_noise_command_and_cleanup(self):
         # All transports are mocked; this test never accesses Bluetooth/D-Bus.
         props = {"Name": "Galaxy Buds3 Pro", "Connected": True}
         output = io.StringIO()
@@ -174,17 +212,21 @@ class DeviceTests(unittest.TestCase):
               patch.object(buds.socket, "socket") as make_socket,
               patch.object(buds.sys, "stdout", output)):
             sock = make_socket.return_value.__enter__.return_value
-            sock.recv.side_effect = [frame(0x61, extended_payload()), b""]
-            with self.assertRaisesRegex(buds.MonitorError, "connection closed"):
-                buds.monitor("AA:BB:CC:DD:EE:99")
+            sock.recv.side_effect = [frame(0x61, extended_payload()), frame(0x42, b"\x78\x02"), b""]
+            with patch.object(buds.select, "select", side_effect=[([sock], [], []), ([sock, 0], [], []), ([sock], [], [])]), \
+                 patch.object(buds.os, "read", side_effect=[b"noise 2\n"]):
+                with self.assertRaisesRegex(buds.MonitorError, "connection closed"):
+                    buds.monitor("AA:BB:CC:DD:EE:99")
             sock.connect.assert_called_once_with(("AA:BB:CC:DD:EE:99", 7))
             sock.send.assert_not_called()
-            sock.sendall.assert_not_called()
+            sock.sendall.assert_called_once_with(bytes.fromhex("fd 04 00 78 02 b2 a1 dd"))
             self.assertEqual(device.call_count, 2)
             make_socket.return_value.__exit__.assert_called_once()
         lines = output.getvalue().splitlines()
-        self.assertEqual(len(lines), 1)
+        self.assertEqual(len(lines), 3)
         self.assertEqual(buds.json.loads(lines[0])["left"], 88)
+        self.assertEqual(buds.json.loads(lines[1]), {"noiseControl": 0})
+        self.assertEqual(buds.json.loads(lines[2]), {"noiseControl": 2})
 
 
 if __name__ == "__main__":

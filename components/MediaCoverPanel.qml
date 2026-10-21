@@ -21,12 +21,14 @@ Item {
     signal playerTargetToggled
 
     readonly property bool hasTrack: !!player && !!player.trackTitle
+    // Privacy mode keeps the transport and stops naming the track.
+    readonly property bool concealed: PrivacyModeService.enabled
     // Reuses the position-refresh timer already below (LyricsService.
     // currentIndex reads player.position directly, so whatever keeps that
     // fresh keeps this fresh too - no second timer needed). Checked against
     // LyricsService.player, not just hasTrack, so a lyric fetched for a
     // *different* app's track never shows under this app's art.
-    readonly property bool showLyricLine: lyricsEnabled && hasTrack && LyricsService.status === "synced" && LyricsService.player === player && LyricsService.currentIndex >= 0
+    readonly property bool showLyricLine: lyricsEnabled && hasTrack && !concealed && LyricsService.status === "synced" && LyricsService.player === player && LyricsService.currentIndex >= 0
     readonly property string currentLyricText: {
         if (!showLyricLine)
             return "";
@@ -108,7 +110,9 @@ Item {
 
             width: parent.height
             height: width
-            source: mediaPanel.hasTrack ? mediaPanel.player.trackArtUrl : ""
+            source: mediaPanel.hasTrack && !mediaPanel.concealed ? mediaPanel.player.trackArtUrl : ""
+            sourceSize.width: Math.max(1, Math.round(cover.width * 2))
+            sourceSize.height: Math.max(1, Math.round(cover.height * 2))
             fillMode: Image.PreserveAspectFit
             asynchronous: true
             cache: true
@@ -203,7 +207,7 @@ Item {
             width: parent.width
             height: 16
             centered: false
-            text: mediaPanel.hasTrack ? mediaPanel.player.trackTitle : "Your next record"
+            text: !mediaPanel.hasTrack ? "Your next record" : mediaPanel.concealed ? "Now playing" : mediaPanel.player.trackTitle
             textColor: mediaPanel.textColor
             fontFamily: mediaPanel.textFamily
             fontPixelSize: Tokens.textBody
@@ -214,7 +218,8 @@ Item {
             width: parent.width
             height: 14
             centered: false
-            text: mediaPanel.hasTrack ? (mediaPanel.player.trackArtist || mediaPanel.player.trackAlbum || "") : "Start playing a track"
+            text: !mediaPanel.hasTrack ? "Start playing a track" : mediaPanel.concealed ? "Hidden by Privacy Mode"
+                : (mediaPanel.player.trackArtist || mediaPanel.player.trackAlbum || "")
             textColor: mediaPanel.mutedTextColor
             fontFamily: mediaPanel.textFamily
             fontPixelSize: Tokens.textCaption
@@ -358,7 +363,7 @@ Item {
             width: parent.width
             height: 3
             radius: height / 2
-            color: "#30ffffff"
+            color: Qt.rgba(mediaPanel.textColor.r, mediaPanel.textColor.g, mediaPanel.textColor.b, 0.188)
         }
 
         Rectangle {

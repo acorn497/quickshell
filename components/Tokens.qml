@@ -12,6 +12,24 @@ import Quickshell
 // Usage from any file: `Tokens.space3`, `Tokens.radiusCard`, `Tokens.textBody`.
 // Quickshell resolves singletons globally by filename, no import needed.
 Singleton {
+    // ---- Settings ---------------------------------------------------------
+    readonly property int settingsRowHeight: 54
+    readonly property int settingsRowInset: 18
+    readonly property int settingsLabelWidth: 140
+    readonly property int settingsHeaderHeight: 50
+    readonly property int settingsContentTop: 72
+    readonly property int settingsRailWidth: 48
+    readonly property int settingsRailTabWidth: 36
+    readonly property int settingsRailIcon: 19
+    readonly property int settingsToggleLabelWidth: 74
+    readonly property int settingsWideLabelWidth: 154
+    readonly property int settingsSliderLabelWidth: 92
+    readonly property int settingsSliderThumbSize: 12
+    readonly property int settingsSliderHitMargin: 7
+    readonly property int settingsPillPadding: 32
+    // Icon-to-title gap shared by every settings row, whatever contentSpacing its controls use.
+    readonly property int settingsIconGap: space2
+
     // ---- Spacing -----------------------------------------------------------
     // 4px base grid. space3 (12) is the default gap between siblings,
     // space4 (16) separates groups, space2 (8) is for tight inline rows.
@@ -119,6 +137,7 @@ Singleton {
     readonly property int pageHeaderHeight: barHeight
     readonly property real sectionLetterSpacing: 1.4
     readonly property real disabledControlOpacity: 0.4
+    readonly property real lockIdleDimOpacity: 0.35
     readonly property int wifiSummaryWidth: 224
     readonly property int wifiSignalGraphHeight: controlLarge
     readonly property int wifiSignalGridLines: 3
@@ -229,6 +248,96 @@ Singleton {
     // how it drives motionLevel itself); the expression below only supplies
     // the fallback value before that first assignment happens.
     property int durModalEnter: motionLevel === "fast" ? 140 : motionLevel === "calm" ? 280 : 210
+
+    // Wallpaper Board — values measured from the approved round 2 mockup.
+    readonly property int wallpaperBoardSpineWidth: 40
+    readonly property int wallpaperBoardSpineInset: 8          // Gap between spine and screen edge.
+    readonly property int wallpaperBoardEdgeMargin: 72         // Board content inset from the screen edges.
+    // The bottom-right keycap hint rows (wallpaper board, overview, lock screen) share one placement.
+    readonly property int keyHintRightMargin: wallpaperBoardEdgeMargin
+    readonly property int keyHintBottomMargin: space4
+    readonly property int wallpaperBoardTopMargin: 96
+    readonly property int wallpaperBoardTrayHeight: 200        // Stack tray along the bottom.
+    readonly property int wallpaperBoardPhotoWidth: 236        // Image area of a printed 16:9 photo.
+    readonly property int wallpaperBoardPhotoHeight: 133
+    readonly property int wallpaperBoardPrintBorder: 6
+    readonly property int wallpaperBoardPinSize: 12
+    readonly property int wallpaperBoardSlots: 18              // Six columns by three rows.
+    readonly property int wallpaperBoardColumns: 6
+    readonly property int wallpaperBoardJitter: 18
+    readonly property real wallpaperBoardMaxTilt: 4
+    readonly property real wallpaperBoardFanTilt: 3
+    readonly property real wallpaperBoardCarryTilt: 5
+    // Drawer folders (WallpaperBoardFolder): tab on top, prints inside, front flap from frontTop.
+    readonly property int wallpaperBoardFolderWidth: 168
+    readonly property int wallpaperBoardFolderHeight: 136
+    readonly property int wallpaperBoardFolderTabHeight: 18
+    readonly property int wallpaperBoardFolderPhotoWidth: 140
+    readonly property int wallpaperBoardFolderFrontTop: 62
+    readonly property int wallpaperBoardFolderGap: 22
+    readonly property int wallpaperBoardDragThreshold: 6
+    // MultiEffect blur radius. The mockup's CSS blur(12px) is a 12px standard deviation that visibly
+    // spreads ~3x that; a 12 here was barely visible on screen (2026-10-19).
+    readonly property int wallpaperBoardBackdropBlur: 40
+    readonly property real wallpaperBoardBackdropDim: 0.30
+    readonly property int viewfinderBracketInset: 48
+    readonly property int viewfinderBracketArm: 56
+    readonly property int viewfinderScrimHeight: 240
+    property int wallpaperBoardCurtainDuration: motionLevel === "fast" ? 240 : motionLevel === "calm" ? 480 : 360
+    property int wallpaperBoardLiftDuration: motionLevel === "fast" ? 280 : motionLevel === "calm" ? 560 : 420
+    property int wallpaperBoardFanDuration: motionLevel === "fast" ? 190 : motionLevel === "calm" ? 370 : 280
+    property int wallpaperBoardFanStagger: motionLevel === "fast" ? 20 : motionLevel === "calm" ? 40 : 30
+    property int wallpaperBoardFlashDuration: motionLevel === "fast" ? 140 : motionLevel === "calm" ? 260 : 200
+    // Wallpaper Board motion pass (M1-M27, 2026-10-19). Ambient motion (sway, parallax) is
+    // off at "calm": it never stops, and calm exists for people who want a still screen.
+    readonly property bool wallpaperBoardAmbientMotion: motionLevel !== "calm"
+    property int wallpaperBoardDropStagger: motionLevel === "fast" ? 15 : motionLevel === "calm" ? 35 : 25
+    property int wallpaperBoardDropDuration: motionLevel === "fast" ? 220 : motionLevel === "calm" ? 420 : 320
+    property int wallpaperBoardPinDuration: motionLevel === "fast" ? 120 : motionLevel === "calm" ? 220 : 160
+    // Slowed twice on request (2026-10-19, 320 -> 560 -> 800): faster read as a blink rather than
+    // blades closing.
+    property int wallpaperBoardShutterDuration: motionLevel === "fast" ? 600 : motionLevel === "calm" ? 1080 : 800
+    // Long enough to read as a lens racking focus; 260 felt like a glitch (user, 2026-10-19).
+    property int wallpaperBoardFocusPullDuration: motionLevel === "fast" ? 360 : motionLevel === "calm" ? 680 : 520
+    property int wallpaperBoardHudStagger: motionLevel === "fast" ? 25 : motionLevel === "calm" ? 55 : 40
+    readonly property int wallpaperBoardSwayPeriod: 5200       // ms per sway cycle; slow enough to read as air, not shaking
+    readonly property real wallpaperBoardSwayAmount: 0.3       // degrees
+    readonly property real wallpaperBoardLeanMax: 2            // degrees a photo leans toward the cursor
+    readonly property int wallpaperBoardLeanRadius: 260        // px from a photo's centre where the lean starts
+    readonly property int wallpaperBoardParallax: 10           // px the backdrop drifts against the cursor
+    readonly property int wallpaperBoardCurtainOvershoot: 12   // px a gathered window travels past its spine
+    readonly property int wallpaperBoardDropHeight: 40         // px a photo falls from when it is pinned on open
+
+    // Wallpaper Organizer ("Light Table") — page geometry measured from the approved mockup (1920x1080 stage).
+    readonly property int wallpaperOrganizerStageWidth: 1920
+    readonly property int wallpaperOrganizerStageHeight: 1080
+    readonly property int wallpaperOrganizerTableX: 64
+    readonly property int wallpaperOrganizerTableY: 72
+    readonly property int wallpaperOrganizerTableWidth: 1792
+    readonly property int wallpaperOrganizerTableHeight: 780
+    readonly property int wallpaperOrganizerTableRadius: 18
+    readonly property int wallpaperOrganizerFrameInset: 6      // Dark frame around the lit surface.
+    readonly property int wallpaperOrganizerGridStep: 40
+    readonly property int wallpaperOrganizerBoxWidth: 168
+    readonly property int wallpaperOrganizerBoxHeight: 128
+    readonly property int wallpaperOrganizerBoxGap: 16
+    readonly property int wallpaperOrganizerBoxY: 900
+    readonly property int wallpaperOrganizerMaxBoxes: 9        // Eight fixed boxes plus one user box.
+    readonly property int wallpaperOrganizerBinX: 1720
+    readonly property int wallpaperOrganizerBinWidth: 120
+    readonly property int wallpaperOrganizerBinHeight: 140
+    readonly property int wallpaperOrganizerSlideWidth: 156
+    readonly property int wallpaperOrganizerSlideHeight: 116
+    readonly property int wallpaperOrganizerWindowWidth: 128
+    readonly property int wallpaperOrganizerWindowHeight: 72
+    readonly property int wallpaperOrganizerFlickerDuration: 420
+    readonly property int wallpaperOrganizerCloseLightsDuration: 200
+    readonly property int wallpaperOrganizerRoomFadeDuration: 180
+    readonly property int wallpaperOrganizerLightDuration: 120
+    readonly property int wallpaperOrganizerLightSlowDuration: 300
+    readonly property int wallpaperOrganizerMarkDuration: 260
+    readonly property int wallpaperOrganizerLidDuration: 320
+    readonly property int wallpaperOrganizerLidStagger: 60
 
     // CenterBar's neutral resize duration: what a collapsed-width change
     // rides (a status icon appearing, the clock's text getting wider). Not

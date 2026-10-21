@@ -53,8 +53,11 @@ Item {
     readonly property color panelMutedCardColor: mutedCardColor
     readonly property color panelActiveFillColor: activeFillColor
     readonly property color panelActiveBorderColor: borderColor
+
+    function cardWash(base, alpha) {
+        return Qt.tint(base, Qt.rgba(textColor.r, textColor.g, textColor.b, alpha))
+    }
     readonly property color panelOffFillColor: offFillColor
-    readonly property string monoFamily: "SF Mono"
 
     // Which Launch mode is showing. Owned by CenterBar and read here; pages
     // request changes through tabRequested so mode survives page switches.
@@ -228,10 +231,7 @@ Item {
 
         lastVolumeFeedbackStep = step;
         lastVolumeFeedbackAt = now;
-        Quickshell.execDetached(["/usr/bin/canberra-gtk-play",
-            "--file=/usr/share/sounds/ocean/stereo/audio-volume-change.oga",
-            "--description=Volume changed",
-            "--cache-control=permanent"]);
+        SoundService.play("volume-change");
     }
 
     function mixColor(a, b, t) {
@@ -264,17 +264,8 @@ Item {
 
     }
 
-    // SlidingClock takes an injected Date, not a live clock of its own -
-    // this Timer is that source (mirrors the collapsed header's own Clock).
-    property var nowTime: new Date()
-
-    Timer {
-        interval: 1000
-        running: true
-        repeat: true
-        triggeredOnStart: true
-        onTriggered: controlCenter.nowTime = new Date()
-    }
+    // SlidingClock takes the shared, second-aligned clock as its Date source.
+    readonly property var nowTime: ClockService.now
 
     // Vertical rail (same idea as the old side panel's launchpad rail) +
     // the content area to its right. A rail spends width, not height, so
@@ -699,7 +690,7 @@ Item {
                 // column's floor. Each tile below gets its own rounded x/width
                 // computed from the real-valued size - the gaps stay exactly
                 // tileGap and the leftover from rounding is absorbed by the
-                // tile widths instead, so tile3's right edge lands exactly on
+                // tile widths instead, so the last tile's right edge lands exactly on
                 // `width` (the same edge the cards above end on) with no
                 // half-pixel borders anywhere.
                 Item {
@@ -755,22 +746,30 @@ Item {
                     QuickAction {
                         x: quickActions.tile2X
                         width: quickActions.tile2W
-                        iconName: PowerProfileService.icon
-                        tooltipText: PowerProfileService.available ? "Power Profile · " + PowerProfileService.label : "Power Profile"
-                        // "balanced" is the neutral default - only a mode
-                        // the user actually chose lights the tile up, same
-                        // as DND/Night Light only lighting up when turned on.
-                        active: PowerProfileService.available && PowerProfileService.profile !== "balanced"
-                        activeColor: controlCenter.stateColor
-                        onActivated: PowerProfileService.cycle()
+                        iconName: "eye-off"
+                        tooltipText: PrivacyModeService.enabled ? "Privacy Mode · on" : "Privacy Mode"
+                        active: PrivacyModeService.enabled
+                        activeColor: controlCenter.secondaryAccentColor
+                        onActivated: PrivacyModeService.toggle()
+                    }
+
+                    // The performance mode selector moved to Settings; this slot
+                    // is the phone screen. The status poll only runs while the
+                    // panel is open, so a closed panel costs nothing.
+                    Binding {
+                        target: PhoneMirrorService
+                        property: "watching"
+                        value: controlCenter.active
                     }
 
                     QuickAction {
                         x: quickActions.tile3X
                         width: quickActions.tile3W
-                        iconName: "layers"
-                        tooltipText: "Clipboard"
-                        onActivated: controlCenter.tabRequested("launch", "clipboard")
+                        iconName: "smartphone"
+                        tooltipText: PhoneMirrorService.statusText === "Off" ? "Phone Screen" : "Phone Screen · " + PhoneMirrorService.statusText
+                        active: PhoneMirrorService.running
+                        activeColor: controlCenter.stateColor
+                        onActivated: PhoneMirrorService.toggle()
                     }
                 }
             }
@@ -1003,6 +1002,7 @@ Item {
                         mutedTextColor: controlCenter.mutedTextColor
                         warningColor: controlCenter.warningColor
                         fillColor: controlCenter.accentColor
+                        backgroundColor: controlCenter.backgroundColor
                         textFamily: controlCenter.textFamily
                         tooltipText: "Battery " + displayedPercentage + "% · "
                             + (batteryHeader.standby ? "Fully charged" : charging ? "Charging" : lowBattery ? "Low battery" : "On battery")
@@ -1063,7 +1063,8 @@ Item {
                     theme: controlCenter
                     iconName: controlCenter.wifiEnabled ? "wifi" : "wifi-off"
                     title: "Wi-Fi"
-                    status: controlCenter.wifiStatusText
+                    // Connected, the status is the network's name.
+                    status: PrivacyModeService.enabled && controlCenter.wifiConnected ? "Connected" : controlCenter.wifiStatusText
                     active: controlCenter.wifiEnabled
                     onToggled: controlCenter.wifiToggleRequested()
                 }
@@ -1254,7 +1255,7 @@ Item {
         // the sliders below instead (see sliderCard's own margin/padding).
         height: 50
         cardRadius: Tokens.radiusRow
-        fillColor: toggleMouse.pressed ? Qt.darker(theme.cardColor, 1.08) : toggleMouse.containsMouse ? Qt.lighter(theme.cardColor, 1.12) : theme.cardColor
+        fillColor: toggleMouse.pressed ? controlCenter.cardWash(theme.cardColor, 0.10) : toggleMouse.containsMouse ? controlCenter.cardWash(theme.cardColor, 0.06) : theme.cardColor
         strokeColor: toggleMouse.containsMouse ? theme.stateColor : theme.softBorderColor
         strokeWidth: Tokens.borderThin
 
@@ -1335,8 +1336,8 @@ Item {
     // the four of them divide the column exactly, rather than each carrying a
     // width that has to be kept in sync with the count.
     //
-    // Half of them are modes and half are one-shot actions, so `active` has to
-    // read at 40px with no room for a label. Same cue as ToggleRow: the tile
+    // All of them are modes, so `active` has to read at 40px with no room for
+    // a label. Same cue as ToggleRow: the tile
     // is the badge here, so the tint that lands on the badge there lands on
     // the tile fill.
     //
@@ -1358,7 +1359,7 @@ Item {
         signal activated()
 
         readonly property color restFillColor: active ? Qt.rgba(activeColor.r, activeColor.g, activeColor.b, 0.22) : controlCenter.cardColor
-        // Lifted ~12% over plain textColor: these four are the only controls
+        // Lifted ~12% over plain textColor: these tiles are the only controls
         // on the panel with nothing but an icon to say what they do (no
         // label), so the glyph itself needs to read as "this is a control"
         // rather than blend in at the same weight as descriptive text.
@@ -1367,7 +1368,7 @@ Item {
         width: quickActions.tileSize
         height: quickActions.tileSize
         cardRadius: Tokens.radiusTile
-        fillColor: quickActionMouse.pressed ? Qt.darker(restFillColor, 1.08) : quickActionMouse.containsMouse ? Qt.lighter(restFillColor, 1.12) : restFillColor
+        fillColor: quickActionMouse.pressed ? controlCenter.cardWash(restFillColor, 0.10) : quickActionMouse.containsMouse ? controlCenter.cardWash(restFillColor, 0.06) : restFillColor
         strokeColor: quickActionMouse.containsMouse ? (danger ? controlCenter.warningColor : activeColor) : active ? Qt.rgba(activeColor.r, activeColor.g, activeColor.b, 0.45) : controlCenter.softBorderColor
         strokeWidth: Tokens.borderThin
 
@@ -1528,6 +1529,12 @@ Item {
         // have to know how tall that readout is.
         property int availableHeight: 0
 
+        function readableOn(fill) {
+            const lin = c => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+            const y = 0.2126 * lin(fill.r) + 0.7152 * lin(fill.g) + 0.0722 * lin(fill.b);
+            return y > 0.30 ? Qt.darker(fill, 4) : "#F4FAEE";
+        }
+
         signal moved(real value)
 
         spacing: Tokens.space2
@@ -1574,7 +1581,7 @@ Item {
             // track is a single continuous run rather than a container, and a
             // partial radius on something this narrow reads as a mistake.
             radius: width / 2
-            color: trackMouse.containsMouse ? Qt.lighter(slider.trackColor, 1.5) : slider.trackColor
+            color: trackMouse.containsMouse ? Qt.rgba(slider.trackColor.r, slider.trackColor.g, slider.trackColor.b, Math.min(1, slider.trackColor.a * 1.5)) : slider.trackColor
             opacity: slider.interactive ? 1 : 0.4
             // `clip: true` clips to the bounding RECT, not to the rounded
             // corners, so it cannot hold the fill inside the pill on its own -
@@ -1619,7 +1626,7 @@ Item {
                 // Flips as the fill passes the glyph's own midline: over the
                 // accent fill the panel's light text colour has almost no
                 // contrast left.
-                iconColor: track.iconOnFill ? Qt.darker(slider.fillColor, 4) : slider.textColor
+                iconColor: track.iconOnFill ? slider.readableOn(slider.fillColor) : slider.textColor
 
                 Behavior on iconColor {
                     ColorAnimation { duration: Tokens.durFast; easing.type: Tokens.easeStandard }

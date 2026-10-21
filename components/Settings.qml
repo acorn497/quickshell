@@ -7,37 +7,140 @@ import Quickshell.Io
 PopupWindow {
     id: settings
 
-    signal themeSelected(string themeName)
+    function colorSchemeSelected(value) {
+        Preferences.set("colorScheme", value);
+    }
+    function uiStyleSelected(value) {
+        Preferences.set("uiStyle", value);
+    }
     signal wallpaperPickerRequested()
+    signal wallpaperOrganizerRequested()
     signal dynamicAccentSelected(bool enabled)
     signal dynamicAccentResampleRequested()
     signal dynamicAccentModeSelected(string mode)
     signal dynamicAccentBaseColorSelected(string colorValue)
-    signal wallpaperTransitionTypeSelected(string transitionType)
-    signal wallpaperTransitionDurationSelected(real duration)
-    signal wallpaperTransitionFpsSelected(int fps)
-    signal blurStrengthSelected(int strength)
-    signal launcherDefaultTabSelected(int tab)
-    signal workspaceTileSwapSelected(bool enabled)
-    signal workspaceWindowDragSelected(bool enabled)
-    signal tileSwapTargetModeSelected(string mode)
-    signal motionLevelSelected(string level)
-    signal barResizeDurationSelected(int duration)
-    signal modalEnterDurationSelected(int duration)
-    signal hyprlandCursorNoWarpsSelected(bool enabled)
-    signal autoLockEnabledSelected(bool enabled)
-    signal autoLockTimeoutSelected(int seconds)
-    signal lidCloseActionSelected(string action)
-    signal presenceLockEnabledSelected(bool enabled)
-    signal presenceLockDeviceSelected(string address)
-    signal presenceLockBleEnabledSelected(bool enabled)
-    signal presenceLockBleThresholdSelected(int threshold)
-    signal cursorSizeSelected(int size)
+    function wallpaperTransitionTypeSelected(transitionType) {
+        Preferences.set("wallpaperTransitionType", transitionType);
+    }
+    function wallpaperTransitionDurationSelected(duration) {
+        Preferences.set("wallpaperTransitionDuration", duration);
+    }
+    function wallpaperTransitionFpsSelected(fps) {
+        Preferences.set("wallpaperTransitionFps", fps);
+    }
+    function wallpaperPickerStyleSelected(style) {
+        Preferences.set("wallpaperPickerStyle", style);
+    }
+    function blurStrengthSelected(strength) {
+        Preferences.set("blurStrength", strength);
+    }
+    function blurEnabledSelected(enabled) {
+        Preferences.set("blurEnabled", enabled);
+    }
+    function blurPassesSelected(passes) {
+        Preferences.set("blurPasses", passes);
+    }
+    function panelOpacitySelected(opacity) {
+        Preferences.set("panelOpacity", opacity);
+    }
+    function launcherDefaultTabSelected(tab) {
+        Preferences.set("launcherDefaultTab", tab);
+    }
+    function workspaceTileSwapSelected(enabled) {
+        Preferences.set("workspaceTileSwapEnabled", enabled);
+    }
+    function workspaceWindowDragSelected(enabled) {
+        Preferences.set("workspaceWindowDragEnabled", enabled);
+    }
+    function tileSwapTargetModeSelected(mode) {
+        Preferences.set("tileSwapTargetMode", mode);
+    }
+    function motionLevelSelected(level) {
+        Preferences.set("motionLevel", level);
+    }
+    function barResizeDurationSelected(duration) {
+        Preferences.set("barResizeDuration", duration);
+    }
+    function modalEnterDurationSelected(duration) {
+        Preferences.set("modalEnterDuration", duration);
+    }
+    function hyprlandCursorNoWarpsSelected(enabled) {
+        Preferences.set("hyprlandCursorNoWarps", enabled);
+    }
+    function autoLockEnabledSelected(enabled) {
+        Preferences.set("autoLockEnabled", enabled);
+    }
+    function setSoundPreference(key, enabled) {
+        Preferences.set(key, enabled);
+    }
+    function autoLockTimeoutSelected(seconds) {
+        Preferences.set("autoLockTimeout", seconds);
+    }
+    function lidCloseActionSelected(action) {
+        Preferences.set("lidCloseAction", action);
+    }
+    function presenceLockEnabledSelected(enabled) {
+        Preferences.set("presenceLockEnabled", enabled);
+    }
+    function presenceLockDeviceSelected(address) {
+        Preferences.set("presenceLockDevice", address);
+    }
+    function presenceLockBleEnabledSelected(enabled) {
+        Preferences.set("presenceLockBleEnabled", enabled);
+    }
+    function presenceLockBleThresholdSelected(threshold) {
+        Preferences.set("presenceLockBleThreshold", threshold);
+    }
+    function cursorSizeSelected(size) {
+        Preferences.set("cursorSize", size);
+    }
+    function resetSettings(keys) {
+        for (const key of keys) {
+            const value = Preferences.defaultValue(key);
+            switch (key) {
+            case "blurStrength":
+                blurStrengthSelected(value);
+                scheduleBlurApply();
+                break;
+            case "blurPasses":
+                blurPassesSelected(value);
+                scheduleBlurApply();
+                break;
+            case "blurEnabled":
+                blurEnabledSelected(value);
+                scheduleBlurApply();
+                break;
+            case "cursorSize":
+                cursorSizeSelected(value);
+                applyCursorSize(value);
+                break;
+            case "hyprlandCursorNoWarps":
+                setHyprlandCursorNoWarps(value);
+                break;
+            case "dynamicAccentEnabled":
+                dynamicAccentSelected(value);
+                break;
+            case "dynamicAccentMode":
+                dynamicAccentModeSelected(value);
+                break;
+            case "dynamicAccentBaseColor":
+                dynamicAccentBaseColorSelected(value);
+                break;
+            case "barResizeDuration":
+                Preferences.reset(key);
+                break;
+            case "modalEnterDuration":
+                Preferences.reset(key);
+                break;
+            case "privacyCoversOnScreen":
+                PrivacyModeService.coversOnScreen = value;
+                break;
+            default:
+                Preferences.reset(key);
+            }
+        }
+    }
     signal splashPreviewRequested()
-    signal weatherVideoEnabledSelected(bool enabled)
-    signal weatherVideoModeSelected(string kind, string mode)
-    signal weatherVideoPathSelected(string kind, string path)
-    signal settingsStateChanged(int selectedTab, string expandedKind)
     signal englishInputFocusChanged(bool focused)
 
     property bool open: false
@@ -51,6 +154,7 @@ PopupWindow {
     property color softBorderColor: "#22FFFFFF"
     property color textColor: "#F4FAEE"
     property color mutedTextColor: "#C8D9C1"
+    property color warningColor: "#F26D6D"
     property color accentColor: "#8FEA63"
     property color accentAltColor: "#78E6B0"
     property color cardColor: "#2F596351"
@@ -66,55 +170,110 @@ PopupWindow {
     property int barRadius: 22
     property int textSize: 15
     property int minFontSize: 12
-    property int blurStrength: 50
-    property int pendingBlurStrength: blurStrength
+    readonly property bool blurEnabled: Preferences.blurEnabled
+    readonly property int blurStrength: Preferences.blurStrength
+    readonly property int panelOpacity: Preferences.panelOpacity
+    readonly property int blurPasses: Preferences.blurPasses
     property int applyingBlurStrength: blurStrength
-    property bool dynamicAccentEnabled: false
-    property string dynamicAccentMode: "tonal"
+    readonly property bool dynamicAccentEnabled: Preferences.dynamicAccentEnabled
+    readonly property string dynamicAccentMode: Preferences.dynamicAccentMode
     property color dynamicAccentColor: "#8FEA63"
     property color dynamicAccentAltColor: "#78E6B0"
     property color dynamicAccentSecondaryColor: "#78E6B0"
     property color dynamicAccentTertiaryColor: "#D7A6FF"
     property color dynamicAccentNeutralColor: "#6D746B"
     property color dynamicAccentSurfaceColor: "#344039"
-    property string dynamicAccentBaseColor: "#1F2A24"
+    readonly property string dynamicAccentBaseColor: Preferences.dynamicAccentBaseColor
+    property string dynamicAccentResolvedBaseColor: ""
     property string dynamicAccentWallpaperTone: "dark"
     property string dynamicAccentStatus: "Manual"
     property string dynamicAccentWallpaperPath: ""
-    property string wallpaperTransitionType: "fade"
-    property real wallpaperTransitionDuration: 0.7
-    property int wallpaperTransitionFps: 60
-    property string selectedTheme: "current"
+    readonly property string wallpaperTransitionType: Preferences.wallpaperTransitionType
+    readonly property real wallpaperTransitionDuration: Preferences.wallpaperTransitionDuration
+    readonly property int wallpaperTransitionFps: Preferences.wallpaperTransitionFps
+    readonly property string wallpaperPickerStyle: Preferences.wallpaperPickerStyle
+    readonly property string colorScheme: Preferences.colorScheme
+    readonly property string uiStyle: Preferences.uiStyle
     property int selectedSettingsTab: 0
-    property int launcherDefaultTab: 0
-    property bool workspaceTileSwapEnabled: true
-    property bool workspaceWindowDragEnabled: true
-    property string tileSwapTargetMode: "overlap"
-    property string motionLevel: "standard"
+    property var pendingSearchResult: null
+
+    function openSearchResult(entry) {
+        pendingSearchResult = entry;
+        selectedSettingsTab = entry.tab;
+        searchOverlay.leaveSearch();
+        Qt.callLater(jumpToSearchResult);
+    }
+
+    function findSearchText(item, titleText) {
+        if (!item)
+            return null;
+        if (item instanceof Text && item.text === titleText)
+            return item;
+        for (const child of item.children || []) {
+            const match = findSearchText(child, titleText);
+            if (match)
+                return match;
+        }
+        return null;
+    }
+
+    function jumpToSearchResult() {
+        const entry = pendingSearchResult;
+        if (!entry || !settingsPageLoader.item || selectedSettingsTab !== entry.tab)
+            return;
+        const match = findSearchText(settingsPageLoader.item, entry.title);
+        if (!match) {
+            pendingSearchResult = null;
+            return;
+        }
+        let row = match.parent || match;
+        for (let ancestor = match.parent; ancestor; ancestor = ancestor.parent) {
+            if (ancestor instanceof SettingsCard) {
+                row = ancestor;
+                break;
+            }
+        }
+        const position = row.mapToItem(settingsPageLoader, 0, 0);
+        const scrollRange = Math.max(0, settingsPageLoader.height - settingsContentScroll.height);
+        if (scrollRange > 0)
+            settingsContentScroll.ScrollBar.vertical.position = Math.max(0, Math.min(1, position.y / scrollRange * (1 - settingsContentScroll.ScrollBar.vertical.size)));
+        const panelPosition = row.mapToItem(panel, 0, 0);
+        searchHighlight.x = panelPosition.x;
+        searchHighlight.y = panelPosition.y;
+        searchHighlight.width = row.width;
+        searchHighlight.height = row.height;
+        searchHighlightFade.stop();
+        searchHighlight.opacity = 1;
+        searchHighlightTimer.restart();
+        pendingSearchResult = null;
+    }
+
+    Component.onCompleted: selectedSettingsTab = Preferences.selectedSettingsTab
+    onSelectedSettingsTabChanged: Preferences.selectedSettingsTab = selectedSettingsTab
+    readonly property int launcherDefaultTab: Preferences.launcherDefaultTab
+    readonly property bool workspaceTileSwapEnabled: Preferences.workspaceTileSwapEnabled
+    readonly property bool workspaceWindowDragEnabled: Preferences.workspaceWindowDragEnabled
+    readonly property string tileSwapTargetMode: Preferences.tileSwapTargetMode
+    readonly property string motionLevel: Preferences.motionLevel
     // 0 means "auto": follow the motionLevel-derived default computed in
     // shell.qml. >0 is an explicit override in ms, set via the Compositor
     // tab's Expand/Collapse and Entrance speed sliders.
-    property int barResizeDuration: 0
-    property int pendingBarResizeDuration: barResizeDuration
-    property int modalEnterDuration: 0
-    property int pendingModalEnterDuration: modalEnterDuration
-    property bool hyprlandCursorNoWarps: true
-    property bool autoLockEnabled: true
-    property int autoLockTimeout: 300
-    property string lidCloseAction: "lock-suspend"
-    property bool presenceLockEnabled: false
-    property string presenceLockDevice: ""
-    property bool presenceLockBleEnabled: false
-    property int presenceLockBleThreshold: -65
-    property int cursorSize: 24
-    property int pendingCursorSize: cursorSize
-    property bool weatherVideoEnabled: true
-    property var weatherVideoModes: ({})
-    property var weatherVideoPaths: ({})
-    property string expandedWeatherVideoKind: ""
+    readonly property int barResizeDuration: Preferences.barResizeDuration
+    readonly property int modalEnterDuration: Preferences.modalEnterDuration
+    readonly property bool hyprlandCursorNoWarps: Preferences.hyprlandCursorNoWarps
+    readonly property bool autoLockEnabled: Preferences.autoLockEnabled
+    readonly property bool soundsEnabled: Preferences.soundsEnabled
+    readonly property bool soundAlertsEnabled: Preferences.soundAlertsEnabled
+    readonly property bool soundSystemEnabled: Preferences.soundSystemEnabled
+    readonly property bool soundFeedbackEnabled: Preferences.soundFeedbackEnabled
+    readonly property int autoLockTimeout: Preferences.autoLockTimeout
+    readonly property string lidCloseAction: Preferences.lidCloseAction
+    readonly property bool presenceLockEnabled: Preferences.presenceLockEnabled
+    readonly property string presenceLockDevice: Preferences.presenceLockDevice
+    readonly property bool presenceLockBleEnabled: Preferences.presenceLockBleEnabled
+    readonly property int presenceLockBleThreshold: Preferences.presenceLockBleThreshold
+    readonly property int cursorSize: Preferences.cursorSize
 
-    onBarResizeDurationChanged: pendingBarResizeDuration = barResizeDuration
-    onModalEnterDurationChanged: pendingModalEnterDuration = modalEnterDuration
 
     readonly property var dynamicAccentBaseOptions: ["#1F2A24", "#202A36", "#302638", "#382A24"]
 
@@ -124,107 +283,94 @@ PopupWindow {
     // rounded corners for those frames.
     readonly property int overshootRoom: Math.ceil(Math.max(730, 640) * Tokens.modalOvershootRoom / 2)
 
-    readonly property int headerHeight: 50
-    readonly property int contentTopMargin: 72
-    readonly property int railWidth: 48
+    readonly property int headerHeight: Tokens.settingsHeaderHeight
+    readonly property int contentTopMargin: Tokens.settingsContentTop
+    readonly property int railWidth: Tokens.settingsRailWidth
     readonly property int contentGapWidth: 22
     readonly property int contentRightMargin: 24
     readonly property var railTabs: [
-        {
-            "icon": "palette",
-            "label": "Appearance"
-        },
-        {
-            "icon": "layout-grid",
-            "label": "Workspace"
-        },
-        {
-            "icon": "monitor",
-            "label": "System"
-        },
-        {
-            "icon": "keyboard",
-            "label": "Keyboard"
-        },
-        {
-            "icon": "layers",
-            "label": "Compositor"
-        },
-        {
-            "icon": "image",
-            "label": "Wallpaper"
-        }
+        { "icon": "palette", "label": "Appearance" },
+        { "icon": "image", "label": "Wallpaper" },
+        { "icon": "layout-grid", "label": "Workspace" },
+        { "icon": "keyboard", "label": "Input" },
+        { "icon": "sparkles", "label": "Motion" },
+        { "icon": "lock", "label": "Lock & Privacy" },
+        { "icon": "monitor", "label": "System" }
     ]
-    readonly property var weatherVideoOptions: [
-        {
-            "label": "Default",
-            "value": "default",
-            "width": 72
-        },
-        {
-            "label": "Custom",
-            "value": "custom",
-            "width": 76
-        }
-    ]
-    readonly property var weatherVideoRows: [
-        {
-            "label": "Clear",
-            "value": "clear",
-            "icon": "sun-dim"
-        },
-        {
-            "label": "Partly",
-            "value": "partly",
-            "icon": "cloud-sun"
-        },
-        {
-            "label": "Cloud",
-            "value": "cloud",
-            "icon": "cloudy"
-        },
-        {
-            "label": "Fog",
-            "value": "fog",
-            "icon": "cloud-fog"
-        },
-        {
-            "label": "Rain",
-            "value": "rain",
-            "icon": "umbrella"
-        },
-        {
-            "label": "Snow",
-            "value": "snow",
-            "icon": "snowflake"
-        },
-        {
-            "label": "Storm",
-            "value": "storm",
-            "icon": "tornado"
-        }
+    readonly property var searchIndex: [
+        { "title": "Theme", "section": "Theme", "tab": 0, "keywords": "appearance" },
+        { "title": "UI Style", "section": "Theme", "tab": 0, "keywords": "classic liquid opaque translucent panels glass" },
+        { "title": "Palette", "section": "Theme", "tab": 0, "keywords": "initial current green ember rose violet custom palette" },
+        { "title": "Mode", "section": "Theme", "tab": 0, "keywords": "color scheme dark light system" },
+        { "title": "Accent", "section": "Accent", "tab": 0, "keywords": "color palette" },
+        { "title": "Dynamic Accent", "section": "Accent", "tab": 0, "keywords": "wallpaper color automatic manual" },
+        { "title": "Base Color", "section": "Accent", "tab": 0, "keywords": "dynamic accent seed source" },
+        { "title": "Blur", "section": "Blur", "tab": 0, "keywords": "background transparency glass" },
+        { "title": "Background Blur", "section": "Blur", "tab": 0, "keywords": "transparency glass strength compositor" },
+        { "title": "Strength", "section": "Blur", "tab": 0, "keywords": "blur amount intensity" },
+        { "title": "Transition", "section": "Transition", "tab": 1, "keywords": "wallpaper effect type awww" },
+        { "title": "Duration", "section": "Transition", "tab": 1, "keywords": "transition animation time seconds" },
+        { "title": "FPS", "section": "Transition", "tab": 1, "keywords": "transition frame rate performance" },
+        { "title": "Open wallpaper deck  ↗", "section": "Wallpaper", "tab": 1, "keywords": "wallpaper browse favorites explore" },
+        { "title": "Workspace Overview", "section": "Workspace Overview", "tab": 2, "keywords": "workspaces windows" },
+        { "title": "Window Drag", "section": "Workspace Overview", "tab": 2, "keywords": "carry move windows between workspaces" },
+        { "title": "Swap Tiling Windows", "section": "Workspace Overview", "tab": 2, "keywords": "drag drop tiled swap" },
+        { "title": "Swap Target", "section": "Workspace Overview", "tab": 2, "keywords": "window drop destination" },
+        { "title": "Launcher", "section": "Launcher", "tab": 2, "keywords": "quick settings apps files" },
+        { "title": "Default Tab", "section": "Launcher", "tab": 2, "keywords": "apps files launcher startup" },
+        { "title": "Cursor", "section": "Cursor", "tab": 3, "keywords": "pointer mouse" },
+        { "title": "Cursor Size", "section": "Cursor", "tab": 3, "keywords": "pointer scale theme bibata" },
+        { "title": "No Cursor Warps", "section": "Cursor", "tab": 3, "keywords": "pointer teleport focus" },
+        { "title": "Pointer & Touchpad", "section": "Pointer & Touchpad", "tab": 3, "keywords": "mouse touchpad acceleration sensitivity natural scroll" },
+        { "title": "Input Profiles", "section": "Pointer & Touchpad", "tab": 3, "keywords": "pointer touchpad profiles" },
+        { "title": "Shortcuts", "section": "Shortcuts", "tab": 3, "keywords": "keyboard keybindings hotkeys" },
+        { "title": "All shortcuts", "section": "Shortcuts", "tab": 3, "keywords": "keybindings save reset" },
+        { "title": "Applications", "section": "Applications", "tab": 3, "keywords": "shortcuts launch open apps" },
+        { "title": "Windows", "section": "Windows", "tab": 3, "keywords": "shortcuts focus move resize close" },
+        { "title": "Workspaces", "section": "Workspaces", "tab": 3, "keywords": "shortcuts switch move workspace" },
+        { "title": "Media and hardware", "section": "Media and hardware", "tab": 3, "keywords": "shortcuts volume brightness media" },
+        { "title": "Screenshots", "section": "Screenshots", "tab": 3, "keywords": "shortcuts capture screen record" },
+        { "title": "Motion", "section": "Motion", "tab": 4, "keywords": "animation calm fast speed" },
+        { "title": "Animation Speed", "section": "Motion", "tab": 4, "keywords": "motion level calm standard fast" },
+        { "title": "Expand / Collapse Speed", "section": "Motion", "tab": 4, "keywords": "bar resize control center duration" },
+        { "title": "Duration", "section": "Motion", "tab": 4, "keywords": "bar resize entrance popup timing milliseconds" },
+        { "title": "Entrance Speed", "section": "Motion", "tab": 4, "keywords": "modal popup animation" },
+        { "title": "Lock", "section": "Lock", "tab": 5, "keywords": "session security" },
+        { "title": "Auto Lock", "section": "Lock", "tab": 5, "keywords": "idle timeout screen lock inactivity" },
+        { "title": "Lid Close Action", "section": "Lock", "tab": 5, "keywords": "laptop lid suspend sleep lock" },
+        { "title": "Proximity Lock", "section": "Lock", "tab": 5, "keywords": "bluetooth phone distance presence away" },
+        { "title": "BLE distance lock", "section": "Lock", "tab": 5, "keywords": "bluetooth signal threshold proximity" },
+        { "title": "Privacy", "section": "Privacy", "tab": 5, "keywords": "hide sensitive information" },
+        { "title": "Privacy Mode", "section": "Privacy", "tab": 5, "keywords": "hide notification text clipboard track" },
+        { "title": "Window Covers", "section": "Privacy", "tab": 5, "keywords": "cover screen windows privacy" },
+        { "title": "Cover on This Screen Too", "section": "Privacy", "tab": 5, "keywords": "window cover monitor display" },
+        { "title": "Power", "section": "Power", "tab": 6, "keywords": "performance profile" },
+        { "title": "Performance Mode", "section": "Power", "tab": 6, "keywords": "power profile battery balanced performance" },
+        { "title": "Startup", "section": "Startup", "tab": 6, "keywords": "login boot" },
+        { "title": "Login Splash", "section": "Startup", "tab": 6, "keywords": "startup screen loading preview" },
+        { "title": "Sounds", "section": "Sounds", "tab": 6, "keywords": "audio sound effects chime mute" },
+        { "title": "Notification Sounds", "section": "Sounds", "tab": 6, "keywords": "alert message chime do not disturb" },
+        { "title": "System Sounds", "section": "Sounds", "tab": 6, "keywords": "charger battery bluetooth device connect" },
+        { "title": "Interface Feedback", "section": "Sounds", "tab": 6, "keywords": "volume click drag carry shutter" }
     ]
     readonly property var motionOptions: [
         {
             "label": "Calm",
-            "value": "calm",
-            "width": 58
+            "value": "calm"
         },
         {
             "label": "Standard",
-            "value": "standard",
-            "width": 82
+            "value": "standard"
         },
         {
             "label": "Fast",
-            "value": "fast",
-            "width": 54
+            "value": "fast"
         }
     ]
     // Seconds. Each value needs a listener with the same timeout in
     // ~/.config/hypr/hypridle.conf; scripts/idle-lock.sh locks at 300s
     // for a value that has none. Keep in sync with validAutoLockTimeout()
-    // in shell.qml.
+    // in Preferences.qml.
     readonly property var autoLockTimeoutOptions: [
         { "label": "1 min", "value": 60 },
         { "label": "2 min", "value": 120 },
@@ -256,213 +402,177 @@ PopupWindow {
     readonly property var swapTargetOptions: [
         {
             "label": "Overlap",
-            "value": "overlap",
-            "width": 76
+            "value": "overlap"
         },
         {
             "label": "Nearest",
-            "value": "nearest",
-            "width": 72
+            "value": "nearest"
         }
     ]
     readonly property var uiStyleOptions: [
-        {
-            "label": "Glass",
-            "width": 52,
-            "selected": false
-        },
-        {
-            "label": "Liquid",
-            "width": 58,
-            "selected": true
-        },
-        {
-            "label": "Classic",
-            "width": 60,
-            "selected": false
-        }
+        { "label": "Classic", "value": "classic" },
+        { "label": "Liquid", "value": "liquid" }
     ]
-    readonly property var themeOptions: [
-        {
-            "label": "Initial",
-            "value": "initial",
-            "width": 66
-        },
-        {
-            "label": "Current",
-            "value": "current",
-            "width": 72
-        }
+    // Blur passes: each one stacks another dual-kawase pass, doubling the reach (and the GPU cost).
+    // None is a single pass with nothing stacked; turning blur off is Strength 0%.
+    readonly property var blurPassOptions: [
+        { "label": "None", "value": 1 },
+        { "label": "Low", "value": 2 },
+        { "label": "Medium", "value": 3 },
+        { "label": "Strongest", "value": 4 }
+    ]
+    function blurPassLabel(passes) {
+        const option = blurPassOptions.find(entry => entry.value === passes);
+        return option ? option.label : passes + " passes";
+    }
+    readonly property var colorSchemeOptions: [
+        { "label": "Dark", "value": "dark" },
+        { "label": "Dim", "value": "dim" },
+        { "label": "Light", "value": "light" },
+        { "label": "Auto", "value": "auto" }
     ]
     readonly property var accentOptions: [
         {
             "label": "Tonal Spot",
             "value": "tonal",
-            "width": 76,
             "selected": true
         },
         {
             "label": "Content",
             "value": "content",
-            "width": 68,
             "selected": false
         },
         {
             "label": "Expressive",
             "value": "expressive",
-            "width": 80,
             "selected": false
         },
         {
             "label": "Fidelity",
             "value": "fidelity",
-            "width": 62,
             "selected": false
         },
         {
             "label": "Fruit Salad",
             "value": "fruit",
-            "width": 76,
             "selected": false
         },
         {
             "label": "Monochrome",
             "value": "monochrome",
-            "width": 88,
             "selected": false
         },
         {
             "label": "Neutral",
             "value": "neutral",
-            "width": 64,
             "selected": false
         },
         {
             "label": "Rainbow",
             "value": "rainbow",
-            "width": 68,
             "selected": false
         }
     ]
     readonly property var wallpaperTransitionOptions: [
         {
             "label": "None",
-            "value": "none",
-            "width": 56
+            "value": "none"
         },
         {
             "label": "Simple",
-            "value": "simple",
-            "width": 64
+            "value": "simple"
         },
         {
             "label": "Fade",
-            "value": "fade",
-            "width": 56
+            "value": "fade"
         },
         {
             "label": "Left",
-            "value": "left",
-            "width": 52
+            "value": "left"
         },
         {
             "label": "Right",
-            "value": "right",
-            "width": 58
+            "value": "right"
         },
         {
             "label": "Top",
-            "value": "top",
-            "width": 50
+            "value": "top"
         },
         {
             "label": "Bottom",
-            "value": "bottom",
-            "width": 72
+            "value": "bottom"
         },
         {
             "label": "Wipe",
-            "value": "wipe",
-            "width": 56
+            "value": "wipe"
         },
         {
             "label": "Wave",
-            "value": "wave",
-            "width": 60
+            "value": "wave"
         },
         {
             "label": "Grow",
-            "value": "grow",
-            "width": 60
+            "value": "grow"
         },
         {
             "label": "Center",
-            "value": "center",
-            "width": 68
+            "value": "center"
         },
         {
             "label": "Any",
-            "value": "any",
-            "width": 50
+            "value": "any"
         },
         {
             "label": "Outer",
-            "value": "outer",
-            "width": 60
+            "value": "outer"
         },
         {
             "label": "Random",
-            "value": "random",
-            "width": 76
+            "value": "random"
         }
+    ]
+    readonly property var wallpaperPickerStyleOptions: [
+        { "label": "Board", "value": "board" },
+        { "label": "Classic", "value": "classic" }
     ]
     readonly property var wallpaperTransitionDurationOptions: [
         {
             "label": "0.3s",
-            "value": 0.3,
-            "width": 56
+            "value": 0.3
         },
         {
             "label": "0.7s",
-            "value": 0.7,
-            "width": 56
+            "value": 0.7
         },
         {
             "label": "1.0s",
-            "value": 1.0,
-            "width": 56
+            "value": 1.0
         },
         {
             "label": "1.4s",
-            "value": 1.4,
-            "width": 56
+            "value": 1.4
         },
         {
             "label": "2.0s",
-            "value": 2.0,
-            "width": 56
+            "value": 2.0
         }
     ]
     readonly property var wallpaperTransitionFpsOptions: [
         {
             "label": "30",
-            "value": 30,
-            "width": 48
+            "value": 30
         },
         {
             "label": "60",
-            "value": 60,
-            "width": 48
+            "value": 60
         },
         {
             "label": "90",
-            "value": 90,
-            "width": 48
+            "value": 90
         },
         {
             "label": "120",
-            "value": 120,
-            "width": 56
+            "value": 120
         }
     ]
 
@@ -474,52 +584,49 @@ PopupWindow {
         return fontSize(offset) + 2;
     }
 
-    onBlurStrengthChanged: pendingBlurStrength = blurStrength
-    onCursorSizeChanged: pendingCursorSize = cursorSize
-    onSelectedSettingsTabChanged: settingsStateChanged(selectedSettingsTab, expandedWeatherVideoKind)
-    onExpandedWeatherVideoKindChanged: settingsStateChanged(selectedSettingsTab, expandedWeatherVideoKind)
 
     function applyBlurStrength(strength) {
-        const value = strength === undefined ? pendingBlurStrength : strength;
+        const value = strength === undefined ? blurStrength : strength;
 
         applyingBlurStrength = Math.max(0, Math.min(100, value));
-        blurEnableTimer.stop();
         // Through CompositorConfig, not a Process of its own: an hl.config
         // change damages nothing, so without its damage window the old blur
-        // stays on screen wherever nothing else happens to redraw.
-        CompositorConfig.apply("hl.config({ decoration = { blur = { enabled = false } } })");
+        // stays on screen wherever nothing else happens to redraw. That window
+        // also redraws the blur itself, so a new size/passes goes straight in
+        // with no off-then-on step (measured 2026-10-20: same pixels, no gap).
+        // The switch alone decides whether blur is drawn; Strength and Passes only shape it.
+        if (!Preferences.blurEnabled) {
+            CompositorConfig.apply("hl.config({ decoration = { blur = { enabled = false } } }) " + blurLayerRule(false));
+            return;
+        }
+        // Dual-kawase reach is roughly size × 2^passes.
+        const geometry = blurGeometry(applyingBlurStrength);
+        CompositorConfig.apply("hl.config({ decoration = { blur = { size = " + geometry.size + ", passes = " + geometry.passes + ", enabled = true } } }) " + blurLayerRule(true));
+    }
 
-        if (applyingBlurStrength > 0)
-            blurEnableTimer.restart();
+    // window-rules.lua's "blur-quickshell" rule forces blur onto the shell's own layers even with
+    // decoration.blur.enabled = false (measured 2026-10-20), so 0% has to switch the rule too.
+    // Redeclaring a rule by name replaces it; keep this in step with window-rules.lua.
+    function blurLayerRule(on) {
+        return "hl.layer_rule({ name = \"blur-quickshell\", match = { namespace = \"^quickshell$\" }, blur = " + on + ", blur_popups = " + on + ", ignore_alpha = 0.01 })";
+    }
+
+    // Strength sets the per-pass size; the pass count is its own setting (Low / Medium / Strongest).
+    function blurGeometry(strength) {
+        return { size: Math.max(1, Math.round(2 + strength / 10)), passes: Math.max(1, Math.min(4, blurPasses)) };
     }
 
     function setBlurEnabled(enabled) {
-        pendingBlurStrength = enabled ? 50 : 0;
-        blurStrengthSelected(pendingBlurStrength);
-        blurApplyTimer.restart();
+        blurEnabledSelected(enabled);
+        scheduleBlurApply();
     }
 
-    function setBlurFromPosition(x, width) {
-        pendingBlurStrength = Math.max(0, Math.min(100, Math.round((x / width) * 100)));
-    }
-
-    function commitBlurStrength() {
-        blurStrengthSelected(pendingBlurStrength);
+    function scheduleBlurApply() {
         blurApplyTimer.restart();
     }
 
     function applyHyprlandCursorNoWarps(enabled) {
         hyprlandRuntimeProcess.exec(["hyprctl", "eval", "hl.config({ cursor = { no_warps = " + (enabled ? "true" : "false") + " } })"]);
-    }
-
-    function setCursorSizeFromPosition(x, width) {
-        const ratio = Math.max(0, Math.min(1, x / width));
-        pendingCursorSize = Math.max(16, Math.min(48, Math.round((16 + ratio * 32) / 2) * 2));
-    }
-
-    function commitCursorSize() {
-        cursorSizeSelected(pendingCursorSize);
-        applyCursorSize(pendingCursorSize);
     }
 
     function applyCursorSize(size) {
@@ -529,76 +636,17 @@ PopupWindow {
 
     // Expand/collapse (CenterBar resize) and entrance (modal open) speed:
     // "enabled" flips between the auto (0, motionLevel-derived) value shell.qml
-    // computes and an explicit override, seeded from whatever Tokens is
-    // currently showing so the slider doesn't jump on toggle. Slider drag
-    // buffers into pending* and commits on release, same split as Cursor Size.
+    // computes and an explicit override seeded from the current effective value.
     function setBarResizeDurationEnabled(enabled) {
-        pendingBarResizeDuration = enabled ? (barResizeDuration > 0 ? barResizeDuration : Tokens.durBarResize) : 0;
-        barResizeDurationSelected(pendingBarResizeDuration);
-    }
-
-    function setBarResizeDurationFromPosition(x, width) {
-        const ratio = Math.max(0, Math.min(1, x / width));
-        pendingBarResizeDuration = Math.max(80, Math.min(400, Math.round(80 + ratio * 320)));
-    }
-
-    function commitBarResizeDuration() {
-        barResizeDurationSelected(pendingBarResizeDuration);
+        barResizeDurationSelected(enabled ? (barResizeDuration > 0 ? barResizeDuration : Tokens.durBarResize) : 0);
     }
 
     function setModalEnterDurationEnabled(enabled) {
-        pendingModalEnterDuration = enabled ? (modalEnterDuration > 0 ? modalEnterDuration : Tokens.durModalEnter) : 0;
-        modalEnterDurationSelected(pendingModalEnterDuration);
-    }
-
-    function setModalEnterDurationFromPosition(x, width) {
-        const ratio = Math.max(0, Math.min(1, x / width));
-        pendingModalEnterDuration = Math.max(100, Math.min(400, Math.round(100 + ratio * 300)));
-    }
-
-    function commitModalEnterDuration() {
-        modalEnterDurationSelected(pendingModalEnterDuration);
+        modalEnterDurationSelected(enabled ? (modalEnterDuration > 0 ? modalEnterDuration : Tokens.durModalEnter) : 0);
     }
 
     function settingsContentHeight() {
         return settingsPageLoader.item ? settingsPageLoader.item.implicitHeight : 1;
-    }
-
-    function weatherVideoModeFor(kind) {
-        return weatherVideoModes && weatherVideoModes[kind] ? weatherVideoModes[kind] : "default";
-    }
-
-    function weatherVideoPathFor(kind) {
-        return weatherVideoPaths && weatherVideoPaths[kind] ? weatherVideoPaths[kind] : "";
-    }
-
-    function defaultWeatherVideoPath(kind) {
-        const videoKind = kind === "partly" ? "cloud" : kind;
-        return "~/.config/quickshell/assets/weather-video/" + videoKind + ".webm";
-    }
-
-    function registeredWeatherVideoPath(kind) {
-        if (weatherVideoModeFor(kind) === "custom") {
-            const path = weatherVideoPathFor(kind);
-            return path.length > 0 ? path : "No custom video set";
-        }
-        return defaultWeatherVideoPath(kind);
-    }
-
-    function weatherVideoSourceFor(kind) {
-        if (weatherVideoModeFor(kind) === "custom") {
-            const path = weatherVideoPathFor(kind);
-            if (path.length === 0)
-                return "";
-            return path.charAt(0) === "/" ? "file://" + path : "file:///" + path;
-        }
-
-        const videoKind = kind === "partly" ? "cloud" : kind;
-        return Qt.resolvedUrl("../assets/weather-video/" + videoKind + ".webm");
-    }
-
-    function toggleWeatherVideoPreview(kind) {
-        expandedWeatherVideoKind = expandedWeatherVideoKind === kind ? "" : kind;
     }
 
     function setHyprlandCursorNoWarps(enabled) {
@@ -636,6 +684,11 @@ PopupWindow {
 
     function setPresenceLockBleThreshold(threshold) {
         presenceLockBleThresholdSelected(threshold);
+    }
+
+    onOpenChanged: {
+        if (open)
+            Qt.callLater(() => panel.forceActiveFocus());
     }
 
     function toggle() {
@@ -680,17 +733,6 @@ PopupWindow {
         onTriggered: settings.applyBlurStrength()
     }
 
-    Timer {
-        id: blurEnableTimer
-
-        interval: 70
-        repeat: false
-        onTriggered: {
-            const size = Math.max(1, Math.round(2 + settings.applyingBlurStrength / 8));
-            CompositorConfig.apply("hl.config({ decoration = { blur = { size = " + size + ", enabled = true } } })");
-        }
-    }
-
     Process {
         id: hyprlandRuntimeProcess
     }
@@ -698,6 +740,89 @@ PopupWindow {
     Process {
         id: cursorSizeProcess
     }
+
+    Shortcut {
+        sequence: "Ctrl+F"
+        context: Qt.WindowShortcut
+        enabled: settings.open
+        onActivated: searchOverlay.activateSearch()
+    }
+    function selectTabFromShortcut(index) {
+        if (searchOverlay.searchActive)
+            searchOverlay.leaveSearch();
+        selectedSettingsTab = index;
+    }
+
+    function cycleSettingsTab(direction) {
+        if (searchOverlay.searchActive)
+            searchOverlay.leaveSearch();
+        selectedSettingsTab = (selectedSettingsTab + direction + railTabs.length) % railTabs.length;
+    }
+
+    Shortcut {
+        sequence: "Ctrl+Tab"
+        context: Qt.WindowShortcut
+        enabled: settings.open
+        onActivated: settings.cycleSettingsTab(1)
+    }
+
+    Shortcut {
+        // Qt reports Shift+Tab as Backtab on most keyboards.
+        sequences: ["Ctrl+Shift+Tab", "Ctrl+Backtab"]
+        context: Qt.WindowShortcut
+        enabled: settings.open
+        onActivated: settings.cycleSettingsTab(-1)
+    }
+
+    Shortcut {
+        sequence: "Ctrl+1"
+        context: Qt.WindowShortcut
+        enabled: settings.open
+        onActivated: settings.selectTabFromShortcut(0)
+    }
+
+    Shortcut {
+        sequence: "Ctrl+2"
+        context: Qt.WindowShortcut
+        enabled: settings.open
+        onActivated: settings.selectTabFromShortcut(1)
+    }
+
+    Shortcut {
+        sequence: "Ctrl+3"
+        context: Qt.WindowShortcut
+        enabled: settings.open
+        onActivated: settings.selectTabFromShortcut(2)
+    }
+
+    Shortcut {
+        sequence: "Ctrl+4"
+        context: Qt.WindowShortcut
+        enabled: settings.open
+        onActivated: settings.selectTabFromShortcut(3)
+    }
+
+    Shortcut {
+        sequence: "Ctrl+5"
+        context: Qt.WindowShortcut
+        enabled: settings.open
+        onActivated: settings.selectTabFromShortcut(4)
+    }
+
+    Shortcut {
+        sequence: "Ctrl+6"
+        context: Qt.WindowShortcut
+        enabled: settings.open
+        onActivated: settings.selectTabFromShortcut(5)
+    }
+
+    Shortcut {
+        sequence: "Ctrl+7"
+        context: Qt.WindowShortcut
+        enabled: settings.open
+        onActivated: settings.selectTabFromShortcut(6)
+    }
+
 
     Component {
         id: appearancePageComponent
@@ -724,14 +849,6 @@ PopupWindow {
     }
 
     Component {
-        id: keybindingsPageComponent
-
-        SettingsKeybindingsPage {
-            settings: settingsRootContext
-        }
-    }
-
-    Component {
         id: wallpaperPageComponent
 
         SettingsWallpaperPage {
@@ -740,9 +857,25 @@ PopupWindow {
     }
 
     Component {
-        id: compositorPageComponent
+        id: inputPageComponent
 
-        SettingsCompositorPage {
+        SettingsInputPage {
+            settings: settingsRootContext
+        }
+    }
+
+    Component {
+        id: motionPageComponent
+
+        SettingsMotionPage {
+            settings: settingsRootContext
+        }
+    }
+
+    Component {
+        id: lockPrivacyPageComponent
+
+        SettingsLockPrivacyPage {
             settings: settingsRootContext
         }
     }
@@ -750,6 +883,16 @@ PopupWindow {
     Rectangle {
         id: panel
 
+        // Esc reaches this only when no focused child (search field, shortcut
+        // recorder) accepted it. Clearing a child's focus leaves the window with
+        // no focus item, so focus is handed back here or Esc stops working.
+        readonly property Item focusedItem: Window.activeFocusItem
+        focus: true
+        Keys.onEscapePressed: settings.closeSettings()
+        onFocusedItemChanged: {
+            if (settings.open && (focusedItem === null || focusedItem === Window.contentItem))
+                Qt.callLater(() => panel.forceActiveFocus());
+        }
         anchors.fill: parent
         anchors.margins: settings.overshootRoom
         opacity: settings.contentOpacity
@@ -794,7 +937,7 @@ PopupWindow {
         Rectangle {
             height: 1
             radius: 1
-            color: "#55FFFFFF"
+            color: Qt.rgba(settings.textColor.r, settings.textColor.g, settings.textColor.b, 0.333)
             opacity: 0.36
 
             anchors {
@@ -805,20 +948,33 @@ PopupWindow {
             }
         }
 
-        Text {
-            id: title
-
+        Row {
+            visible: !searchOverlay.searchActive
             height: settings.headerHeight
-            text: "Settings"
-            color: settings.textColor
-            font.family: settings.textFamily
-            font.weight: Tokens.weightTitle
-            font.pixelSize: Tokens.textTitle
-            verticalAlignment: Text.AlignVCenter
-
+            spacing: Tokens.space1
             anchors {
                 top: parent.top
                 horizontalCenter: parent.horizontalCenter
+            }
+
+            Text {
+                height: parent.height
+                text: "Settings"
+                color: settings.textColor
+                font.family: settings.textFamily
+                font.weight: Tokens.weightTitle
+                font.pixelSize: Tokens.textTitle
+                verticalAlignment: Text.AlignVCenter
+            }
+
+            Text {
+                height: parent.height
+                text: "· " + settings.railTabs[settings.selectedSettingsTab].label
+                color: settings.mutedTextColor
+                font.family: settings.textFamily
+                font.weight: Tokens.weightTitle
+                font.pixelSize: Tokens.textTitle
+                verticalAlignment: Text.AlignVCenter
             }
         }
 
@@ -877,7 +1033,7 @@ PopupWindow {
                             required property int index
                             required property var modelData
 
-                            width: 36
+                            width: Tokens.settingsRailTabWidth
                             height: Tokens.tileMedium
                             radius: Tokens.radiusTile
                             color: index === settings.selectedSettingsTab ? settings.backgroundColorAlt : "transparent"
@@ -886,7 +1042,7 @@ PopupWindow {
                             SvgIcon {
                                 anchors.centerIn: parent
                                 iconName: modelData.icon
-                                iconSize: 19
+                                iconSize: Tokens.settingsRailIcon
                                 opacity: index === settings.selectedSettingsTab ? 1 : 0.68
                             }
 
@@ -958,7 +1114,7 @@ PopupWindow {
                     width: settingsContentScroll.availableWidth
                     height: (item ? item.implicitHeight : 1) + 18
                     active: true
-                    sourceComponent: settings.selectedSettingsTab === 0 ? appearancePageComponent : settings.selectedSettingsTab === 1 ? workspacePageComponent : settings.selectedSettingsTab === 2 ? systemPageComponent : settings.selectedSettingsTab === 3 ? keybindingsPageComponent : settings.selectedSettingsTab === 4 ? compositorPageComponent : wallpaperPageComponent
+                    sourceComponent: [appearancePageComponent, wallpaperPageComponent, workspacePageComponent, inputPageComponent, motionPageComponent, lockPrivacyPageComponent, systemPageComponent][settings.selectedSettingsTab]
 
                     Binding {
                         target: settingsPageLoader.item
@@ -967,8 +1123,41 @@ PopupWindow {
                         when: settingsPageLoader.item !== null
                     }
 
+                    onLoaded: Qt.callLater(settings.jumpToSearchResult)
+
                 }
             }
+        }
+
+        SettingsSearch {
+            id: searchOverlay
+            anchors.fill: parent
+            z: 10
+            settings: settingsRootContext
+            onResultActivated: function(entry) { searchOverlay.settings.openSearchResult(entry); }
+        }
+
+        Rectangle {
+            id: searchHighlight
+            z: 5
+            radius: Tokens.radiusCard
+            color: settings.activeFillColor
+            opacity: 0
+        }
+
+        NumberAnimation {
+            id: searchHighlightFade
+            target: searchHighlight
+            property: "opacity"
+            to: 0
+            duration: Tokens.durSlow * 3
+            easing.type: Tokens.easeStandard
+        }
+
+        Timer {
+            id: searchHighlightTimer
+            interval: Tokens.durSlow
+            onTriggered: searchHighlightFade.restart()
         }
     }
 

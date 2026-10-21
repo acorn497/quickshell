@@ -1,6 +1,6 @@
 import QtQuick
 
-Row {
+KeycapHintRow {
     id: hint
 
     required property var overview
@@ -9,111 +9,56 @@ Row {
     readonly property int markedCount: overview && overview.markedAddresses ? overview.markedAddresses.length : 0
     readonly property int carryCount: overview && overview.carryCount ? overview.carryCount : 0
     readonly property string mode: carryAddress.length === 0 ? "idle" : overview.keyboardCarry ? "keys" : overview.stickyCarry ? "sticky" : "drag"
-    readonly property var groups: {
+    readonly property var hintGroups: {
         if (mode === "keys")
             return [
-                { keys: ["←", "→"], action: "workspace" },
-                { keys: ["Enter"], action: overview.carryStay ? "stay" : carryCount > 1 ? "drop " + carryCount : "drop" },
-                { keys: ["Esc"], action: "cancel" }
+                { keys: ["←", "→"], label: "Workspace" },
+                { keys: ["↵"], label: overview.carryStay ? "Stay" : carryCount > 1 ? "Drop " + carryCount : "Drop" },
+                { keys: ["Esc"], label: "Cancel" }
             ];
         if (mode === "sticky")
             return [
-                { keys: ["Click"], action: overview.carryStay ? "stay" : carryCount > 1 ? "drop " + carryCount : "drop" },
-                { keys: ["Scroll"], action: "workspace" },
-                { keys: ["Edge"], action: "next workspace" },
-                { keys: ["Esc"], action: "cancel" }
+                { keys: ["Click"], label: overview.carryStay ? "Stay" : carryCount > 1 ? "Drop " + carryCount : "Drop" },
+                { keys: ["Scroll"], label: "Workspace" },
+                { keys: ["Edge"], label: "Next workspace" },
+                { keys: ["Esc"], label: "Cancel" }
             ];
         if (mode === "drag")
             return [
-                { keys: ["Release"], action: overview.carryStay ? "stay" : carryCount > 1 ? "drop " + carryCount : "drop" },
-                { keys: ["Edge"], action: "next workspace" },
-                { keys: ["Esc"], action: "cancel" }
+                { keys: ["Release"], label: overview.carryStay ? "Stay" : carryCount > 1 ? "Drop " + carryCount : "Drop" },
+                { keys: ["Edge"], label: "Next workspace" },
+                { keys: ["Esc"], label: "Cancel" }
             ];
         return [
-            { keys: ["Click"], action: "open" },
-            { keys: ["Drag"], action: markedCount > 0 ? "move " + markedCount : "move" },
-            { keys: ["Right-click"], action: markedCount > 0 ? "pick up " + markedCount : "pick up" },
-            { keys: ["Space"], action: markedCount > 0 ? "carry " + markedCount : "carry" },
-            { keys: ["Ctrl+Click", "M"], action: "mark" },
-            { keys: ["A"], action: "mark all" },
-            { keys: ["1–0"], action: "workspace" },
-            { keys: ["Enter"], action: "open" },
-            { keys: ["Super+R"], action: "enter" },
-            { keys: ["Esc"], action: markedCount > 0 ? "clear marks" : "close" }
+            { keys: ["Click"], label: "Open" },
+            { keys: ["Drag"], label: markedCount > 0 ? "Move " + markedCount : "Move" },
+            { keys: ["Right-click"], label: markedCount > 0 ? "Pick up " + markedCount : "Pick up" },
+            { keys: ["Space"], label: markedCount > 0 ? "Carry " + markedCount : "Carry" },
+            { keys: ["Ctrl+Click", "M"], label: "Mark" },
+            { keys: ["A"], label: "Mark all" },
+            { keys: ["1–0"], label: "Workspace" },
+            { keys: ["↵"], label: "Open" },
+            { keys: ["Super+R"], label: "Enter" },
+            { keys: ["Esc"], label: markedCount > 0 ? "Clear marks" : "Close" }
         ];
     }
 
-    spacing: Tokens.space2
-
-    Repeater {
-        id: groupRepeater
-        model: hint.groups
-
-        delegate: Row {
-            required property var modelData
-            required property int index
-            property var shortcutKeys: keyRepeater
-            spacing: Tokens.space1
-
-            Text {
-                visible: index > 0
-                text: "·"
-                rightPadding: hint.spacing - parent.spacing
-                color: hint.overview.mutedTextColor
-                font.pixelSize: Tokens.textCaption
-                style: Text.Outline
-                styleColor: hint.overview.backgroundColor
-            }
-
-            Repeater {
-                id: keyRepeater
-                model: modelData.keys
-
-                delegate: ShortcutHintKey {
-                    required property string modelData
-                    text: modelData
-                    hintColor: hint.overview.mutedTextColor
-                    hintOutlineColor: hint.overview.backgroundColor
-                }
-            }
-
-            Text {
-                text: modelData.action
-                color: hint.overview.mutedTextColor
-                font.pixelSize: Tokens.textCaption
-                style: Text.Outline
-                styleColor: hint.overview.backgroundColor
-            }
-        }
-    }
+    groups: hintGroups
+    textColor: hint.overview.textColor
+    accentColor: hint.overview.accentColor
+    fontFamily: hint.overview.textFamily
 
     function pressLabel(label) {
-        pressHint(label, 0, 0);
+        if (label.length > 0)
+            flash(label);
     }
 
-    function pressHint(label, xDirection, yDirection) {
-        if (label.length === 0)
-            return;
-        for (let i = 0; i < groupRepeater.count; i++) {
-            const group = groupRepeater.itemAt(i);
-            if (!group)
-                continue;
-            for (let j = 0; j < group.shortcutKeys.count; j++) {
-                const shortcut = group.shortcutKeys.itemAt(j);
-                if (shortcut && shortcut.text === label)
-                    shortcut.press(xDirection, yDirection);
-            }
-        }
-    }
-
-    function press(key) {
+    function labelFor(key) {
         let label = "";
-        let xDirection = 0;
-        let yDirection = 0;
         if (key === Qt.Key_Escape)
             label = "Esc";
         else if (key === Qt.Key_Return || key === Qt.Key_Enter)
-            label = "Enter";
+            label = "↵";
         else if (key === Qt.Key_Space)
             label = "Space";
         else if (key === Qt.Key_M)
@@ -122,14 +67,19 @@ Row {
             label = "A";
         else if (key >= Qt.Key_0 && key <= Qt.Key_9)
             label = "1–0";
-        else if (key === Qt.Key_Left || key === Qt.Key_Up) {
+        else if (key === Qt.Key_Left || key === Qt.Key_Up)
             label = "←";
-            xDirection = -1;
-        } else if (key === Qt.Key_Right || key === Qt.Key_Down) {
+        else if (key === Qt.Key_Right || key === Qt.Key_Down)
             label = "→";
-            xDirection = 1;
-        }
+        return label;
+    }
 
-        pressHint(label, xDirection, yDirection);
+    // Named apart from KeycapHintRow's press()/release(), which take labels.
+    function pressKey(key) {
+        press(labelFor(key));
+    }
+
+    function releaseKey(key) {
+        release(labelFor(key));
     }
 }

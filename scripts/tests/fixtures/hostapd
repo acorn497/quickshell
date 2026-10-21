@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+log= pidfile=
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -f) log=$2; shift 2;;
+        -P) pidfile=$2; shift 2;;
+        *) shift;;
+    esac
+done
+[ -z "${WIFI_AP_HOSTAPD_ARGS_LOG:-}" ] || printf '%s\n' "$log" >> "$WIFI_AP_HOSTAPD_ARGS_LOG"
+[ -z "$pidfile" ] || [ -z "${WIFI_AP_HOSTAPD_STUB_PID:-}" ] || printf '%s\n' "$WIFI_AP_HOSTAPD_STUB_PID" > "$pidfile"
+[ -z "${WIFI_AP_HOSTAPD_STUB_ERROR:-}" ] || { printf '%s\n' "$WIFI_AP_HOSTAPD_STUB_ERROR" >&2; exit 1; }
+if [ -n "$log" ] && [ -n "${WIFI_AP_HOSTAPD_STUB_LOG:-}" ]; then printf '%s\n' "$WIFI_AP_HOSTAPD_STUB_LOG" >> "$log"; fi
+[ -z "${WIFI_AP_IW_COUNT:-}" ] || : > "$WIFI_AP_IW_COUNT"
+exit 0

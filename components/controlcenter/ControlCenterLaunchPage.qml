@@ -15,6 +15,7 @@ Item {
     property int selectedFileIndex: 0
     property int selectedClipIndex: 0
     property string appQuery: ""
+    property var calculatorResult: null
     property var filteredApplications: []
     property var fileResults: []
     readonly property var clipResults: appQuery.trim().length === 0 ? ClipboardService.entries
@@ -97,7 +98,175 @@ Item {
         return haystack.indexOf(query) !== -1 ? 10 : -1;
     }
 
+    function calculatorTokens(text) {
+        const tokens = [];
+        const source = String(text).replace(/\s+/g, "");
+        let i = 0;
+        while (i < source.length) {
+            const rest = source.substring(i);
+            const number = /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/.exec(rest);
+            const log2 = /^log2(?![A-Za-z])/i.exec(rest);
+            const word = /^[A-Za-z]+/.exec(rest);
+            if (number) {
+                tokens.push({ type: "number", value: Number(number[0]) });
+                i += number[0].length;
+            }
+            else if (source[i] === "π") {
+                tokens.push({ type: "word", value: "pi" });
+                i++;
+            }
+            else if (log2) {
+                tokens.push({ type: "word", value: log2[0].toLowerCase() });
+                i += log2[0].length;
+            }
+            else if (word) {
+                tokens.push({ type: "word", value: word[0].toLowerCase() });
+                i += word[0].length;
+            }
+            else if (source.substring(i, i + 2) === "**") {
+                tokens.push({ type: "op", value: "^" });
+                i += 2;
+            }
+            else if ("+-*/%^!()×÷·".indexOf(source[i]) !== -1) {
+                const c = source[i++];
+                tokens.push({ type: c === "(" || c === ")" ? c : "op", value: c === "×" || c === "·" ? "*" : c === "÷" ? "/" : c });
+            } else {
+                throw new Error("Invalid token");
+            }
+        }
+        return tokens;
+    }
+
+    function evaluateExpression(text) {
+        try {
+            const tokens = calculatorTokens(String(text).trim().replace(/=$/, ""));
+            let at = 0;
+            const funcs = {
+                sqrt: Math.sqrt,
+                cbrt: Math.cbrt,
+                abs: Math.abs,
+                round: Math.round,
+                floor: Math.floor,
+                ceil: Math.ceil,
+                sin: Math.sin,
+                cos: Math.cos,
+                tan: Math.tan,
+                asin: Math.asin,
+                acos: Math.acos,
+                atan: Math.atan,
+                ln: Math.log,
+                log: Math.log10,
+                log2: Math.log2,
+                exp: Math.exp
+            };
+            function peek() {
+                return tokens[at];
+            }
+            function take(value) {
+                if (peek() && peek().value === value) {
+                    at++;
+                    return true;
+                }
+                return false;
+            }
+            function primary() {
+                const token = peek();
+                if (!token) throw new Error("Expected value");
+                if (take("(")) {
+                    const value = add();
+                    if (!take(")")) throw new Error("Expected )");
+                    return value;
+                }
+                if (token.type === "number") {
+                    at++;
+                    return token.value;
+                }
+                if (token.type === "word") {
+                    at++;
+                    if (token.value === "pi") return Math.PI;
+                    if (token.value === "e") return Math.E;
+                    if (token.value === "tau") return Math.PI * 2;
+                    if (!funcs[token.value] || !take("(")) throw new Error("Unknown word");
+                    const arg = add();
+                    if (!take(")")) throw new Error("Expected )");
+                    return funcs[token.value](arg);
+                }
+                throw new Error("Expected value");
+            }
+            function factorial() {
+                let n = primary();
+                while (take("!")) {
+                    if (!Number.isInteger(n) || n < 0 || n > 170)
+                        throw new Error("Invalid factorial");
+                    let r = 1;
+                    for (let j = 2; j <= n; j++)
+                        r *= j;
+                    n = r;
+                }
+                return n;
+            }
+            function power() {
+                let n = factorial();
+                if (take("^"))
+                    n = Math.pow(n, unary());
+                return n;
+            }
+            function unary() {
+                if (take("+"))
+                    return unary();
+                if (take("-"))
+                    return -unary();
+                return power();
+            }
+            function startsPrimary() {
+                return peek() && (peek().type === "number" || peek().type === "word" || peek().value === "(");
+            }
+            function multiply() {
+                let n = unary();
+                while (peek() && (peek().value === "*" || peek().value === "/" || peek().value === "%" || startsPrimary())) {
+                    const op = startsPrimary() ? "*" : tokens[at++].value;
+                    const r = unary();
+                    n = op === "*" ? n * r : op === "/" ? n / r : op === "%" ? n % r : n * r;
+                }
+                return n;
+            }
+            function add() {
+                let n = multiply();
+                while (peek() && (peek().value === "+" || peek().value === "-")) {
+                    const op = tokens[at++].value;
+                    const r = multiply();
+                    n = op === "+" ? n + r : n - r;
+                }
+                return n;
+            }
+            const value = add();
+            if (at !== tokens.length || !Number.isFinite(value)) return { ok: false };
+            return { ok: true, value: value };
+        } catch (error) {
+            return { ok: false };
+        }
+    }
+
+    function calculatorCandidate(text) {
+        const source = String(text).trim().replace(/=$/, "");
+        if (!/[0-9]|\b(?:pi|e|tau|sqrt|cbrt|abs|round|floor|ceil|sin|cos|tan|asin|acos|atan|ln|log2?|exp)\b|π/i.test(source)) return false;
+        const triggerText = source.replace(/^[+-]/, "");
+        if (!/[*/%^!×÷·()+-]/.test(triggerText)) return false;
+        return evaluateExpression(source).ok;
+    }
+
+    function formatCalculatorValue(value) {
+        let v = Number(Number(value).toPrecision(12));
+        if (Object.is(v, -0)) v = 0;
+        if (Math.abs(v) >= 1e15 || (v !== 0 && Math.abs(v) < 1e-9))
+            return v.toExponential().replace(/(\.\d*?[1-9])0+e/, "$1e").replace(/\.0+e/, "e");
+        return String(v);
+    }
+
     function refreshApplications() {
+        const calcText = appQuery.trim().replace(/=$/, "");
+        const evaluated = calculatorCandidate(appQuery) ? evaluateExpression(calcText) : { ok: false };
+        calculatorResult = evaluated.ok ? { calculator: true, expression: calcText, value: formatCalculatorValue(evaluated.value) } : null;
         const query = appQuery.toLowerCase().trim();
         const apps = DesktopEntries.applications.values || [];
         const scored = [];
@@ -121,9 +290,10 @@ Item {
         scored.sort(function(a, b) {
             return b.score - a.score || a.order - b.order;
         });
-        filteredApplications = scored.slice(0, 42).map(function(entry) {
+        const appResults = scored.slice(0, 42).map(function(entry) {
             return entry.app;
         });
+        filteredApplications = calculatorResult ? [calculatorResult].concat(appResults) : appResults;
         selectedAppIndex = Math.max(0, Math.min(selectedAppIndex, filteredApplications.length - 1));
     }
 
@@ -274,11 +444,17 @@ Item {
             return;
         const result = results[Math.max(0, Math.min(selectedIndex, results.length - 1))];
         if (selectedTab === 0)
-            launchApp(result);
+            result && result.calculator ? copyCalculatorResult(result) : launchApp(result);
         else if (selectedTab === 1)
             openFile(result);
         else
             pickClip(result);
+    }
+
+    function copyCalculatorResult(entry) {
+        if (!entry || !entry.calculator) return;
+        ClipboardService.copyText(entry.value);
+        host.closeRequested();
     }
 
     function pickClip(entry) {
@@ -442,7 +618,7 @@ Item {
         anchors.top: parent.top
         host: launchPage.host
         title: "Launch"
-        countText: String(launchPage.results.length)
+        countText: String(launchPage.selectedTab === 0 && launchPage.calculatorResult ? launchPage.results.length - 1 : launchPage.results.length)
 
         ControlCenterSmallButton {
             host: launchPage.host
@@ -525,7 +701,7 @@ Item {
             font.pixelSize: Tokens.textBodyLarge
             clip: true
             focus: launchPage.active
-            Accessible.name: launchPage.selectedTab === 0 ? "Search apps" : launchPage.selectedTab === 1 ? "Search files" : "Search clipboard"
+            Accessible.name: launchPage.selectedTab === 0 ? "Search apps or calculate" : launchPage.selectedTab === 1 ? "Search files" : "Search clipboard"
             onTextChanged: launchPage.appQuery = text
             Keys.onEscapePressed: launchPage.host.closeRequested()
             Keys.onUpPressed: launchPage.moveAppSelection(-1)
@@ -570,7 +746,7 @@ Item {
             anchors.left: searchInput.left
             anchors.verticalCenter: parent.verticalCenter
             visible: searchInput.text.length === 0
-            text: launchPage.selectedTab === 0 ? "Search apps" : launchPage.selectedTab === 1 ? "Search files" : "Search clipboard"
+            text: launchPage.selectedTab === 0 ? "Search apps or calculate" : launchPage.selectedTab === 1 ? "Search files" : "Search clipboard"
             color: launchPage.host.faintTextColor
             font.family: launchPage.host.textFamily
             font.pixelSize: Tokens.textBodyLarge
@@ -613,7 +789,8 @@ Item {
 
                 required property var modelData
                 required property int index
-                readonly property bool appResult: launchPage.selectedTab === 0
+                readonly property bool calculatorResult: !!(modelData && modelData.calculator)
+                readonly property bool appResult: launchPage.selectedTab === 0 && !calculatorResult
                 readonly property bool selected: index === launchPage.selectedIndex
 
                 width: ListView.view.width
@@ -659,10 +836,17 @@ Item {
 
                         SvgIcon {
                             anchors.centerIn: parent
-                            visible: !resultRow.appResult
+                            visible: !resultRow.appResult && !resultRow.calculatorResult
                             iconName: "files"
                             iconSize: Tokens.iconMedium
                             iconColor: launchPage.host.mutedTextColor
+                        }
+                        SvgIcon {
+                            anchors.centerIn: parent
+                            visible: resultRow.calculatorResult
+                            iconName: "calculator"
+                            iconSize: Tokens.iconMedium
+                            iconColor: launchPage.host.accentColor
                         }
                     }
 
@@ -674,10 +858,11 @@ Item {
                         Text {
                             width: parent.width
                             textFormat: Text.StyledText
-                            text: launchPage.highlightedLabel(resultRow.appResult ? resultRow.modelData.name
+                            text: resultRow.calculatorResult ? "= " + launchPage.escapeMarkup(resultRow.modelData.value)
+                                : launchPage.highlightedLabel(resultRow.appResult ? resultRow.modelData.name
                                 : launchPage.fileName(resultRow.modelData), launchPage.appQuery, launchPage.host.accentColor)
                             color: launchPage.host.textColor
-                            font.family: launchPage.host.textFamily
+                            font.family: resultRow.calculatorResult ? launchPage.host.titleFamily : launchPage.host.textFamily
                             font.weight: Tokens.weightEmphasis
                             font.pixelSize: Tokens.textBody
                             elide: Text.ElideRight
@@ -685,9 +870,10 @@ Item {
 
                         Text {
                             width: parent.width
-                            text: resultRow.appResult ? resultRow.modelData.genericName || resultRow.modelData.comment || resultRow.modelData.id
+                            text: resultRow.calculatorResult ? resultRow.modelData.expression + "  ·  Enter to copy"
+                                : resultRow.appResult ? resultRow.modelData.genericName || resultRow.modelData.comment || resultRow.modelData.id
                                 : launchPage.parentPath(resultRow.modelData)
-                            color: resultRow.appResult ? launchPage.host.mutedTextColor : launchPage.host.faintTextColor
+                            color: resultRow.appResult || resultRow.calculatorResult ? launchPage.host.mutedTextColor : launchPage.host.faintTextColor
                             font.family: launchPage.host.textFamily
                             font.pixelSize: Tokens.textCaption
                             elide: resultRow.appResult ? Text.ElideRight : Text.ElideMiddle
@@ -702,13 +888,15 @@ Item {
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onEntered: {
-                        if (resultRow.appResult)
+                        if (resultRow.calculatorResult || resultRow.appResult)
                             launchPage.selectedAppIndex = resultRow.index;
                         else
                             launchPage.selectedFileIndex = resultRow.index;
                     }
                     onClicked: {
-                        if (resultRow.appResult)
+                        if (resultRow.calculatorResult)
+                            launchPage.copyCalculatorResult(resultRow.modelData);
+                        else if (resultRow.appResult)
                             launchPage.launchApp(resultRow.modelData);
                         else
                             launchPage.openFile(resultRow.modelData);
@@ -748,6 +936,7 @@ Item {
                 readonly property bool isImage: !!(modelData && modelData.isImage)
                 readonly property string previewText: String(modelData && modelData.preview || "")
                 readonly property string metaText: String(modelData && modelData.meta || "")
+                readonly property bool concealed: PrivacyModeService.enabled
                 width: resultList.width
                 height: Tokens.rowHeightCompact
                 radius: Tokens.radiusRow
@@ -772,7 +961,7 @@ Item {
                     visible: launchPage.appQuery.trim().length === 0 && clipRow.index < 10
                     text: String((clipRow.index + 1) % 10)
                     color: launchPage.host.faintTextColor
-                    font.family: launchPage.host.monoFamily
+                    font.family: launchPage.host.textFamily
                     font.pixelSize: Tokens.textCaption
                 }
 
@@ -787,7 +976,7 @@ Item {
                     Image {
                         id: clipThumbnail
                         anchors.fill: parent
-                        source: clipRow.thumbnailReady ? "file://" + clipRow.previewPath : ""
+                        source: clipRow.thumbnailReady && !clipRow.concealed ? "file://" + clipRow.previewPath : ""
                         sourceSize.width: width * 2
                         fillMode: Image.PreserveAspectFit
                         asynchronous: true
@@ -810,7 +999,7 @@ Item {
                     spacing: Tokens.space0
                     Text {
                         width: parent.width
-                        text: clipRow.isImage ? "Image" : clipRow.previewText
+                        text: clipRow.isImage ? "Image" : clipRow.concealed ? "Hidden text" : clipRow.previewText
                         textFormat: Text.PlainText
                         color: launchPage.host.textColor
                         font.family: launchPage.host.textFamily
@@ -877,12 +1066,38 @@ Item {
             radius: Tokens.radiusRow
             color: launchPage.host.panelMutedCardColor
             clip: true
+            Column {
+                anchors.centerIn: previewContent
+                visible: PrivacyModeService.enabled
+                spacing: Tokens.space2
+                Item {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: Tokens.iconLarge
+                    height: Tokens.iconLarge
+                    SvgIcon {
+                        anchors.centerIn: parent
+                        iconName: "eye-off"
+                        iconSize: Tokens.iconLarge
+                        iconColor: launchPage.host.mutedTextColor
+                    }
+                }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "Hidden by Privacy Mode"
+                    color: launchPage.host.mutedTextColor
+                    font.family: launchPage.host.textFamily
+                    font.pixelSize: Tokens.textSmall
+                }
+            }
+
             Item {
                 id: previewContent
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
                 anchors.bottom: previewFooter.top
+                // Privacy mode still lists the entries and shows none of them.
+                visible: !PrivacyModeService.enabled
 
                 Flickable {
                     id: previewFlickable
@@ -910,7 +1125,7 @@ Item {
                         textFormat: TextEdit.PlainText
                         wrapMode: TextEdit.Wrap
                         selectByMouse: true
-                        font.family: launchPage.host.monoFamily
+                        font.family: launchPage.host.textFamily
                         font.pixelSize: Tokens.textBody
                         color: launchPage.host.textColor
                         selectionColor: launchPage.host.panelActiveFillColor
@@ -943,7 +1158,7 @@ Item {
                     text: launchPage.selectedClip ? String(launchPage.selectedClip.preview || "") : ""
                     textFormat: Text.PlainText
                     color: launchPage.host.textColor
-                    font.family: launchPage.host.monoFamily
+                    font.family: launchPage.host.textFamily
                     font.pixelSize: Tokens.textCaption
                     wrapMode: Text.WrapAnywhere
                     clip: true
@@ -1004,7 +1219,7 @@ Item {
                             + (launchPage.previewDirty ? " · edited" : "") : "";
                     }
                     color: launchPage.host.mutedTextColor
-                    font.family: launchPage.host.monoFamily
+                    font.family: launchPage.host.textFamily
                     font.pixelSize: Tokens.textCaption
                     textFormat: Text.PlainText
                     elide: Text.ElideRight

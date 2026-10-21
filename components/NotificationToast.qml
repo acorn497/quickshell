@@ -45,8 +45,12 @@ PopupWindow {
     property real progress: 1
     readonly property int unseenCount: expanded ? pendingNotifications.length : 0
     property bool suppressed: false
+    // Kept off screen for a moment without losing anything (the wallpaper shutter: a popup draws
+    // above every layer, so it can't be put under the shutter's Overlay window). Arrivals queue up
+    // and the first of them rises once the hold ends.
+    property bool heldBack: false
 
-    readonly property string summaryText: currentNotification ? currentNotification.summary || "Notification" : "Notification"
+    readonly property string summaryText: NotificationService.summaryText(currentNotification) || "Notification"
     readonly property string appIcon: currentNotification ? currentNotification.appIcon || hintIconName : hintIconName
     // notification.image is always routed through Quickshell's "image://icon/"
     // provider (verified live: even an explicit image-path hint to a missing
@@ -76,7 +80,7 @@ PopupWindow {
     readonly property string explicitImagePath: hintIsFile ? explicitImageHint : ""
     readonly property string hintIconName: hintIsFile ? "" : explicitImageHint
     readonly property bool hasPixelImageData: !!(notificationHints["image-data"] || notificationHints["image_data"] || notificationHints["icon_data"])
-    readonly property string photoSource: !currentNotification ? ""
+    readonly property string photoSource: !currentNotification || NotificationService.contentHidden ? ""
         : explicitImagePath ? resolveImagePath(explicitImagePath)
         : hasPixelImageData ? (currentNotification.image || "") : ""
     readonly property bool hasPhoto: photoSource.length > 0
@@ -92,7 +96,7 @@ PopupWindow {
         contentLeft + photoSpace + Math.ceil(Math.max(summaryMetrics.advanceWidth, bodyMetrics.advanceWidth)) + controlsSpace))
     readonly property int expandedWidth: Math.min(maximumWidth, Math.max(Tokens.notificationExpandedWidth, compactWidth))
     readonly property bool currentIsCritical: currentNotification && Number(currentNotification.urgency) === 2
-    readonly property string compactBodyText: currentNotification ? cleanText(currentNotification.body) : ""
+    readonly property string compactBodyText: NotificationService.bodyText(currentNotification)
     readonly property string compactBodyPreview: compactBodyText.replace(/\s+/g, " ")
     readonly property int compactHeight: Tokens.notificationCompactHeight
     readonly property int expandedHeight: Tokens.notificationExpandedHeight
@@ -240,10 +244,12 @@ PopupWindow {
         if (!notification || !notification.tracked || suppressed)
             return;
 
-        if (!shown) {
+        if (!shown && !heldBack) {
             beginIntro(notification);
             return;
         }
+        if (!shown && currentNotification && currentNotification.id === notification.id)
+            return;
         if (currentNotification && currentNotification.id === notification.id)
             return;
 
@@ -423,6 +429,13 @@ PopupWindow {
         if (suppressed)
             hideAll();
     }
+    onHeldBackChanged: {
+        if (heldBack || shown || pendingNotifications.length === 0)
+            return;
+        const queue = pendingNotifications.slice();
+        beginIntro(queue[0]);
+        pendingNotifications = queue.slice(1);
+    }
     onHoveredChanged: updateCountdownPause()
     onCurrentNotificationChanged: {
         bodyFlickable.contentY = 0;
@@ -449,7 +462,7 @@ PopupWindow {
     implicitHeight: expandedHeight + introTravel + overshootRoom * 2
     grabFocus: false
     color: "transparent"
-    visible: shown
+    visible: shown && !heldBack
     mask: Region {
         x: Math.round(card.x) - toast.overshootRoom
         y: Math.round(card.y) - toast.overshootRoom
@@ -818,7 +831,7 @@ PopupWindow {
                     id: fullBody
 
                     width: bodyFlickable.width
-                    text: toast.currentNotification ? toast.cleanText(toast.currentNotification.body) : ""
+                    text: toast.compactBodyText
                     textFormat: Text.PlainText
                     color: toast.mutedTextColor
                     font.family: toast.textFamily

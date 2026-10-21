@@ -1,4 +1,5 @@
 import QtQuick
+import Qt5Compat.GraphicalEffects
 import ".."
 
 Rectangle {
@@ -7,20 +8,22 @@ Rectangle {
     property var host
     property var groupData
     property var scrollViewport
+    // Page-level clock, so ages refresh without a timer per row.
+    property real now: Date.now()
     readonly property var notifications: groupData && groupData.notifications ? groupData.notifications : []
     readonly property var primaryNotification: notifications.length > 0 ? notifications[0] : null
     readonly property bool grouped: notifications.length > 1
     readonly property bool expanded: grouped && NotificationService.groupExpanded(groupData.key)
     readonly property bool currentIsCritical: primaryNotification && Number(primaryNotification.urgency) === 2
     readonly property var category: NotificationService.category(primaryNotification)
-    readonly property string bodyText: primaryNotification ? NotificationService.cleanText(primaryNotification.body) : ""
+    readonly property string bodyText: NotificationService.bodyText(primaryNotification)
     readonly property var visibleActions: NotificationService.visibleActions(primaryNotification)
 
     readonly property string photoSource: imageSource(primaryNotification)
 
     // Use explicit photo hints: notification.image can also be an app icon.
     function imageSource(notification) {
-        if (!notification)
+        if (!notification || NotificationService.contentHidden)
             return "";
         const hints = notification.hints || {};
         const raw = hints["image-path"] || hints["image_path"];
@@ -64,8 +67,10 @@ Rectangle {
 
                 width: Tokens.tileSmall
                 height: Tokens.tileSmall
-                radius: Tokens.radiusTile
-                color: host.offFillColor
+                radius: height / 2
+                color: Qt.alpha(notificationRow.currentIsCritical ? host.warningColor : host.accentColor, 0.14)
+                border.color: host.softBorderColor
+                border.width: Tokens.borderThin
 
                 NotificationAppIcon {
                     anchors.centerIn: parent
@@ -79,7 +84,7 @@ Rectangle {
             Text {
                 anchors.left: notificationBadge.right
                 anchors.leftMargin: Tokens.space2
-                anchors.right: groupCount.left
+                anchors.right: timeLabel.left
                 anchors.rightMargin: Tokens.space2
                 anchors.verticalCenter: parent.verticalCenter
                 text: notificationRow.groupData ? notificationRow.groupData.appName : "Application"
@@ -88,6 +93,27 @@ Rectangle {
                 font.pixelSize: Tokens.textSmall
                 font.weight: Tokens.weightTitle
                 elide: Text.ElideRight
+            }
+
+            Text {
+                id: timeLabel
+
+                anchors.right: groupCount.left
+                anchors.rightMargin: Tokens.space2
+                anchors.verticalCenter: parent.verticalCenter
+                text: NotificationService.formatAge(NotificationService.arrivalTime(notificationRow.primaryNotification), notificationRow.now)
+                color: host.faintTextColor
+                font.family: host.textFamily
+                font.pixelSize: Tokens.textCaption
+                font.features: { "tnum": 1 }
+            }
+
+            // Backs the transparent button so the count reads as a filled pill.
+            Rectangle {
+                anchors.fill: groupCount
+                visible: notificationRow.grouped
+                radius: Tokens.radiusChip
+                color: notificationRow.expanded ? "transparent" : host.offFillColor
             }
 
             ControlCenterSmallButton {
@@ -101,7 +127,6 @@ Rectangle {
                 visible: notificationRow.grouped
                 label: String(notificationRow.notifications.length).padStart(2, "0")
                 iconName: notificationRow.expanded ? "chevron-up" : "chevron-down"
-                monospace: true
                 outlined: false
                 selected: notificationRow.expanded
                 onActiveFocusChanged: { if (activeFocus) notificationRow.revealControl(groupCount); }
@@ -129,38 +154,74 @@ Rectangle {
             }
         }
 
-        Text {
+        Item {
             width: parent.width
-            text: notificationRow.primaryNotification ? notificationRow.primaryNotification.summary : ""
-            textFormat: Text.PlainText
-            color: host.textColor
-            font.family: host.textFamily
-            font.pixelSize: Tokens.textSmall
-            font.weight: Tokens.weightTitle
-            elide: Text.ElideRight
-        }
+            visible: messageText.implicitHeight > 0 || photoThumb.visible
+            height: Math.max(messageText.implicitHeight, photoThumb.visible ? photoThumb.height : 0)
 
-        Text {
-            width: parent.width
-            visible: notificationRow.bodyText.length > 0
-            text: notificationRow.bodyText
-            textFormat: Text.PlainText
-            color: host.mutedTextColor
-            font.family: host.textFamily
-            font.pixelSize: Tokens.textSmall
-            wrapMode: Text.WordWrap
-            maximumLineCount: 2
-            elide: Text.ElideRight
-        }
+            Column {
+                id: messageText
 
-        Image {
-            width: parent.width
-            height: Tokens.notificationExpandedPreviewSize
-            visible: notificationRow.photoSource.length > 0
-            source: notificationRow.photoSource
-            fillMode: Image.PreserveAspectFit
-            horizontalAlignment: Image.AlignLeft
-            asynchronous: true
+                anchors.left: parent.left
+                anchors.right: photoThumb.visible ? photoThumb.left : parent.right
+                anchors.rightMargin: photoThumb.visible ? Tokens.space2 : 0
+                spacing: Tokens.space1
+
+                Text {
+                    width: parent.width
+                    // Hidden, the summary is the app name the header above already shows.
+                    visible: !NotificationService.contentHidden
+                    text: NotificationService.summaryText(notificationRow.primaryNotification)
+                    textFormat: Text.PlainText
+                    color: host.textColor
+                    font.family: host.textFamily
+                    font.pixelSize: Tokens.textSmall
+                    font.weight: Tokens.weightTitle
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    width: parent.width
+                    visible: notificationRow.bodyText.length > 0
+                    text: notificationRow.bodyText
+                    textFormat: Text.PlainText
+                    color: host.mutedTextColor
+                    font.family: host.textFamily
+                    font.pixelSize: Tokens.textSmall
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                }
+            }
+
+            // clip alone would not round the corners, hence the mask.
+            Rectangle {
+                id: photoMask
+
+                width: photoThumb.width
+                height: photoThumb.height
+                radius: Tokens.radiusTile
+                visible: false
+                layer.enabled: true
+            }
+
+            Image {
+                id: photoThumb
+
+                anchors.right: parent.right
+                width: Tokens.notificationExpandedPreviewSize
+                height: Tokens.notificationExpandedPreviewSize
+                sourceSize.width: width * 2
+                sourceSize.height: height * 2
+                visible: notificationRow.photoSource.length > 0
+                source: notificationRow.photoSource
+                fillMode: Image.PreserveAspectCrop
+                asynchronous: true
+                layer.enabled: true
+                layer.effect: OpacityMask {
+                    maskSource: photoMask
+                }
+            }
         }
 
         Flow {
@@ -202,6 +263,7 @@ Rectangle {
                     host: notificationRow.host
                     notification: modelData
                     photoSource: notificationRow.imageSource(modelData)
+                    now: notificationRow.now
                     revealControl: notificationRow.revealControl
                 }
             }

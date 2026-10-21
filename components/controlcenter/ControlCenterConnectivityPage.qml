@@ -1,4 +1,5 @@
 import QtQuick
+import Qt5Compat.GraphicalEffects
 import ".."
 
 Item {
@@ -13,6 +14,27 @@ Item {
     property string usernameDraft: ""
     property string passwordDraft: ""
     property bool passwordRevealed: false
+
+    // Signal of the connected network, from the sorted scan list ("" when none).
+    readonly property string activeSignal: {
+        const n = ConnectivityService.wifiNetworks.find(network => network.active);
+        return n ? n.signal : "";
+    }
+
+    // 4-step Lucide set; thresholds are percent of signal strength.
+    function signalIcon(percent) {
+        const p = parseInt(percent);
+        if (isNaN(p))
+            return "wifi-zero";
+        return p >= 75 ? "wifi" : p >= 50 ? "wifi-high" : p >= 25 ? "wifi-low" : "wifi-zero";
+    }
+
+    // dBm bands: -60 and above is good, -70 and above fair, below that poor.
+    function signalQualityColor(dbm) {
+        if (dbm === null || dbm === undefined)
+            return host.faintTextColor;
+        return dbm >= -60 ? host.secondaryAccentColor : dbm >= -70 ? host.accentColor : host.warningColor;
+    }
 
     function keepRowVisible(row) {
         networkFlickable.contentY = Math.max(0, Math.min(networkFlickable.contentHeight - networkFlickable.height,
@@ -58,52 +80,45 @@ Item {
             onClicked: ConnectivityService.refreshWifiNetworks(true)
         }
 
-        Item {
-            width: radioLabel.implicitWidth + Tokens.space2 + radioToggle.width
-            height: Tokens.tileSmall
+        ControlCenterSmallButton {
+            host: wifiPage.host
+            label: "AP Mode"
+            iconName: "radio-tower"
+            selected: ConnectivityService.apActive
+            enabled: ConnectivityService.apStatusReady && !ConnectivityService.apBusy
+                && (ConnectivityService.apActive || ConnectivityService.apCapable)
+            onClicked: ConnectivityService.toggleAp()
+        }
 
-            Text {
-                id: radioLabel
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                text: "Wi-Fi"
-                color: wifiPage.host.mutedTextColor
-                font.family: wifiPage.host.textFamily
-                font.pixelSize: Tokens.textCaption
+        ToggleSwitch {
+            id: radioToggle
+            width: Tokens.controlLarge
+            height: Tokens.space5
+            checked: wifiPage.radioOn
+            interactive: ConnectivityService.ready && !ConnectivityService.wifiBusy
+            onColor: wifiPage.host.accentColor
+            offColor: wifiPage.host.panelOffFillColor
+            knobColor: checked ? wifiPage.host.panelBackgroundColor : wifiPage.host.mutedTextColor
+            activeFocusOnTab: true
+            Accessible.role: Accessible.CheckBox
+            Accessible.name: "Wi-Fi radio"
+            Accessible.checked: checked
+            Accessible.onPressAction: { if (interactive) ConnectivityService.toggleWifi(); }
+            Keys.onPressed: event => {
+                if (interactive && (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+                    ConnectivityService.toggleWifi();
+                    event.accepted = true;
+                }
             }
-
-            ToggleSwitch {
-                id: radioToggle
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                width: Tokens.controlMedium
-                height: Tokens.space5
-                checked: wifiPage.radioOn
-                interactive: ConnectivityService.ready && !ConnectivityService.wifiBusy
-                onColor: wifiPage.host.accentColor
-                offColor: wifiPage.host.panelOffFillColor
-                knobColor: checked ? wifiPage.host.panelBackgroundColor : wifiPage.host.mutedTextColor
-                activeFocusOnTab: true
-                Accessible.role: Accessible.CheckBox
-                Accessible.name: "Wi-Fi radio"
-                Accessible.checked: checked
-                Accessible.onPressAction: { if (interactive) ConnectivityService.toggleWifi(); }
-                Keys.onPressed: event => {
-                    if (interactive && (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
-                        ConnectivityService.toggleWifi();
-                        event.accepted = true;
-                    }
-                }
-                onToggled: ConnectivityService.toggleWifi()
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: -Tokens.borderThick
-                    radius: Tokens.radiusTile
-                    color: "transparent"
-                    border.width: Tokens.borderThin
-                    border.color: wifiPage.host.accentColor
-                    visible: radioToggle.activeFocus
-                }
+            onToggled: ConnectivityService.toggleWifi()
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: -Tokens.borderThick
+                radius: Tokens.radiusTile
+                color: "transparent"
+                border.width: Tokens.borderThin
+                border.color: wifiPage.host.accentColor
+                visible: radioToggle.activeFocus
             }
         }
     }
@@ -142,7 +157,7 @@ Item {
                     SvgIcon {
                         id: linkGlyph
                         anchors.right: parent.right
-                        iconName: wifiPage.radioOn ? "wifi" : "wifi-off"
+                        iconName: wifiPage.radioOn ? wifiPage.signalIcon(wifiPage.activeSignal) : "wifi-off"
                         iconSize: Tokens.iconSmall
                         iconColor: wifiPage.connected || wifiPage.connecting ? wifiPage.host.accentColor : wifiPage.host.faintTextColor
                     }
@@ -194,11 +209,12 @@ Item {
                     label: "Signal"
                     value: wifiPage.connected && wifiPage.link.signalDbm !== null ? String(wifiPage.link.signalDbm) : "—"
                     unit: "dBm"
-                    valueColor: wifiPage.connected && wifiPage.link.signalDbm !== null ? wifiPage.host.accentColor : wifiPage.host.faintTextColor
+                    valueColor: wifiPage.signalQualityColor(wifiPage.connected ? wifiPage.link.signalDbm : null)
                 }
                 LinkMetric {
                     width: (parent.width - parent.spacing) / 2
                     label: "Link rate"
+                    valueColor: wifiPage.host.textColor
                     value: wifiPage.connected && wifiPage.link.linkRate !== null ? String(Math.round(wifiPage.link.linkRate)) : "—"
                     unit: "Mbps"
                 }
@@ -212,7 +228,7 @@ Item {
                     height: Tokens.space4
                     Text {
                         anchors.left: parent.left
-                        text: "SIGNAL / 60 SEC"
+                        text: "Signal / 60 sec"
                         color: wifiPage.host.faintTextColor
                         font.family: wifiPage.host.textFamily
                         font.pixelSize: Tokens.textCaption
@@ -220,8 +236,8 @@ Item {
                     Text {
                         anchors.right: parent.right
                         text: wifiPage.connected && wifiPage.link.signalDbm !== null ? wifiPage.link.signalDbm + " dBm" : "—"
-                        color: wifiPage.host.faintTextColor
-                        font.family: wifiPage.host.monoFamily
+                        color: wifiPage.signalQualityColor(wifiPage.connected ? wifiPage.link.signalDbm : null)
+                        font.family: wifiPage.host.textFamily
                         font.pixelSize: Tokens.textCaption
                         font.features: { "tnum": 1 }
                     }
@@ -231,13 +247,11 @@ Item {
                     width: parent.width
                     height: Tokens.wifiSignalGraphHeight
                     property var samples: wifiPage.connected ? ConnectivityService.wifiSignalHistory : []
-                    property color lineColor: wifiPage.host.accentColor
+                    property color lineColor: wifiPage.host.secondaryAccentColor
                     property color gridColor: wifiPage.host.softBorderColor
-                    property color areaColor: wifiPage.host.panelActiveFillColor
                     onSamplesChanged: requestPaint()
                     onLineColorChanged: requestPaint()
                     onGridColorChanged: requestPaint()
-                    onAreaColorChanged: requestPaint()
                     onWidthChanged: requestPaint()
                     onHeightChanged: requestPaint()
                     onPaint: {
@@ -263,7 +277,12 @@ Item {
                             ctx.beginPath(); ctx.moveTo(points[start].x, height);
                             for (let i = start; i <= end; ++i) ctx.lineTo(points[i].x, points[i].y);
                             ctx.lineTo(points[end].x, height); ctx.closePath();
-                            ctx.fillStyle = areaColor; ctx.fill();
+                            // Vertical fade of the line colour: 0.28 alpha at the top (area fill), 0 at the baseline.
+                            const fill = ctx.createLinearGradient(0, 0, 0, height);
+                            const rgb = Math.round(lineColor.r * 255) + "," + Math.round(lineColor.g * 255) + "," + Math.round(lineColor.b * 255);
+                            fill.addColorStop(0, "rgba(" + rgb + ",0.28)");
+                            fill.addColorStop(1, "rgba(" + rgb + ",0)");
+                            ctx.fillStyle = fill; ctx.fill();
                             ctx.beginPath(); ctx.moveTo(points[start].x, points[start].y);
                             for (let i = start + 1; i <= end; ++i) ctx.lineTo(points[i].x, points[i].y);
                             ctx.strokeStyle = lineColor; ctx.stroke();
@@ -297,9 +316,9 @@ Item {
             anchors.bottom: parent.bottom
             anchors.margins: Tokens.padCard
             spacing: Tokens.space2
-            InfoRow { width: parent.width; label: "IP ADDRESS"; value: wifiPage.connected ? wifiPage.link.ipv4 || "—" : "—" }
-            InfoRow { width: parent.width; label: "SECURITY"; value: wifiPage.connected ? wifiPage.link.security || "—" : "—"; monospace: false }
-            InfoRow { width: parent.width; label: "INTERFACE"; value: wifiPage.link.iface || "—" }
+            InfoRow { width: parent.width; label: "IP address"; value: wifiPage.connected ? wifiPage.link.ipv4 || "—" : "—" }
+            InfoRow { width: parent.width; label: "Security"; value: wifiPage.connected ? wifiPage.link.security || "—" : "—" }
+            InfoRow { width: parent.width; label: "Interface"; value: wifiPage.link.iface || "—" }
         }
     }
 
@@ -322,12 +341,164 @@ Item {
             countText: String(wifiPage.radioOn ? ConnectivityService.wifiNetworkModel.count : 0).padStart(2, "0")
         }
 
-        Item {
+        Rectangle {
+            id: statusBanner
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: networksLabel.bottom
+            anchors.leftMargin: Tokens.padCard
+            anchors.rightMargin: Tokens.padCard
+            anchors.topMargin: Tokens.padCard
+            // Content height plus the border on both sides.
+            height: !visible ? 0 : (ConnectivityService.apActive
+                ? Tokens.space4 + Tokens.space1 + Tokens.tileSmall : Tokens.space4 * 2) + Tokens.borderThin * 2
+            visible: ConnectivityService.apBusy
+                || (ConnectivityService.apActive && ConnectivityService.apStatusReady)
+                || (!ConnectivityService.apActive && !ConnectivityService.apCapable && ConnectivityService.apStatusReady
+                    && wifiPage.radioOn && ConnectivityService.apMessage.length > 0)
+            radius: Tokens.radiusTile
+            color: wifiPage.host.panelMutedCardColor
+            border.width: Tokens.borderThin
+            border.color: wifiPage.host.softBorderColor
+
+            // Warning for a channel mismatch, info for every other state.
+            SvgIcon {
+                id: bannerIcon
+                readonly property bool firstRowOnly: ConnectivityService.apBusy || ConnectivityService.apActive
+                anchors.verticalCenter: undefined
+                anchors.left: parent.left
+                anchors.leftMargin: Tokens.space2
+                y: bannerColumn.y + ((firstRowOnly ? Tokens.space4 : bannerColumn.height) - height) / 2
+                iconName: ConnectivityService.apMismatch && ConnectivityService.apActive ? "circle-alert" : "info"
+                iconSize: Tokens.iconSmall
+                iconColor: iconName === "circle-alert" ? wifiPage.host.warningColor : wifiPage.host.mutedTextColor
+            }
+
+            Column {
+                id: bannerColumn
+                anchors.left: bannerIcon.right
+                anchors.leftMargin: Tokens.space2
+                anchors.right: parent.right
+                anchors.rightMargin: Tokens.space2
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Tokens.space1
+
+                Item {
+                    width: parent.width
+                    height: Tokens.space4
+                    visible: ConnectivityService.apBusy || ConnectivityService.apActive
+
+                    Rectangle {
+                        id: apModeDot
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Tokens.space1
+                        height: width
+                        radius: width / 2
+                        color: wifiPage.host.accentColor
+                        visible: ConnectivityService.apActive && !ConnectivityService.apBusy && !ConnectivityService.apMismatch
+                    }
+
+                    Text {
+                        id: apLineText
+                        anchors.left: parent.left
+                        anchors.leftMargin: apModeDot.visible ? Tokens.space2 : 0
+                        anchors.right: apClientText.visible ? apClientText.left : parent.right
+                        anchors.rightMargin: apClientText.visible ? Tokens.space2 : 0
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: ConnectivityService.apBusy ? "Waiting for authorization…"
+                            : ConnectivityService.apMismatch ? "AP Mode channel changed — turn it off"
+                            : "AP Mode on · " + ConnectivityService.apSsid
+                        color: ConnectivityService.apBusy ? wifiPage.host.mutedTextColor
+                            : ConnectivityService.apMismatch ? (wifiPage.host.warningColor || wifiPage.host.accentColor)
+                            : wifiPage.host.textColor
+                        font.family: wifiPage.host.textFamily
+                        font.pixelSize: Tokens.textCaption
+                        elide: Text.ElideRight
+                        textFormat: Text.PlainText
+                    }
+
+                    Text {
+                        id: apClientText
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: ConnectivityService.apActive && !ConnectivityService.apBusy && !ConnectivityService.apMismatch
+                        text: ConnectivityService.apClients + (ConnectivityService.apClients === 1 ? " client" : " clients")
+                        color: wifiPage.host.mutedTextColor
+                        font.family: wifiPage.host.textFamily
+                        font.pixelSize: Tokens.textCaption
+                        font.features: { "tnum": 1 }
+                    }
+                }
+
+                Text {
+                    width: parent.width
+                    height: Tokens.space4 * 2
+                    visible: !ConnectivityService.apActive && !ConnectivityService.apBusy
+                    text: ConnectivityService.apMessage
+                    color: wifiPage.host.mutedTextColor
+                    font.family: wifiPage.host.textFamily
+                    font.pixelSize: Tokens.textCaption
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                    verticalAlignment: Text.AlignVCenter
+                }
+
+                Item {
+                    width: parent.width
+                    height: Tokens.tileSmall
+                    visible: ConnectivityService.apActive
+
+                    Text {
+                        id: passwordLabel
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Password"
+                        color: wifiPage.host.faintTextColor
+                        font.family: wifiPage.host.textFamily
+                        font.pixelSize: Tokens.textCaption
+                    }
+
+                    Text {
+                        anchors.left: passwordLabel.right
+                        anchors.leftMargin: Tokens.space2
+                        anchors.right: passphraseButton.left
+                        anchors.rightMargin: Tokens.space2
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: ConnectivityService.apPassphraseVisible ? ConnectivityService.apPassphrase : "••••••••••••"
+                        color: wifiPage.host.faintTextColor
+                        font.family: wifiPage.host.textFamily
+                        font.pixelSize: Tokens.textCaption
+                        font.features: { "tnum": 1 }
+                        elide: Text.ElideRight
+                        textFormat: Text.PlainText
+                    }
+
+                    // No copy action: clipboard history would retain the AP password.
+                    ControlCenterSmallButton {
+                        id: passphraseButton
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        host: wifiPage.host
+                        label: ConnectivityService.apPassphraseVisible ? "Hide" : "Show"
+                        onClicked: ConnectivityService.apPassphraseVisible
+                            ? ConnectivityService.hideApPassphrase() : ConnectivityService.revealApPassphrase()
+                    }
+                }
+            }
+        }
+
+        Item {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: statusBanner.visible ? statusBanner.bottom : networksLabel.bottom
+            anchors.topMargin: statusBanner.visible ? Tokens.space2 : Tokens.padCard
             anchors.bottom: parent.bottom
-            anchors.margins: Tokens.padCard
+            anchors.leftMargin: Tokens.padCard
+            anchors.rightMargin: Tokens.padCard
+            anchors.bottomMargin: Tokens.padCard
             clip: true
 
             Flickable {
@@ -336,6 +507,9 @@ Item {
                 contentHeight: networkList.height
                 boundsBehavior: Flickable.StopAtBounds
                 clip: true
+                // Alpha mask instead of a painted overlay: the card behind is translucent.
+                layer.enabled: true
+                layer.effect: OpacityMask { maskSource: fadeMask }
                 Column {
                     id: networkList
                     width: parent.width
@@ -346,6 +520,8 @@ Item {
                         model: ConnectivityService.wifiNetworkModel
                         NetworkRow { width: networkList.width }
                     }
+                    // Keeps the last card's border off the viewport edge at the end of the scroll.
+                    Item { width: networkList.width; height: Tokens.space2 }
                 }
             }
 
@@ -362,16 +538,17 @@ Item {
             }
 
             Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                height: Tokens.barHeight
-                visible: networkFlickable.contentHeight > networkFlickable.height + Tokens.borderThin
-                    && networkFlickable.contentY < networkFlickable.contentHeight - networkFlickable.height - Tokens.borderThin
+                id: fadeMask
+                anchors.fill: networkFlickable
+                visible: false
+                readonly property real fadeStop: Math.min(0.5, Tokens.space4 / Math.max(1, height))
+                readonly property bool fadeTop: networkFlickable.contentY > Tokens.borderThin
+                readonly property bool fadeBottom: networkFlickable.contentY < networkFlickable.contentHeight - networkFlickable.height - Tokens.borderThin
                 gradient: Gradient {
-                    GradientStop { position: 0; color: Qt.alpha(wifiPage.host.panelBackgroundColor, 0) }
-                    GradientStop { position: 0.5; color: Qt.alpha(wifiPage.host.panelBackgroundColor, wifiPage.host.panelBackgroundColor.a / 2) }
-                    GradientStop { position: 1; color: wifiPage.host.panelBackgroundColor }
+                    GradientStop { position: 0; color: fadeMask.fadeTop ? "transparent" : "black" }
+                    GradientStop { position: fadeMask.fadeStop; color: "black" }
+                    GradientStop { position: 1 - fadeMask.fadeStop; color: "black" }
+                    GradientStop { position: 1; color: fadeMask.fadeBottom ? "transparent" : "black" }
                 }
             }
         }
@@ -392,7 +569,7 @@ Item {
                 id: metricValue
                 text: metric.value
                 color: metric.valueColor
-                font.family: wifiPage.host.monoFamily
+                font.family: wifiPage.host.textFamily
                 font.pixelSize: Tokens.textTitle
                 font.weight: Tokens.weightTitle
                 font.features: { "tnum": 1 }
@@ -401,7 +578,7 @@ Item {
                 anchors.baseline: metricValue.baseline
                 text: metric.unit
                 color: metric.valueColor
-                font.family: wifiPage.host.monoFamily
+                font.family: wifiPage.host.textFamily
                 font.pixelSize: Tokens.textCaption
             }
         }
@@ -411,7 +588,6 @@ Item {
         id: info
         property string label
         property string value
-        property bool monospace: true
         height: Tokens.space4
         Text {
             id: infoLabel
@@ -428,7 +604,7 @@ Item {
             text: info.value
             horizontalAlignment: Text.AlignRight
             color: wifiPage.host.textColor
-            font.family: info.monospace ? wifiPage.host.monoFamily : wifiPage.host.textFamily
+            font.family: wifiPage.host.textFamily
             font.pixelSize: Tokens.textCaption
             font.features: { "tnum": 1 }
             elide: Text.ElideRight
@@ -445,9 +621,12 @@ Item {
         required property string security
         required property string band
         required property string frequency
-        readonly property bool pending: ConnectivityService.wifiBusy && ConnectivityService.wifiPendingSsid === ssid
-        readonly property bool prompt: ConnectivityService.wifiPasswordSsid === ssid
+        readonly property bool pending: ConnectivityService.wifiBusy && ConnectivityService.wifiPendingSsid === ssid && ConnectivityService.wifiPendingBand === band
+        readonly property bool prompt: ConnectivityService.wifiPasswordSsid === ssid && ConnectivityService.wifiPasswordBand === band
         readonly property string status: pending ? (ConnectivityService.wifiPendingAction === "forget" ? "Forgetting…" : ConnectivityService.wifiPendingAction === "disconnect" ? "Disconnecting…" : "Connecting…") : prompt ? (ConnectivityService.wifiPasswordEnterprise ? "Sign-in required" : "Password required") : active ? "Connected" : saved ? "Saved network" : secured ? "Secured" : "Open network"
+
+        readonly property bool showPill: active && !pending && !prompt
+        readonly property bool rowHovered: rowHover.hovered
 
         function focusPassword() {
             if (ConnectivityService.wifiPasswordEnterprise && wifiPage.usernameDraft.length === 0)
@@ -468,7 +647,7 @@ Item {
             if (prompt)
                 focusPassword();
             else
-                ConnectivityService.connectWifi({ ssid: ssid, active: active, saved: saved, secured: secured, security: security });
+                ConnectivityService.connectWifi({ ssid: ssid, band: band, active: active, saved: saved, secured: secured, security: security });
         }
 
         height: Tokens.rowHeight + (prompt ? passwordForm.height + Tokens.padCard : 0)
@@ -492,6 +671,8 @@ Item {
             }
         }
 
+        HoverHandler { id: rowHover }
+
         MouseArea {
             anchors.left: parent.left
             anchors.right: rowActions.left
@@ -505,9 +686,9 @@ Item {
             anchors.leftMargin: Tokens.padCard
             anchors.verticalCenter: undefined
             y: (Tokens.rowHeight - height) / 2
-            iconName: "wifi"
+            iconName: wifiPage.signalIcon(networkRow.signal)
             iconSize: Tokens.iconSmall
-            iconColor: wifiPage.host.accentColor
+            iconColor: networkRow.active ? wifiPage.host.accentColor : wifiPage.host.mutedTextColor
         }
         Column {
             anchors.left: networkGlyph.right
@@ -516,18 +697,43 @@ Item {
             anchors.rightMargin: Tokens.space2
             y: (Tokens.rowHeight - height) / 2
             spacing: Tokens.space0
-            Text {
+            Item {
                 width: parent.width
-                text: networkRow.ssid
-                color: wifiPage.host.textColor
-                font.family: wifiPage.host.textFamily
-                font.pixelSize: Tokens.textSmall
-                font.weight: Tokens.weightTitle
-                elide: Text.ElideRight
+                height: ssidText.implicitHeight
+                Text {
+                    id: ssidText
+                    width: Math.min(implicitWidth, parent.width - (connectedPill.visible ? connectedPill.width + Tokens.space2 : 0))
+                    text: networkRow.ssid
+                    color: wifiPage.host.textColor
+                    font.family: wifiPage.host.textFamily
+                    font.pixelSize: Tokens.textSmall
+                    font.weight: Tokens.weightTitle
+                    elide: Text.ElideRight
+                }
+                Rectangle {
+                    id: connectedPill
+                    anchors.left: ssidText.right
+                    anchors.leftMargin: Tokens.space2
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: networkRow.showPill
+                    width: pillText.implicitWidth + Tokens.space2 * 2
+                    height: pillText.implicitHeight + Tokens.space0 * 2
+                    radius: Tokens.radiusChip
+                    color: Qt.alpha(wifiPage.host.accentColor, 0.16)
+                    Text {
+                        id: pillText
+                        anchors.centerIn: parent
+                        text: "Connected"
+                        color: wifiPage.host.accentColor
+                        font.family: wifiPage.host.textFamily
+                        font.pixelSize: Tokens.textCaption
+                    }
+                }
             }
             Text {
                 width: parent.width
-                text: networkRow.status + (networkRow.band ? " · " + networkRow.band : "")
+                // The connected state is the pill; the status line keeps only the band.
+                text: [networkRow.showPill ? "" : networkRow.status, networkRow.band ? networkRow.band + " GHz" : ""].filter(Boolean).join(" · ")
                 color: networkRow.pending || networkRow.prompt ? wifiPage.host.accentColor : wifiPage.host.mutedTextColor
                 font.family: wifiPage.host.textFamily
                 font.pixelSize: Tokens.textCaption
@@ -541,22 +747,33 @@ Item {
             anchors.rightMargin: Tokens.padCard
             y: (Tokens.rowHeight - height) / 2
             spacing: Tokens.space2
-            Text {
+            Row {
                 anchors.verticalCenter: parent.verticalCenter
-                text: networkRow.signal.length > 0 ? networkRow.signal + "%" : "—"
-                color: wifiPage.host.mutedTextColor
-                font.family: wifiPage.host.monoFamily
-                font.pixelSize: Tokens.textCaption
-                font.features: { "tnum": 1 }
-            }
-            SvgIcon {
-                visible: networkRow.secured
-                iconName: "lock"
-                iconSize: Tokens.iconSmall
-                iconColor: wifiPage.host.faintTextColor
+                spacing: Tokens.space1
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: networkRow.signal.length > 0 ? networkRow.signal + "%" : "—"
+                    color: wifiPage.host.faintTextColor
+                    font.family: wifiPage.host.textFamily
+                    font.pixelSize: Tokens.textCaption
+                    font.features: { "tnum": 1 }
+                }
+                SvgIcon {
+                    visible: networkRow.secured
+                    iconName: "lock"
+                    iconSize: Tokens.iconSmall
+                    iconColor: wifiPage.host.faintTextColor
+                }
             }
             ControlCenterIconButton {
+                id: forgetButton
                 host: wifiPage.host
+                // Faint resting fill only while the row is hovered or focused; hover/press wash on top.
+                backgroundColor: networkRow.rowHovered || networkRow.activeFocus || activeFocus
+                    ? Qt.rgba(wifiPage.host.offFillColor.r, wifiPage.host.offFillColor.g, wifiPage.host.offFillColor.b, wifiPage.host.offFillColor.a * 0.5)
+                    : "transparent"
+                hoverColor: wifiPage.host.panelMutedCardColor
+                pressedColor: wifiPage.host.cardWash(wifiPage.host.panelMutedCardColor, 0.10)
                 visible: networkRow.saved
                 buttonSize: Tokens.controlSmall
                 iconSize: Tokens.iconSmall

@@ -25,6 +25,12 @@ Item {
     readonly property var visibleCategories: filteredCategories()
     readonly property bool busy: keybindingProcess.running
 
+    function readableOn(fill) {
+        const lin = c => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+        const y = 0.2126 * lin(fill.r) + 0.7152 * lin(fill.g) + 0.0722 * lin(fill.b);
+        return y > 0.30 ? "#182018" : "#F4FAEE";
+    }
+
     implicitHeight: content.implicitHeight
 
     function compactShortcut(value) {
@@ -265,12 +271,12 @@ Item {
         id: content
         width: parent.width
         spacing: Tokens.space3
-        visible: settings.selectedSettingsTab === 3
 
         SectionLabel {
-            text: "Keyboard"
+            text: "Shortcuts"
             textColor: settings.textColor
             textFamily: settings.textFamily
+            topPadding: Tokens.space5 - Tokens.space3
         }
 
         SettingsCard {
@@ -282,8 +288,8 @@ Item {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                anchors.leftMargin: 18
-                anchors.rightMargin: 18
+                anchors.leftMargin: Tokens.settingsRowInset
+                anchors.rightMargin: Tokens.settingsRowInset
                 spacing: Tokens.space3
 
                 Row {
@@ -309,7 +315,7 @@ Item {
                         Text {
                             width: parent.width
                             text: page.validationError.length > 0 ? page.validationError : page.statusText
-                            color: page.statusOk && page.validationError.length === 0 ? settings.mutedTextColor : "#F2B8B5"
+                            color: page.statusOk && page.validationError.length === 0 ? settings.mutedTextColor : settings.warningColor
                             font.family: settings.textFamily
                             font.weight: Tokens.weightBody
                             font.pixelSize: Tokens.textSmall
@@ -324,7 +330,7 @@ Item {
                         label: page.resetArmed ? "Confirm" : "Reset"
                         interactive: !page.busy
                         selected: page.resetArmed
-                        selectedColor: "#45E7A8A8"
+                        selectedColor: Qt.rgba(settings.warningColor.r, settings.warningColor.g, settings.warningColor.b, 0.27)
                         backgroundColor: settings.mutedCardColor
                         selectedTextColor: settings.textColor
                         mutedTextColor: settings.mutedTextColor
@@ -362,7 +368,7 @@ Item {
                     placeholderTextColor: settings.mutedTextColor
                     color: settings.textColor
                     selectionColor: settings.accentColor
-                    selectedTextColor: "#182018"
+                    selectedTextColor: page.readableOn(settings.accentColor)
                     font.family: settings.textFamily
                     font.pixelSize: Tokens.textBody
                     verticalAlignment: TextInput.AlignVCenter
@@ -402,13 +408,13 @@ Item {
                     SettingsCard {
                         required property var modelData
                         width: categoryGroup.width
-                        height: 54
+                        height: Tokens.settingsRowHeight
                         fillColor: settings.cardColor
 
                         Row {
                             anchors.fill: parent
-                            anchors.leftMargin: 18
-                            anchors.rightMargin: 18
+                            anchors.leftMargin: Tokens.settingsRowInset
+                            anchors.rightMargin: Tokens.settingsRowInset
                             spacing: Tokens.space3
 
                             Column {
@@ -451,7 +457,7 @@ Item {
                                 text: modelData.shortcut
                                 color: settings.textColor
                                 selectionColor: settings.accentColor
-                                selectedTextColor: "#182018"
+                                selectedTextColor: page.readableOn(settings.accentColor)
                                 horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: TextInput.AlignVCenter
                                 selectByMouse: true
@@ -468,6 +474,7 @@ Item {
                                         return;
                                     event.accepted = true;
                                     if (event.key === Qt.Key_Escape) {
+                                        event.accepted = true;
                                         recording = false;
                                         text = modelData.shortcut;
                                         return;

@@ -17,18 +17,155 @@ Item {
     readonly property real deadline: pomodoro ? TimerService.pomodoroDeadline : TimerService.timerDeadline
     readonly property real activeProgress: Math.max(0, Math.min(1, elapsedSeconds / durationSeconds))
     readonly property bool breakPhase: pomodoro && TimerService.pomodoroPhase !== "focus"
+    readonly property bool resting: countdownState === "idle" || countdownState === "finished"
+    // The phase's own accent; idle and finished fall back to faint in activeTimerColor.
+    readonly property color phaseColor: breakPhase ? host.tertiaryAccentColor : host.secondaryAccentColor
     readonly property color activeTimerColor: countdownState === "paused" ? host.mutedTextColor
-        : breakPhase ? host.secondaryAccentColor : host.accentColor
+        : resting ? host.faintTextColor : phaseColor
     // A completed cycle stays visible through its long break, then wraps.
     readonly property int completedSessions: TimerService.pomodoroPhase === "longBreak"
         ? TimerService.pomodoroCycleSessions : TimerService.pomodoroCompletedSessions % TimerService.pomodoroCycleSessions
     readonly property int currentSession: Math.min(completedSessions + 1, TimerService.pomodoroCycleSessions)
-    readonly property int cycleDurationSeconds: TimerService.pomodoroCycleSessions * TimerService.pomodoroFocusSeconds
-        + (TimerService.pomodoroCycleSessions - 1) * TimerService.pomodoroShortBreakSeconds + TimerService.pomodoroLongBreakSeconds
+    // Fixed slot heights so the Today card is the only one that absorbs the remainder.
+    readonly property int presetsCardHeight: Tokens.padCard * 2 + Tokens.space4 + Tokens.space2 + Tokens.tileSmall
+    readonly property int cycleRowCount: pomodoro ? 3 : 2
+    readonly property int flowCardHeight: Tokens.padCard * 2 + Tokens.space4 + Tokens.space2
+        + cycleRowCount * Tokens.space4 + (cycleRowCount - 1) * Tokens.space1
 
     onVisibleChanged: {
         if (visible && TimerService.active)
             selectedMode = TimerService.activeMode;
+    }
+
+    // Quick-set chip: label stays textColor even while a countdown runs, which
+    // SmallButton cannot do (it dims disabled buttons and fixes the label colour).
+    component PresetButton: Rectangle {
+        id: preset
+
+        property string label
+        property bool selected: false
+        signal clicked()
+        readonly property bool hovered: presetMouse.containsMouse
+
+        implicitHeight: Tokens.tileSmall
+        radius: Tokens.radiusChip
+        // 0.18 fill / 0.6 hover border: accent glow tuned against the near-white primary accent.
+        color: presetMouse.pressed ? timerPage.host.panelBackgroundAltColor
+            : selected ? Qt.alpha(timerPage.host.secondaryAccentColor, 0.18)
+            : hovered ? timerPage.host.panelMutedCardColor : "transparent"
+        border.width: activeFocus ? Tokens.borderThick : Tokens.borderThin
+        border.color: selected || activeFocus ? timerPage.host.secondaryAccentColor
+            : hovered ? Qt.alpha(timerPage.host.secondaryAccentColor, 0.6) : timerPage.host.softBorderColor
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Button
+        Accessible.name: label
+        Accessible.onPressAction: clicked()
+
+        Keys.onPressed: event => {
+            if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                clicked();
+                event.accepted = true;
+            }
+        }
+
+        Text {
+            anchors.centerIn: parent
+            text: preset.label
+            color: preset.selected ? timerPage.host.secondaryAccentColor : timerPage.host.textColor
+            font.family: timerPage.host.textFamily
+            font.pixelSize: Tokens.textCaption
+            font.weight: preset.selected ? Tokens.weightTitle : Tokens.weightBody
+            font.features: { "tnum": 1 }
+        }
+
+        MouseArea {
+            id: presetMouse
+
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: {
+                preset.forceActiveFocus(Qt.MouseFocusReason);
+                preset.clicked();
+            }
+        }
+    }
+
+    // Faint caption over a value, as in the Overview readouts.
+    component TodayStat: Column {
+        property string caption
+        property string value
+
+        spacing: Tokens.space0
+
+        Text {
+            text: parent.caption
+            color: timerPage.host.faintTextColor
+            font.family: timerPage.host.textFamily
+            font.pixelSize: Tokens.textCaption
+        }
+
+        Text {
+            text: parent.value
+            color: timerPage.host.textColor
+            font.family: timerPage.host.textFamily
+            font.pixelSize: Tokens.textBodyLarge
+            font.weight: Tokens.weightTitle
+            font.features: { "tnum": 1 }
+        }
+    }
+
+    component ValueRow: Item {
+        property string label
+        property string value
+        property color labelColor: timerPage.host.mutedTextColor
+        property color valueColor: timerPage.host.textColor
+
+        height: Tokens.space4
+
+        Text {
+            anchors.left: parent.left
+            anchors.right: rowValue.left
+            anchors.rightMargin: Tokens.space2
+            text: parent.label
+            color: parent.labelColor
+            font.family: timerPage.host.textFamily
+            font.pixelSize: Tokens.textCaption
+            elide: Text.ElideRight
+        }
+
+        Text {
+            id: rowValue
+
+            anchors.right: parent.right
+            text: parent.value
+            color: parent.valueColor
+            font.family: timerPage.host.textFamily
+            font.pixelSize: Tokens.textCaption
+            font.features: { "tnum": 1 }
+        }
+    }
+
+    component StatReadout: Row {
+        property string caption
+        property string value
+
+        spacing: Tokens.space1
+
+        Text {
+            text: parent.caption
+            color: timerPage.host.faintTextColor
+            font.family: timerPage.host.textFamily
+            font.pixelSize: Tokens.textCaption
+        }
+
+        Text {
+            text: parent.value
+            color: timerPage.host.mutedTextColor
+            font.family: timerPage.host.textFamily
+            font.pixelSize: Tokens.textCaption
+            font.features: { "tnum": 1 }
+        }
     }
 
     ControlCenterPageHeader {
@@ -93,7 +230,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         host: timerPage.host
                         label: timerPage.pomodoro
-                            ? "SESSION " + String(timerPage.currentSession).padStart(TimerService.timerTimeDigits, "0")
+                            ? "Session " + String(timerPage.currentSession).padStart(TimerService.timerTimeDigits, "0")
                                 + " / " + String(TimerService.pomodoroCycleSessions).padStart(TimerService.timerTimeDigits, "0")
                             : "Timer"
                     }
@@ -193,12 +330,11 @@ Item {
 
                         Text {
                             width: parent.width
-                            text: timerPage.pomodoro ? TimerService.phaseName(TimerService.pomodoroPhase) : "COUNTDOWN"
-                            color: timerPage.activeTimerColor
+                            text: timerPage.pomodoro ? TimerService.phaseName(TimerService.pomodoroPhase) : "Countdown"
+                            color: timerPage.resting ? timerPage.phaseColor : timerPage.activeTimerColor
                             font.family: timerPage.host.textFamily
                             font.pixelSize: Tokens.textCaption
                             font.weight: Tokens.weightTitle
-                            font.letterSpacing: Tokens.sectionLetterSpacing
                             horizontalAlignment: Text.AlignHCenter
                         }
 
@@ -206,7 +342,7 @@ Item {
                             width: parent.width
                             text: TimerService.formatTime(timerPage.remainingSeconds)
                             color: timerPage.host.textColor
-                            font.family: timerPage.host.monoFamily
+                            font.family: timerPage.host.textFamily
                             font.pixelSize: Tokens.textDisplay
                             font.weight: Tokens.weightTitle
                             font.features: { "tnum": 1 }
@@ -240,10 +376,9 @@ Item {
                     ControlCenterSmallButton {
                         anchors.verticalCenter: parent.verticalCenter
                         host: timerPage.host
-                        width: Tokens.tileSmall
-                        label: "−"
+                        width: Tokens.space6 * 2
+                        label: "−1m"
                         accessibleName: "Subtract one minute"
-                        outlined: false
                         onClicked: timerPage.pomodoro ? TimerService.adjustPomodoroDuration(-1) : TimerService.adjustTimerDuration(-1)
                     }
 
@@ -279,10 +414,9 @@ Item {
                     ControlCenterSmallButton {
                         anchors.verticalCenter: parent.verticalCenter
                         host: timerPage.host
-                        width: Tokens.tileSmall
-                        label: "+"
+                        width: Tokens.space6 * 2
+                        label: "+1m"
                         accessibleName: "Add one minute"
-                        outlined: false
                         onClicked: timerPage.pomodoro ? TimerService.adjustPomodoroDuration(1) : TimerService.adjustTimerDuration(1)
                     }
                 }
@@ -296,13 +430,13 @@ Item {
 
                     StatReadout {
                         anchors.left: parent.left
-                        caption: "ELAPSED"
+                        caption: "Elapsed"
                         value: TimerService.formatTime(timerPage.elapsedSeconds)
                     }
 
                     StatReadout {
                         anchors.right: parent.right
-                        caption: "ENDS AT"
+                        caption: "Ends at"
                         value: timerPage.countdownState === "running" && timerPage.deadline > 0
                             ? Qt.formatTime(new Date(timerPage.deadline), "HH:mm") : "—"
                     }
@@ -321,7 +455,7 @@ Item {
 
             ControlCenterCard {
                 width: parent.width
-                height: Tokens.timerPresetsHeight
+                height: timerPage.presetsCardHeight
                 host: timerPage.host
 
                 Column {
@@ -335,27 +469,27 @@ Item {
                         label: "Quick set"
                     }
 
-                    Grid {
+                    Row {
                         id: presets
 
                         width: parent.width
-                        columns: 2
                         spacing: Tokens.space2
 
                         Repeater {
                             model: [5, 15, 25, 45]
 
-                            ControlCenterSmallButton {
+                            PresetButton {
                                 required property int modelData
 
-                                width: (presets.width - presets.spacing) / presets.columns
-                                host: timerPage.host
-                                label: modelData + " min"
-                                monospace: true
+                                width: (presets.width - presets.spacing * 3) / 4
+                                label: modelData + "m"
                                 selected: !timerPage.pomodoro && TimerService.timerDurationSeconds === modelData * TimerService.secondsPerMinute
-                                enabled: TimerService.timerState !== "running"
                                 onClicked: {
-                                    TimerService.setTimerPreset(modelData);
+                                    // A running countdown restarts with the new length.
+                                    if (TimerService.timerState === "running")
+                                        TimerService.restartWithPreset(modelData);
+                                    else
+                                        TimerService.setTimerPreset(modelData);
                                     timerPage.selectedMode = "timer";
                                 }
                             }
@@ -366,71 +500,7 @@ Item {
 
             ControlCenterCard {
                 width: parent.width
-                height: Tokens.timerCycleHeight
-                host: timerPage.host
-
-                Column {
-                    anchors.fill: parent
-                    anchors.margins: Tokens.padCard
-                    spacing: Tokens.space2
-
-                    Item {
-                        width: parent.width
-                        height: Tokens.space4
-
-                        ControlCenterSectionLabel {
-                            anchors.left: parent.left
-                            anchors.right: cycleIcon.left
-                            anchors.rightMargin: Tokens.space2
-                            host: timerPage.host
-                            label: timerPage.pomodoro ? "Flow cycle" : "Timing"
-                        }
-
-                        SvgIcon {
-                            id: cycleIcon
-
-                            anchors.right: parent.right
-                            iconName: "timer"
-                            iconSize: Tokens.iconSmall
-                            iconColor: timerPage.host.faintTextColor
-                        }
-                    }
-
-                    Column {
-                        width: parent.width
-                        spacing: Tokens.space1
-
-                        ValueRow {
-                            width: parent.width
-                            label: timerPage.pomodoro ? "Focus" : "Duration"
-                            value: timerPage.pomodoro ? TimerService.pomodoroFocusSeconds / TimerService.secondsPerMinute + " min"
-                                : TimerService.formatDuration(timerPage.durationSeconds).toLowerCase()
-                            labelColor: timerPage.pomodoro ? timerPage.host.accentColor : timerPage.host.mutedTextColor
-                        }
-
-                        ValueRow {
-                            width: parent.width
-                            label: timerPage.pomodoro ? "Short break" : "Elapsed"
-                            value: timerPage.pomodoro ? String(TimerService.pomodoroShortBreakSeconds / TimerService.secondsPerMinute).padStart(TimerService.timerTimeDigits, "0") + " min"
-                                : TimerService.formatTime(timerPage.elapsedSeconds)
-                            labelColor: timerPage.pomodoro ? timerPage.host.secondaryAccentColor : timerPage.host.mutedTextColor
-                        }
-
-                        ValueRow {
-                            width: parent.width
-                            label: timerPage.pomodoro ? "Long break / every " + TimerService.pomodoroCycleSessions : "Remaining"
-                            value: timerPage.pomodoro ? TimerService.pomodoroLongBreakSeconds / TimerService.secondsPerMinute + " min"
-                                : TimerService.formatTime(timerPage.remainingSeconds)
-                            labelColor: timerPage.pomodoro ? timerPage.host.secondaryAccentColor : timerPage.host.mutedTextColor
-                        }
-                    }
-                }
-            }
-
-            ControlCenterCard {
-                width: parent.width
-                // The final slot absorbs header rounding to share the main card's baseline.
-                height: timerSideColumn.height - Tokens.timerPresetsHeight - Tokens.timerCycleHeight - timerSideColumn.spacing * 2
+                height: timerPage.flowCardHeight
                 host: timerPage.host
 
                 Item {
@@ -438,10 +508,10 @@ Item {
                     anchors.margins: Tokens.padCard
 
                     Item {
-                        id: sessionsHeader
+                        id: flowHeader
 
                         width: parent.width
-                        height: Tokens.space5
+                        height: Tokens.space4
 
                         ControlCenterSectionLabel {
                             anchors.left: parent.left
@@ -449,14 +519,18 @@ Item {
                             anchors.rightMargin: Tokens.space2
                             anchors.verticalCenter: parent.verticalCenter
                             host: timerPage.host
-                            label: timerPage.pomodoro ? "Sessions" : "Progress"
-                            countText: timerPage.pomodoro ? "" : Math.round(timerPage.activeProgress * 100) + "%"
+                            label: timerPage.pomodoro ? "Flow cycle" : "Timing"
+                            countText: timerPage.pomodoro
+                                ? String(timerPage.completedSessions).padStart(TimerService.timerTimeDigits, "0")
+                                    + " / " + String(TimerService.pomodoroCycleSessions).padStart(TimerService.timerTimeDigits, "0")
+                                : ""
                         }
 
                         Row {
                             id: sessionPills
 
                             anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
                             spacing: Tokens.space2
                             visible: timerPage.pomodoro
 
@@ -468,18 +542,18 @@ Item {
                                     readonly property bool done: index < timerPage.completedSessions
                                     readonly property bool current: !done && index + 1 === timerPage.currentSession
 
-                                    width: Tokens.space5
+                                    width: Tokens.space4
                                     height: width
                                     radius: Tokens.radiusChip
                                     color: done ? timerPage.host.panelActiveFillColor : "transparent"
                                     border.width: Tokens.borderThin
-                                    border.color: current ? timerPage.activeTimerColor : timerPage.host.softBorderColor
+                                    border.color: current ? timerPage.phaseColor : timerPage.host.softBorderColor
 
                                     Text {
                                         anchors.centerIn: parent
                                         text: parent.done ? "✓" : parent.index + 1
-                                        color: parent.done ? timerPage.host.accentColor : parent.current ? timerPage.activeTimerColor : timerPage.host.faintTextColor
-                                        font.family: timerPage.host.monoFamily
+                                        color: parent.done ? timerPage.host.accentColor : parent.current ? timerPage.phaseColor : timerPage.host.faintTextColor
+                                        font.family: timerPage.host.textFamily
                                         font.pixelSize: Tokens.textCaption
                                         font.features: { "tnum": 1 }
                                     }
@@ -488,130 +562,116 @@ Item {
                         }
                     }
 
+                    Column {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: flowHeader.bottom
+                        anchors.topMargin: Tokens.space2
+                        spacing: Tokens.space1
+
+                        ValueRow {
+                            width: parent.width
+                            label: timerPage.pomodoro ? "Focus" : "Duration"
+                            value: timerPage.pomodoro ? TimerService.pomodoroFocusSeconds / TimerService.secondsPerMinute + " min"
+                                : TimerService.formatDuration(timerPage.durationSeconds).toLowerCase()
+                            labelColor: timerPage.pomodoro ? timerPage.host.secondaryAccentColor : timerPage.host.mutedTextColor
+                        }
+
+                        ValueRow {
+                            width: parent.width
+                            label: timerPage.pomodoro ? "Short break" : "Remaining"
+                            value: timerPage.pomodoro ? String(TimerService.pomodoroShortBreakSeconds / TimerService.secondsPerMinute).padStart(TimerService.timerTimeDigits, "0") + " min"
+                                : TimerService.formatTime(timerPage.remainingSeconds)
+                            labelColor: timerPage.pomodoro ? timerPage.host.tertiaryAccentColor : timerPage.host.mutedTextColor
+                        }
+
+                        ValueRow {
+                            width: parent.width
+                            visible: timerPage.pomodoro
+                            label: "Long break / every " + TimerService.pomodoroCycleSessions
+                            value: TimerService.pomodoroLongBreakSeconds / TimerService.secondsPerMinute + " min"
+                            labelColor: timerPage.host.tertiaryAccentColor
+                        }
+                    }
+                }
+            }
+
+            ControlCenterCard {
+                width: parent.width
+                // Takes whatever the fixed slots leave, sharing the main card's baseline.
+                height: timerSideColumn.height - timerPage.presetsCardHeight - timerPage.flowCardHeight - timerSideColumn.spacing * 2
+                host: timerPage.host
+
+                Item {
+                    anchors.fill: parent
+                    anchors.margins: Tokens.padCard
+
+                    ControlCenterSectionLabel {
+                        id: todayLabel
+
+                        width: parent.width
+                        host: timerPage.host
+                        label: "Today"
+                    }
+
                     Row {
-                        id: cycleProgress
+                        id: alarmChoices
 
                         anchors.left: parent.left
                         anchors.right: parent.right
-                        anchors.top: sessionsHeader.bottom
-                        anchors.topMargin: Tokens.space3
-                        height: Tokens.space1
+                        anchors.bottom: parent.bottom
                         spacing: Tokens.space1
-                        visible: timerPage.pomodoro
 
                         Repeater {
-                            model: TimerService.pomodoroCycleSessions * 2
+                            model: [
+                                { id: "bell", name: "Bell" },
+                                { id: "chime", name: "Chime" },
+                                { id: "alarm", name: "Alarm" },
+                                { id: "off", name: "Off" }
+                            ]
 
-                            Rectangle {
-                                required property int index
-                                readonly property bool rest: index % 2 === 1
-                                readonly property int session: Math.floor(index / 2)
-                                readonly property int phaseSeconds: !rest ? TimerService.pomodoroFocusSeconds
-                                    : session === TimerService.pomodoroCycleSessions - 1 ? TimerService.pomodoroLongBreakSeconds : TimerService.pomodoroShortBreakSeconds
-                                readonly property bool complete: !rest ? session < timerPage.completedSessions
-                                    : session < timerPage.completedSessions - (timerPage.breakPhase ? 1 : 0)
-                                readonly property bool current: rest ? timerPage.breakPhase && session === timerPage.completedSessions - 1
-                                    : !timerPage.breakPhase && session === timerPage.completedSessions
+                            ControlCenterSmallButton {
+                                required property var modelData
 
-                                width: (cycleProgress.width - cycleProgress.spacing * (TimerService.pomodoroCycleSessions * 2 - 1)) * phaseSeconds / timerPage.cycleDurationSeconds
-                                height: parent.height
-                                radius: height / 2
-                                color: timerPage.host.softBorderColor
-
-                                Rectangle {
-                                    width: parent.width * (parent.complete ? 1 : parent.current ? timerPage.activeProgress : 0)
-                                    height: parent.height
-                                    radius: parent.radius
-                                    color: parent.rest ? timerPage.host.secondaryAccentColor : timerPage.countdownState === "paused" && parent.current ? timerPage.host.mutedTextColor : timerPage.host.accentColor
+                                width: (alarmChoices.width - alarmChoices.spacing * 3) / 4
+                                host: timerPage.host
+                                label: modelData.name
+                                accessibleName: "Alarm sound: " + modelData.name
+                                selected: Preferences.timerAlarmSound === modelData.id
+                                onClicked: {
+                                    Preferences.timerAlarmSound = modelData.id;
+                                    if (modelData.id !== "off")
+                                        SoundService.preview("timer-" + modelData.id);
                                 }
                             }
                         }
                     }
 
-                    Rectangle {
+                    Item {
                         anchors.left: parent.left
                         anchors.right: parent.right
-                        anchors.top: sessionsHeader.bottom
-                        anchors.topMargin: Tokens.space3
-                        height: Tokens.space1
-                        radius: height / 2
-                        visible: !timerPage.pomodoro
-                        color: timerPage.host.softBorderColor
+                        anchors.top: todayLabel.bottom
+                        anchors.bottom: alarmChoices.top
 
-                        Rectangle {
-                            width: parent.width * timerPage.activeProgress
-                            height: parent.height
-                            radius: parent.radius
-                            color: timerPage.activeTimerColor
+                        Row {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width
+
+                            TodayStat {
+                                width: parent.width / 2
+                                caption: "Sessions"
+                                value: String(TimerService.todaySessions)
+                            }
+
+                            TodayStat {
+                                width: parent.width / 2
+                                caption: "Focus time"
+                                value: TimerService.formatFocusTime(TimerService.todayFocusSeconds)
+                            }
                         }
-                    }
-
-                    ValueRow {
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        label: timerPage.pomodoro ? "COMPLETED" : "ELAPSED"
-                        value: timerPage.pomodoro ? String(timerPage.completedSessions).padStart(TimerService.timerTimeDigits, "0")
-                            + " / " + String(TimerService.pomodoroCycleSessions).padStart(TimerService.timerTimeDigits, "0")
-                            : TimerService.formatTime(timerPage.elapsedSeconds)
-                        labelColor: timerPage.host.faintTextColor
-                        valueColor: timerPage.host.faintTextColor
                     }
                 }
             }
-        }
-    }
-
-    component ValueRow: Item {
-        property string label
-        property string value
-        property color labelColor: timerPage.host.mutedTextColor
-        property color valueColor: timerPage.host.textColor
-
-        height: Tokens.space4
-
-        Text {
-            anchors.left: parent.left
-            anchors.right: rowValue.left
-            anchors.rightMargin: Tokens.space2
-            text: parent.label
-            color: parent.labelColor
-            font.family: timerPage.host.textFamily
-            font.pixelSize: Tokens.textCaption
-            elide: Text.ElideRight
-        }
-
-        Text {
-            id: rowValue
-
-            anchors.right: parent.right
-            text: parent.value
-            color: parent.valueColor
-            font.family: timerPage.host.monoFamily
-            font.pixelSize: Tokens.textCaption
-            font.features: { "tnum": 1 }
-        }
-    }
-
-    component StatReadout: Row {
-        property string caption
-        property string value
-
-        spacing: Tokens.space1
-
-        Text {
-            text: parent.caption
-            color: timerPage.host.faintTextColor
-            font.family: timerPage.host.textFamily
-            font.pixelSize: Tokens.textCaption
-        }
-
-        Text {
-            text: parent.value
-            color: timerPage.host.mutedTextColor
-            font.family: timerPage.host.monoFamily
-            font.pixelSize: Tokens.textCaption
-            font.features: { "tnum": 1 }
         }
     }
 }

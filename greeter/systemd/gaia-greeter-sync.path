@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch desktop settings for Gaia greeter state changes
+
+[Path]
+PathChanged=@SETTINGS@
+Unit=gaia-greeter-sync.service
+
+[Install]
+WantedBy=default.target
