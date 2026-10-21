@@ -2173,4 +2173,14 @@ Scope {
         }
     }
 
+    // Hyprland's SUPER+left/right bind (configuration/keybindings.lua) calls
+    // this after it switches, with the exact from/to it dispatched.
+    IpcHandler {
+        target: "workspace"
+
+        function switched(from: int, to: int): void {
+            settingsToast.showWorkspace(from, to);
+        }
+    }
+
 }

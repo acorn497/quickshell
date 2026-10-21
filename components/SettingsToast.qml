@@ -36,14 +36,55 @@ PopupWindow {
     property real animatedBottomMargin: targetBottomMargin
     readonly property string languageName: inputMethodId === "hangul" ? "Korean" : inputMethodId === "keyboard-us" ? "English" : inputMethodId.replace(/^keyboard-/, "").replace(/[-_]/g, " ")
     readonly property string volumeIconName: AudioIcons.forLevel(level, muted)
-    readonly property string iconName: mode === "input" ? "keyboard" : mode === "brightness" ? "sun" : volumeIconName
-    readonly property string valueText: mode === "input" ? languageName : muted ? "Muted" : Math.round(level * 100) + "%"
+    readonly property string iconName: mode === "input" ? "keyboard" : mode === "brightness" ? "sun" : mode === "workspace" ? "layout-grid" : volumeIconName
+    readonly property string valueText: mode === "input" ? languageName : mode === "workspace" ? "Switched to workspace " + workspaceTo : muted ? "Muted" : Math.round(level * 100) + "%"
     readonly property real displayedLevel: muted ? 0 : Math.max(0, Math.min(1, level))
     readonly property bool hasSubtitle: mode === "input" && subtitleText.length > 0
     readonly property int contentPadding: Tokens.space2
     readonly property int contentSpacing: Tokens.space2
     readonly property int desiredWidth: contentPadding + 24 + contentSpacing + Math.ceil(inputLabels.implicitWidth) + contentPadding
     readonly property int inputToastHeight: Math.max(38, Math.ceil(inputLabels.implicitHeight) + contentPadding * 2)
+
+    property int workspaceFrom: 1
+    property int workspaceTo: 1
+    // 0-based slot indices of the pill's two ends; the pill spans min..max.
+    property real pillHead: 0
+    property real pillTail: 0
+    // Slot holding the wide dot's extra width. Fractional while it moves, so
+    // the extra is shared between two neighbours and the row slides instead
+    // of jumping.
+    property real pillWide: 0
+    readonly property int dotSize: Tokens.space1 + Tokens.space0
+    // One tight gap everywhere; the current dot is wider instead of the gaps
+    // around it, so it pushes its neighbours over rather than overlapping.
+    readonly property int dotGap: Tokens.space1
+    readonly property int dotWideExtra: Tokens.space3
+    readonly property int dotsWidth: dotSize * 10 + dotGap * 9 + dotWideExtra
+
+    function dotExtra(i) {
+        return dotWideExtra * Math.max(0, 1 - Math.abs(i - pillWide));
+    }
+
+    function dotLeft(i) {
+        let x = i * (dotSize + dotGap);
+        for (let j = 0; j < i; j++)
+            x += dotExtra(j);
+        return x;
+    }
+
+    function dotRight(i) {
+        return dotLeft(i) + dotSize + dotExtra(i);
+    }
+
+    // Pill ends are fractional slot indices; interpolate between slot edges.
+    function dotEdge(t, rightEdge) {
+        const a = Math.floor(t);
+        const b = Math.ceil(t);
+        const from = rightEdge ? dotRight(a) : dotLeft(a);
+        const to = rightEdge ? dotRight(b) : dotLeft(b);
+        return from + (to - from) * (t - a);
+    }
+    readonly property int workspaceWidth: contentPadding + 24 + contentSpacing + dotsWidth + Tokens.padRow + Math.ceil(levelLabel.implicitWidth) + contentPadding
 
     function reveal() {
         const alreadyVisible = shown && cardOpacity > 0;
@@ -67,6 +108,7 @@ PopupWindow {
         if (nextId.length === 0)
             return;
 
+        workspacePillAnimation.stop();
         mode = "input";
         subtitleText = "";
         inputMethodId = nextId;
@@ -78,6 +120,7 @@ PopupWindow {
         if (nextId.length === 0)
             return;
 
+        workspacePillAnimation.stop();
         mode = "input";
         subtitleText = "Automatically changed input language.";
         inputMethodId = nextId;
@@ -85,6 +128,7 @@ PopupWindow {
     }
 
     function showVolume(value, isMuted) {
+        workspacePillAnimation.stop();
         mode = "volume";
         subtitleText = "";
         level = Math.max(0, Math.min(1, value));
@@ -93,6 +137,7 @@ PopupWindow {
     }
 
     function showBrightness(value) {
+        workspacePillAnimation.stop();
         mode = "brightness";
         subtitleText = "";
         level = Math.max(0, Math.min(1, value));
@@ -104,10 +149,45 @@ PopupWindow {
         reveal();
     }
 
+    // Shows the workspace readout and runs the pill "worm" from the old slot to
+    // the new one. A fresh switch waits a beat so the card is seen on the old
+    // workspace first; a rapid repeat continues from wherever the pill is now.
+    function showWorkspace(from, to) {
+        const nextFrom = Math.max(1, Math.min(10, Math.round(from)));
+        const nextTo = Math.max(1, Math.min(10, Math.round(to)));
+        const wasShowingWorkspace = shown && cardOpacity > 0 && mode === "workspace";
+        workspaceFrom = nextFrom;
+        workspaceTo = nextTo;
+        mode = "workspace";
+        subtitleText = "";
+
+        workspacePillAnimation.stop();
+        const target = nextTo - 1;
+        if (wasShowingWorkspace) {
+            // The animation always moves pillHead first, so it has to be the end
+            // nearer the destination; otherwise the stretch would cover the
+            // whole span in the wrong direction.
+            if (Math.abs(pillTail - target) < Math.abs(pillHead - target)) {
+                const nearer = pillTail;
+                pillTail = pillHead;
+                pillHead = nearer;
+            }
+            workspacePillAnimation.pause = 0;
+        } else {
+            pillHead = nextFrom - 1;
+            pillTail = nextFrom - 1;
+            pillWide = nextFrom - 1;
+            workspacePillAnimation.pause = Tokens.durMedium;
+        }
+        workspacePillAnimation.target = target;
+        workspacePillAnimation.start();
+        reveal();
+    }
+
     anchor.window: anchorWindow
     anchor.rect.x: anchorWindow && anchorWindow.screen ? Math.round((anchorWindow.screen.width - implicitWidth) / 2) : 0
     anchor.rect.y: anchorWindow && anchorWindow.screen ? Math.round(anchorWindow.screen.height - implicitHeight - animatedBottomMargin) : 0
-    implicitWidth: mode === "input" ? desiredWidth : 220
+    implicitWidth: mode === "input" ? desiredWidth : mode === "workspace" ? workspaceWidth : 220
     implicitHeight: mode === "input" ? inputToastHeight : 38
     grabFocus: false
     color: "transparent"
@@ -245,8 +325,43 @@ PopupWindow {
                 verticalAlignment: Text.AlignVCenter
             }
 
+            Item {
+                id: workspaceDots
+
+                visible: toast.mode === "workspace"
+                width: toast.dotsWidth
+                height: toast.dotSize
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+
+                Repeater {
+                    model: 10
+
+                    Rectangle {
+                        x: toast.dotLeft(index)
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: toast.dotSize + toast.dotExtra(index)
+                        height: toast.dotSize
+                        radius: height / 2
+                        color: Qt.alpha(toast.mutedTextColor, 0.4)
+                    }
+                }
+
+                Rectangle {
+                    readonly property real lo: Math.min(toast.pillHead, toast.pillTail)
+                    readonly property real hi: Math.max(toast.pillHead, toast.pillTail)
+
+                    x: toast.dotEdge(lo, false)
+                    width: toast.dotEdge(hi, true) - x
+                    height: toast.dotSize
+                    radius: height / 2
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: toast.accentColor
+                }
+            }
+
             Rectangle {
-                visible: toast.mode !== "input"
+                visible: toast.mode === "volume" || toast.mode === "brightness"
                 anchors.left: parent.left
                 anchors.right: levelLabel.left
                 anchors.rightMargin: Tokens.padRow
@@ -275,6 +390,25 @@ PopupWindow {
         interval: 1700
         repeat: false
         onTriggered: fadeOutAnimation.start()
+    }
+
+    // The "worm": the leading end (pillHead) stretches to the target slot, then
+    // the trailing end (pillTail) catches up. In that second phase the wide slot
+    // (pillWide) travels with the trailing end, handing its extra width over to
+    // the destination. Standalone rather than a Behavior,
+    // because Qt never emits `finished` for animations owned by a Behavior.
+    SequentialAnimation {
+        id: workspacePillAnimation
+
+        property int pause: 0
+        property real target: 0
+
+        PauseAnimation { duration: workspacePillAnimation.pause }
+        NumberAnimation { target: toast; property: "pillHead"; to: workspacePillAnimation.target; duration: Tokens.durSlow; easing.type: Tokens.easeStandard }
+        ParallelAnimation {
+            NumberAnimation { target: toast; property: "pillTail"; to: workspacePillAnimation.target; duration: Tokens.durSlow; easing.type: Tokens.easeStandard }
+            NumberAnimation { target: toast; property: "pillWide"; to: workspacePillAnimation.target; duration: Tokens.durSlow; easing.type: Tokens.easeStandard }
+        }
     }
 
     // Was four hardcoded durations and a literal Easing.OutCubic, so this was

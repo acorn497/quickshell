@@ -72,6 +72,16 @@ Item {
     // Which half of the "connectivity" tab is showing, "wifi" or
     // "bluetooth". Same ownership rule as activeTab.
     property string connectivityMode: "wifi"
+    // Rail position of the current tab, counted in tabList's button order
+    // (Overview, Launch, Notifications, Wi-Fi, Bluetooth, Volume, Timer). Must
+    // match that order: tabIndicator slides to this slot, and the page enter
+    // direction depends on whether it moved down or up.
+    readonly property int tabOrder: activeTab === "launch" ? 1
+        : activeTab === "notifications" ? 2
+        : activeTab === "connectivity" ? (connectivityMode === "bluetooth" ? 4 : 3)
+        : activeTab === "volume" ? 5
+        : activeTab === "timer" ? 6
+        : 0
 
     signal tabRequested(string tab, string mode)
     signal closeRequested()
@@ -259,9 +269,41 @@ Item {
     property bool active: false
 
     onActiveChanged: {
-        if (active)
+        if (active) {
             calendar.returnToToday();
+        } else {
+            // A panel closed mid-transition must not reopen faded or offset.
+            tabEnterAnim.stop();
+            tabPageShift.y = 0;
+            tabViewport.opacity = 1;
+        }
+    }
 
+    // Plays when a tab is switched while the panel is open. Only the enter
+    // is animated - the outgoing page is hidden at once by its visible flag,
+    // which keeps the page's own content from having to fade out too.
+    // Standalone (not a Behavior) so `finished` stays usable; the reset in
+    // onActiveChanged covers closing mid-run.
+    ParallelAnimation {
+        id: tabEnterAnim
+
+        NumberAnimation { target: tabPageShift; property: "y"; to: 0; duration: Tokens.durSlow; easing.type: Tokens.easeStandard }
+        NumberAnimation { target: tabViewport; property: "opacity"; to: 1; duration: Tokens.durMedium; easing.type: Tokens.easeStandard }
+    }
+
+    // Moving down the rail brings the new page up from below, moving up
+    // brings it down from above. Panel closed: no animation, just record the
+    // slot so the next switch measures its direction from the right place.
+    onTabOrderChanged: {
+        const from = tabViewport.shownTabOrder;
+        tabViewport.shownTabOrder = tabOrder;
+        if (!active || from === tabOrder)
+            return;
+
+        tabEnterAnim.stop();
+        tabPageShift.y = (tabOrder > from ? 1 : -1) * Tokens.space3;
+        tabViewport.opacity = 0;
+        tabEnterAnim.start();
     }
 
     // SlidingClock takes the shared, second-aligned clock as its Date source.
@@ -295,6 +337,29 @@ Item {
 
             width: Tokens.controlCenterRailWidth
             height: parent.height
+
+            // Underneath the buttons: TabButton no longer paints its own selected
+            // fill, so this single rectangle slides between rail slots instead of
+            // each button popping on and off. Its Behavior is off while the panel
+            // is closed, so opening straight onto a tab (shortcut) snaps there
+            // rather than sliding during the panel's own open animation.
+            Rectangle {
+                id: tabIndicator
+
+                width: Tokens.controlCenterRailWidth
+                height: Tokens.controlCenterRailWidth
+                radius: Tokens.radiusChip
+                color: controlCenter.activeFillColor
+                border.color: controlCenter.panelActiveBorderColor
+                border.width: Tokens.borderThin
+                y: tabList.y + controlCenter.tabOrder * (Tokens.controlCenterRailWidth + tabList.spacing)
+
+                Behavior on y {
+                    enabled: controlCenter.active
+
+                    NumberAnimation { duration: Tokens.durSlow; easing.type: Tokens.easeStandard }
+                }
+            }
 
             Column {
                 id: tabList
@@ -372,6 +437,10 @@ Item {
 
             width: parent.width - tabRail.width - contentRow.spacing
             height: parent.height
+            // Last slot the page was shown for, so onTabOrderChanged can tell
+            // which way the switch went. Assigned imperatively, never bound.
+            property int shownTabOrder: 0
+            transform: Translate { id: tabPageShift }
 
     Row {
         id: bodyRow
@@ -1067,6 +1136,7 @@ Item {
                     status: PrivacyModeService.enabled && controlCenter.wifiConnected ? "Connected" : controlCenter.wifiStatusText
                     active: controlCenter.wifiEnabled
                     onToggled: controlCenter.wifiToggleRequested()
+                    onOpenRequested: controlCenter.tabRequested("connectivity", "wifi")
                 }
 
                 ToggleRow {
@@ -1077,6 +1147,7 @@ Item {
                     status: controlCenter.bluetoothEnabled ? controlCenter.bluetoothConnectedCount + (controlCenter.bluetoothConnectedCount === 1 ? " device" : " devices") : "Off"
                     active: controlCenter.bluetoothEnabled
                     onToggled: controlCenter.bluetoothToggleRequested()
+                    onOpenRequested: controlCenter.tabRequested("connectivity", "bluetooth")
                 }
             }
 
@@ -1212,9 +1283,10 @@ Item {
         backgroundColor: "transparent"
         hoverColor: controlCenter.cardColor
         pressedColor: controlCenter.backgroundColorAlt
-        selectedColor: controlCenter.activeFillColor
-        selectedBorderColor: controlCenter.panelActiveBorderColor
-        selectedBorderWidth: Tokens.borderThin
+        // The tabRail indicator draws the selected fill and outline, so a
+        // selected button only swaps its icon colour.
+        selectedColor: "transparent"
+        selectedBorderWidth: 0
         iconColor: controlCenter.mutedTextColor
         selectedIconColor: controlCenter.textColor
         // "right": the rail is the panel's left edge, so a tooltip opening
@@ -1227,17 +1299,19 @@ Item {
         tooltipTextFamily: controlCenter.textFamily
     }
 
-    // Read-only-looking but clickable row: icon badge + title/status. The
-    // card's own MouseArea owns the click so the whole row is a hit target -
-    // there is no separate switch control. `toggled` only requests the flip;
-    // actual state comes back down through `active` once the async
-    // wifi/bluetooth script resolves. On/off is legible from the icon tint,
-    // the badge fill density, and the status text color/title weight alone,
-    // so it still reads at a glance without a knob. The card shell itself
-    // (fill/stroke) stays in the same quiet, translucent language as the
-    // weather/session cards regardless of `active` - only the content
-    // inside signals state, so this row doesn't out-shout the rest of the
-    // panel just because it's on.
+    // Two hit targets in one row. The icon badge is the on/off switch: its
+    // own MouseArea emits `toggled`, which only requests the flip - actual
+    // state comes back down through `active` once the async wifi/bluetooth
+    // script resolves. Everywhere else on the card emits `openRequested`,
+    // which opens the matching connectivity tab; the chevron is what tells
+    // you that. The badge's MouseArea sits above the card-wide one, so a
+    // click on the badge never also counts as a click on the card. On/off is
+    // legible from the icon tint, the badge fill density, and the status text
+    // color/title weight alone, so it still reads at a glance without a knob.
+    // The card shell itself (fill/stroke) stays in the same quiet, translucent
+    // language as the weather/session cards regardless of `active` - only the
+    // content inside signals state, so this row doesn't out-shout the rest of
+    // the panel just because it's on.
     component ToggleRow: SettingsCard {
         id: toggleRow
 
@@ -1248,6 +1322,7 @@ Item {
         property bool active: false
 
         signal toggled()
+        signal openRequested()
 
         // Slightly shorter than Tokens.rowHeight (58) on purpose: the two
         // toggle rows were reading as heavier than the slider card beside
@@ -1255,8 +1330,11 @@ Item {
         // the sliders below instead (see sliderCard's own margin/padding).
         height: 50
         cardRadius: Tokens.radiusRow
-        fillColor: toggleMouse.pressed ? controlCenter.cardWash(theme.cardColor, 0.10) : toggleMouse.containsMouse ? controlCenter.cardWash(theme.cardColor, 0.06) : theme.cardColor
-        strokeColor: toggleMouse.containsMouse ? theme.stateColor : theme.softBorderColor
+        // Pointer anywhere on the card, badge included. Moving onto the badge
+        // hands hover to badgeMouse, so the card alone would drop its hover.
+        readonly property bool cardHovered: toggleMouse.containsMouse || badgeMouse.containsMouse
+        fillColor: toggleMouse.pressed ? controlCenter.cardWash(theme.cardColor, 0.10) : cardHovered ? controlCenter.cardWash(theme.cardColor, 0.06) : theme.cardColor
+        strokeColor: cardHovered ? theme.stateColor : theme.softBorderColor
         strokeWidth: Tokens.borderThin
 
         Behavior on fillColor {
@@ -1265,6 +1343,18 @@ Item {
 
         Behavior on strokeColor {
             ColorAnimation { duration: Tokens.durFast; easing.type: Tokens.easeStandard }
+        }
+
+        // Declared before the content so it sits underneath it; the content
+        // has no mouse handlers of its own, so clicks outside the badge fall
+        // through to it.
+        MouseArea {
+            id: toggleMouse
+
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: toggleRow.openRequested()
         }
 
         Item {
@@ -1279,7 +1369,11 @@ Item {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
                 radius: Tokens.radiusTile
-                color: Qt.rgba(toggleRow.theme.stateColor.r, toggleRow.theme.stateColor.g, toggleRow.theme.stateColor.b, toggleRow.active ? 0.24 : 0.1)
+                color: Qt.rgba(toggleRow.theme.stateColor.r, toggleRow.theme.stateColor.g, toggleRow.theme.stateColor.b, (toggleRow.active ? 0.24 : 0.1) + (badgeMouse.pressed ? 0.14 : badgeMouse.containsMouse ? 0.08 : 0))
+
+                Behavior on color {
+                    ColorAnimation { duration: Tokens.durFast; easing.type: Tokens.easeStandard }
+                }
 
                 SvgIcon {
                     anchors.centerIn: parent
@@ -1287,16 +1381,36 @@ Item {
                     iconSize: Tokens.iconMedium
                     iconColor: toggleRow.active ? toggleRow.theme.stateColor : toggleRow.theme.mutedTextColor
                 }
+
+                MouseArea {
+                    id: badgeMouse
+
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: toggleRow.toggled()
+                }
+            }
+
+            SvgIcon {
+                id: toggleChevron
+
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                iconName: "chevron-right"
+                iconSize: Tokens.iconSmall
+                iconColor: toggleRow.theme.faintTextColor
             }
 
             // No knob to anchor against anymore - the text column now runs
-            // all the way to the card edge, which is what actually fixes
+            // all the way to the chevron, which is what actually fixes
             // the "Blueto…" / "us_gbsw…" truncation (more than any font
             // change would).
             Column {
                 anchors.left: toggleBadge.right
                 anchors.leftMargin: Tokens.space2
-                anchors.right: parent.right
+                anchors.right: toggleChevron.left
+                anchors.rightMargin: Tokens.space1
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: Tokens.space0
 
@@ -1320,15 +1434,6 @@ Item {
                     elide: Text.ElideRight
                 }
             }
-        }
-
-        MouseArea {
-            id: toggleMouse
-
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: toggleRow.toggled()
         }
     }
 
