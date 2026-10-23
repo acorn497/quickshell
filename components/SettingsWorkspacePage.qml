@@ -20,7 +20,7 @@ Item {
 
         SettingsRow {
             settings: workspacePage.settings
-            iconName: "panel-bottom"
+            iconName: "move"
             title: "Window Drag"
             subtitle: "Allow carrying windows between workspaces"
             resetKeys: ["workspaceWindowDragEnabled"]
@@ -38,7 +38,7 @@ Item {
 
         SettingsRow {
             settings: workspacePage.settings
-            iconName: "link"
+            iconName: "arrow-left-right"
             title: "Swap Tiling Windows"
             subtitle: "Use drop target for tiled windows"
             resetKeys: ["workspaceTileSwapEnabled"]
@@ -56,7 +56,7 @@ Item {
 
         SettingsRow {
             settings: workspacePage.settings
-            iconName: "link"
+            iconName: "crosshair"
             title: "Swap Target"
             resetKeys: ["tileSwapTargetMode"]
             labelWidth: Tokens.settingsWideLabelWidth

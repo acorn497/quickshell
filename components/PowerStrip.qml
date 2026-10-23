@@ -75,7 +75,7 @@ Item {
         "label": "Logout", "icon": "log-out", "accent": powerStrip.secondaryAccentColor,
         "danger": false, "command": "hyprctl dispatch 'hl.dsp.exit()'", "confirmTitle": "Log out now?", "outroLabel": "Logging out"
     }, {
-        "label": "Reboot", "icon": "rotate-ccw", "accent": powerStrip.tertiaryAccentColor,
+        "label": "Reboot", "icon": "rotate-cw", "accent": powerStrip.tertiaryAccentColor,
         "danger": false, "command": "systemctl reboot", "confirmTitle": "Reboot now?", "outroLabel": "Restarting"
     }, {
         "label": "Shutdown", "icon": "power", "accent": powerStrip.dangerColor,

@@ -48,6 +48,10 @@ Scope {
     property string dynamicAccentStatus: "Manual"
     readonly property string dynamicAccentWallpaperPath: Preferences.dynamicAccentWallpaperPath
     readonly property string lastWallpaperPath: Preferences.lastWallpaperPath
+    // lastWallpaperPath stays the original file (identity for the board, organizer and settings). What gets drawn or sampled is its non-destructive crop render when one exists.
+    readonly property string displayWallpaperPath: WallpaperService.displayPath(lastWallpaperPath)
+    // applyLastWallpaper() found the crop cache missing and is waiting for the render (WallpaperService.cropRendered).
+    property bool startupWallpaperWaiting: false
     readonly property string wallpaperTransitionType: Preferences.wallpaperTransitionType
     readonly property real wallpaperTransitionDuration: Preferences.wallpaperTransitionDuration
     readonly property int wallpaperTransitionFps: Preferences.wallpaperTransitionFps
@@ -238,6 +242,7 @@ Scope {
     function toggleSettings() {
         if (settingsAfterBarRelease.running) {
             settingsAfterBarRelease.stop();
+            settingsOpensBrowser = false;
             return;
         }
         const barHadKeyboard = centerBar.controlCenterOpen || centerBar.powerMenuOpen;
@@ -246,6 +251,33 @@ Scope {
             settingsAfterBarRelease.restart();
         else
             settings.toggle();
+    }
+
+    // The online wallpaper browser is the Settings popup's second face, opened on its own key. Same
+    // bar-keyboard wait as toggleSettings(); an open board has to finish its exit first (see
+    // browserAfterBoard).
+    property bool settingsOpensBrowser: false
+    property bool browserAfterBoard: false
+
+    function toggleWallpaperBrowser() {
+        if (settingsAfterBarRelease.running) {
+            settingsAfterBarRelease.stop();
+            settingsOpensBrowser = false;
+            return;
+        }
+        const barHadKeyboard = centerBar.controlCenterOpen || centerBar.powerMenuOpen;
+        const boardWasOpen = wallpaperBoard.open;
+        closeOverlaysExcept("settings");
+        if (boardWasOpen) {
+            browserAfterBoard = !browserAfterBoard;
+            return;
+        }
+        if (barHadKeyboard && !settings.open) {
+            settingsOpensBrowser = true;
+            settingsAfterBarRelease.restart();
+        } else {
+            settings.toggleBrowser();
+        }
     }
 
     // The mirror of workspaceCameraAfterBoard: the board waits for the overview's zoom back in,
@@ -658,19 +690,27 @@ Scope {
 
         dynamicAccentStatus = "Sampling wallpaper";
         dynamicAccentSampling = true;
-        dynamicAccentProcess.exec(["/usr/bin/bash", "-lc", "\"$HOME/.config/quickshell/gaia-extract-accent.sh\" --base \"$1\" --mode \"$2\" --scheme \"$4\" --style \"$5\" \"$3\"", "_", dynamicAccentBaseColor, dynamicAccentMode, path || "", effectiveColorScheme, uiStyle]);
+        dynamicAccentProcess.exec(["/usr/bin/bash", "-lc", "\"$HOME/.config/quickshell/gaia-extract-accent.sh\" --base \"$1\" --mode \"$2\" --scheme \"$4\" --style \"$5\" \"$3\"", "_", dynamicAccentBaseColor, dynamicAccentMode, WallpaperService.displayPath(path || ""), effectiveColorScheme, uiStyle]);
     }
 
     function applyLastWallpaper() {
         if (lastWallpaperPath.length === 0 || lastWallpaperProcess.running)
             return;
 
+        // A stored crop whose cache file is gone (cache cleanup): render it first, then apply - cropRendered re-enters here. A failed render falls back to the original.
+        if (WallpaperService.cropState(lastWallpaperPath) === "pending") {
+            startupWallpaperWaiting = true;
+            WallpaperService.ensureCrop(lastWallpaperPath);
+            return;
+        }
+        startupWallpaperWaiting = false;
+
         const transitionType = wallpaperTransitionType.length > 0 ? wallpaperTransitionType : "fade";
         const transitionDuration = Math.max(0, Math.min(5, Number(wallpaperTransitionDuration) || 0.7));
         const transitionFps = Math.max(15, Math.min(240, Number(wallpaperTransitionFps) || 60));
         // awww-daemon outlives the shell, so it gets its own scope: the unit's
         // KillMode would otherwise take the wallpaper down with every restart.
-        lastWallpaperProcess.exec(["/usr/bin/bash", "-lc", "[ -f \"$1\" ] || exit 0; stage() { /usr/bin/quickshell ipc -p \"$5\" call splash stage \"$1\" >/dev/null 2>&1; }; if ! awww query >/dev/null 2>&1; then stage wallpaper-service; systemd-run --user --scope --collect --quiet --slice=app.slice awww-daemon >/dev/null 2>&1 & i=0; while [ $i -lt 40 ] && ! awww query >/dev/null 2>&1; do sleep 0.05; i=$((i+1)); done; fi; stage wallpaper; awww img --transition-type \"$2\" --transition-duration \"$3\" --transition-fps \"$4\" \"$1\"", "_", lastWallpaperPath, transitionType, String(transitionDuration), String(transitionFps), Quickshell.shellDir + "/splash"]);
+        lastWallpaperProcess.exec(["/usr/bin/bash", "-lc", "[ -f \"$1\" ] || exit 0; stage() { /usr/bin/quickshell ipc -p \"$5\" call splash stage \"$1\" >/dev/null 2>&1; }; if ! awww query >/dev/null 2>&1; then stage wallpaper-service; systemd-run --user --scope --collect --quiet --slice=app.slice awww-daemon >/dev/null 2>&1 & i=0; while [ $i -lt 40 ] && ! awww query >/dev/null 2>&1; do sleep 0.05; i=$((i+1)); done; fi; stage wallpaper; awww img --transition-type \"$2\" --transition-duration \"$3\" --transition-fps \"$4\" \"$1\"", "_", WallpaperService.displayPath(lastWallpaperPath), transitionType, String(transitionDuration), String(transitionFps), Quickshell.shellDir + "/splash"]);
     }
 
     // The login splash (splash/shell.qml) shows the stage it is told and covers
@@ -781,7 +821,8 @@ Scope {
                 dynamicAccentResolvedBaseColor = nextResolvedBase.toUpperCase();
             if (nextBlurParams.blurBrightness !== undefined && nextBlurParams.blurContrast !== undefined && nextBlurParams.blurVibrancy !== undefined && nextBlurParams.blurNoise !== undefined)
                 Preferences.dynamicAccentBlurParams = { brightness: nextBlurParams.blurBrightness, contrast: nextBlurParams.blurContrast, vibrancy: nextBlurParams.blurVibrancy, noise: nextBlurParams.blurNoise };
-            if (nextSource.length > 0)
+            // A sample of a crop render reports the cache file; the wallpaper's identity stays the original path.
+            if (nextSource.length > 0 && nextSource.indexOf(WallpaperService.cropCacheDir) !== 0)
                 Preferences.dynamicAccentWallpaperPath = nextSource;
             dynamicAccentStatus = nextStatus.length > 0 ? nextStatus : "Sampled wallpaper";
             dynamicAccentSampleFailed = false;
@@ -813,7 +854,7 @@ Scope {
         warningColor: lockTheme.warningColor
         textFamily: lockTheme.fontFamily
         titleFamily: lockTheme.titleFamily
-        lastWallpaperPath: root.lastWallpaperPath
+        lastWallpaperPath: root.displayWallpaperPath
         batteryPercentage: root.systemBatteryPercentage
         batteryPresent: root.systemBatteryPresent
         batteryCharging: root.systemBatteryCharging
@@ -1163,6 +1204,13 @@ Scope {
         name: "settings"
         description: "Toggle settings popup"
         onPressed: root.toggleSettings()
+    }
+
+    GlobalShortcut {
+        appid: "quickshell"
+        name: "wallpaper-browser"
+        description: "Toggle the online wallpaper browser"
+        onPressed: root.toggleWallpaperBrowser()
     }
 
     GlobalShortcut {
@@ -1874,6 +1922,16 @@ Scope {
             root.sendWallpaperChangedNotification(path);
         }
 
+        // A crop render landed: finish a startup apply that waited for it, and re-sample the accent of the wallpaper in use (a re-crop changes the range it is sampled from).
+        function onCropRendered(path) {
+            if (path !== root.lastWallpaperPath)
+                return;
+            if (root.startupWallpaperWaiting)
+                root.applyLastWallpaper();
+            if (root.dynamicAccentEnabled && path === root.dynamicAccentWallpaperPath)
+                root.sampleDynamicAccent(root.dynamicAccentWallpaperPath);
+        }
+
         function onPaletteSampled(path) {
             if (path.length > 0 && path === root.accentAwaitingPreview && path === root.dynamicAccentWallpaperPath)
                 root.applyWallpaperAccent(path);
@@ -2042,7 +2100,7 @@ Scope {
         }
         controller: workspaceController
         windowDragEnabled: root.workspaceWindowDragEnabled
-        wallpaperPath: root.lastWallpaperPath
+        wallpaperPath: root.displayWallpaperPath
         backgroundColor: theme.backgroundLevelAColor
         textColor: theme.textColor
         mutedTextColor: theme.mutedTextColor
@@ -2099,6 +2157,11 @@ Scope {
     WallpaperBoard {
         id: wallpaperBoard
         onShutterCoveredChanged: if (shutterCovered) centerBar.snapHome()
+        onOnlineBrowserRequested: {
+            root.browserAfterBoard = true;
+            if (wallpaperBoard.open)
+                wallpaperBoard.close();
+        }
 
         screen: center.screen
         currentPath: root.lastWallpaperPath
@@ -2110,6 +2173,7 @@ Scope {
         mutedTextColor: theme.mutedTextColor
         faintTextColor: Qt.rgba(theme.mutedTextColor.r, theme.mutedTextColor.g, theme.mutedTextColor.b, 0.6)
         accentColor: theme.accentColor
+        warningColor: theme.warningColor
         textFamily: theme.fontFamily
         titleFamily: theme.titleFamily
         monoFamily: theme.monoFamily
@@ -2154,6 +2218,11 @@ Scope {
     Connections {
         target: wallpaperBoard
         function onOpenChanged() {
+            if (!wallpaperBoard.open && root.browserAfterBoard) {
+                root.browserAfterBoard = false;
+                root.settingsOpensBrowser = true;
+                settingsAfterBarRelease.restart();
+            }
             if (!wallpaperBoard.open && root.workspaceCameraAfterBoard) {
                 root.workspaceCameraAfterBoard = false;
                 if (!workspaceCamera.open)
@@ -2168,8 +2237,12 @@ Scope {
         interval: 120
         repeat: false
         onTriggered: {
-            if (!settings.open)
+            if (root.settingsOpensBrowser) {
+                root.settingsOpensBrowser = false;
+                settings.openBrowser();
+            } else if (!settings.open) {
                 settings.toggle();
+            }
         }
     }
 

@@ -43,6 +43,7 @@ SettingsCard {
 
                 SvgIcon {
                     iconName: row.iconName
+                    iconColor: row.settings.textColor
                     iconSize: Tokens.iconSmall
                     opacity: 0.74
                 }

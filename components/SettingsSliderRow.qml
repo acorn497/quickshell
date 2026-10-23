@@ -77,6 +77,7 @@ SettingsCard {
                 SvgIcon {
                     anchors.verticalCenter: parent.verticalCenter
                     iconName: sliderRow.iconName
+                    iconColor: sliderRow.settings.textColor
                     iconSize: Tokens.iconSmall
                     opacity: 0.74
                 }
@@ -176,6 +177,7 @@ SettingsCard {
                 SvgIcon {
                     anchors.verticalCenter: parent.verticalCenter
                     iconName: sliderRow.iconName
+                    iconColor: sliderRow.settings.textColor
                     iconSize: Tokens.iconSmall
                     opacity: 0.74
                 }

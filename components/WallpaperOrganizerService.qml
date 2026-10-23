@@ -233,8 +233,10 @@ Singleton {
             paths: mapList(collection.paths)
         }));
         Preferences.wallpaperBoardPositions = remapKeys(Preferences.wallpaperBoardPositions);
+        Preferences.wallpaperCrops = remapKeys(Preferences.wallpaperCrops);
 
         WallpaperService.thumbnailPaths = withoutAffected(WallpaperService.thumbnailPaths, key => key);
+        WallpaperService.cropFiles = withoutAffected(WallpaperService.cropFiles, key => key);
         WallpaperService.dimensions = withoutAffected(WallpaperService.dimensions, key => key);
         WallpaperService.imageInfoCache = withoutAffected(WallpaperService.imageInfoCache, key => key);
         WallpaperService.paletteCache = withoutAffected(WallpaperService.paletteCache,

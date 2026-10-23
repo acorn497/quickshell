@@ -25,11 +25,14 @@ PanelWindow {
     property color accentColor: "#8FEA63"
     property color borderColor: "#33FFFFFF"
     property color backgroundColor: "#101713"
+    property color warningColor: "#F26D6D"
     property string textFamily: "SF Pro Text"
     property string titleFamily: "Google Sans"
     property string monoFamily: "SF Mono"
 
     signal englishInputRequested()
+    // The Online folder opens the large online panel instead of a fan; the shell closes the board.
+    signal onlineBrowserRequested()
 
     function toggle() {
         if (open)
@@ -97,6 +100,9 @@ PanelWindow {
     readonly property real fanTotal: Tokens.wallpaperBoardFanDuration + Math.max(0, pageEntries.length - 1) * dealStagger
     readonly property var curve: [0.2, 0.8, 0.2, 1, 1, 1]
     readonly property color paperColor: "#F4F1EA"
+    // Text drawn straight on the backdrop (blurred wallpaper under a black dim) stays light in every
+    // theme: the backdrop is dark whatever the mode, so the theme's dark light-mode text vanishes on it.
+    readonly property color backdropTextColor: "#F4FAEE"
 
     // ---- state -----------------------------------------------------------
     property var windows: []
@@ -127,13 +133,17 @@ PanelWindow {
     property var pinned: []
     property var stackList: []
     // The drawer's Repeater model. It changes only when the set of folders does: the list itself
-    // is rebuilt whenever an async source lands (the index, Wallhaven results), and a Repeater
+    // is rebuilt whenever an async source lands (the index, online results), and a Repeater
     // over it recreated every folder at its resting spot with no entrance.
     property var stackIds: []
     property var indexMap: ({})
     property string query: ""
+    // `/` toggles it: only while it is on do typed characters go into the query.
+    property bool searchMode: false
     property string openStack: ""
     property var fanItems: []
+    // The search fan's matches: the local library only.
+    property var localMatches: []
     property var pageEntries: []
     property var fanCards: []
     property real fanAnchorX: 0
@@ -215,14 +225,28 @@ PanelWindow {
     // The outgoing image is the thumb when the full image never decoded; its sourceSize must match
     // the one it was loaded with, so it comes straight from the pixmap cache instead of reloading.
     property bool slideOutIsThumb: false
-    // Online results (WallhavenService) that must be saved before the action can run.
+    // Online results (OnlineWallpaperService) that must be saved before the action can run.
     property var pinAfterDownload: ({})
     property string applyAfterDownload: ""
     property string onlineNotice: ""
+    // Delete confirm: the photo asked about and where it was focused (pin | fan | inspect).
+    property string confirmPath: ""
+    property string confirmKind: ""
+    // The delete in flight, kept until the service answers.
+    property var trashCtx: null
+    // Set while a trashed last inspect photo returns to the board, so focus lands on a real photo.
+    property bool returnRefocus: false
+    // Crop before apply: the portrait photo being cropped, and whether magick is running.
+    property bool cropping: false
+    property string cropSource: ""
+    // Stored crop shown when re-positioning (null = start from the default frame), and whether
+    // the shutter fires once the range is set (C in inspect only re-positions).
+    property var cropInitial: null
+    property bool cropThenApply: false
     // Inspect's save button for an online photo; see WallpaperViewfinder.saveState.
-    readonly property string inspectSaveState: !WallhavenService.isRemote(inspectPath) ? ""
-        : WallhavenService.isPending(inspectPath)
-            ? (WallhavenService.downloadingPath === inspectPath || WallhavenService.downloadQueue.indexOf(inspectPath) >= 0 ? "saving" : "save")
+    readonly property string inspectSaveState: !OnlineWallpaperService.isRemote(inspectPath) ? ""
+        : OnlineWallpaperService.isPending(inspectPath)
+            ? (OnlineWallpaperService.downloadingPath === inspectPath || OnlineWallpaperService.downloadQueue.indexOf(inspectPath) >= 0 ? "saving" : "save")
             : "saved"
 
     function showNotice(text) {
@@ -232,8 +256,8 @@ PanelWindow {
 
     // Saves an online photo into the library without applying or pinning it.
     function saveToLibrary(path) {
-        if (WallhavenService.isPending(path))
-            WallhavenService.download(path);
+        if (OnlineWallpaperService.isPending(path))
+            OnlineWallpaperService.download(path);
     }
     // Inspect browsing pre-decodes the photos around the current one (full image and thumb, with
     // the exact url/sourceSize/fillMode of liftFull/liftThumb), so a browse finds them Ready in the
@@ -258,8 +282,6 @@ PanelWindow {
                 });
             }
             WallpaperService.requestThumbs(want);
-            if (openStack === "online" && at >= n - 1 - prefetchReach)
-                WallhavenService.loadMore();
             // Accent samples and image info too, nearest first: queued from the far end to the
             // front, the current photo ends up first in line.
             want.slice().reverse().forEach(path => WallpaperService.queuePalette(path, true));
@@ -344,7 +366,7 @@ PanelWindow {
     function entryFor(path) {
         if (indexMap[path])
             return indexMap[path];
-        const remote = WallhavenService.entryFor(path);
+        const remote = OnlineWallpaperService.entryFor(path);
         if (remote)
             return remote;
         const slash = path.lastIndexOf("/");
@@ -373,13 +395,13 @@ PanelWindow {
         const stacks = [];
         const recentPaths = WallpaperService.recent || [];
         if (recentPaths.length > 0)
-            stacks.push({ id: "recent", label: "Recent", icon: "rotate-ccw", items: recentPaths.map(path => entryFor(path)) });
+            stacks.push({ id: "recent", label: "Recent", icon: "history", items: recentPaths.map(path => entryFor(path)) });
         WallpaperService.folderGroups().forEach(group => stacks.push({ id: group.folder, label: group.name, icon: "folder", items: group.items }));
         if (overflow.length > 0)
             stacks.push({ id: "pinned", label: "Pinned", icon: "star", items: overflow });
         stacks.forEach(stack => { stack.count = stack.items.length; });
         // The online stack always takes the last place.
-        const online = WallhavenService.entries || [];
+        const online = OnlineWallpaperService.entries || [];
         stackList = stacks.slice(0, maxStacks - 1).concat([{ id: "online", label: "Online", icon: "cloud", items: online, count: online.length }]);
         const ids = stackList.map(stack => stack.id);
         if (ids.join("\n") !== stackIds.join("\n"))
@@ -391,25 +413,25 @@ PanelWindow {
 
         if (openStack !== "" && openStack !== "search" && stackIndexOf(openStack) < 0)
             clearFan();
-        else if (openStack === "online")
-            syncOnlineFan();
+        else if (openStack === "search")
+            syncSearchFan();
         else if (openStack !== "")
             computeFanCards();
     }
 
-    // Results arrive (or a new search replaces them) while the online fan is open: deal the page
-    // again only if what it shows changed, so appending the next page doesn't re-deal this one.
-    function syncOnlineFan() {
-        fanItems = WallhavenService.entries || [];
-        // Browsing an online photo full screen walks the whole loaded list, including pages that
-        // arrive meanwhile.
+    // The index changed while the search fan is open: deal the page again only if what it shows
+    // changed.
+    function syncSearchFan() {
+        fanItems = localMatches;
         if (liftActive)
             contextPaths = fanItems.map(entry => entry.path);
         if (fanPage > lastPage())
             fanPage = lastPage();
         const start = fanPage * pageSize;
-        const next = fanItems.slice(start, start + pageSize).map(entry => entry.path).join("\n");
-        if (next === pageEntries.map(entry => entry.path).join("\n") || sweeping) {
+        const nextEntries = fanItems.slice(start, start + pageSize);
+        const next = nextEntries.map(entry => entry.path);
+        const current = pageEntries.map(entry => entry.path);
+        if (next.join("\n") === current.join("\n") || sweeping || fanGatherAnim.running) {
             computeFanCards();
             return;
         }
@@ -421,7 +443,7 @@ PanelWindow {
     }
 
     function stackThumbs(stack) {
-        return stack.items.slice(0, 3).map(entry => WallpaperService.thumbFor(entry.path));
+        return stack.items.slice(0, 3).map(entry => board.thumbOf(entry.path));
     }
 
     function paletteOrNull(path) {
@@ -508,7 +530,7 @@ PanelWindow {
         if (id === "search")
             return "Search";
         if (id === "online")
-            return "Online · " + WallhavenService.statusText();
+            return "Online";
         const index = stackIndexOf(id);
         return index < 0 ? "" : stackList[index].label;
     }
@@ -720,7 +742,7 @@ PanelWindow {
         flyIndex = index;
         flyToX = stackCentreX(index) - photoW / 2;
         flyToY = stackPhotoCentreY - photoH / 2;
-        flyerPhoto.source = WallpaperService.thumbFor(path);
+        flyerPhoto.source = thumbOf(path);
         flyer.x = centreX - photoW / 2;
         flyer.y = centreY - photoH / 2;
         flyer.rotation = 0;
@@ -801,11 +823,11 @@ PanelWindow {
             showNotice("Board is full · unpin one first");
             return;
         }
-        if (WallhavenService.isPending(path)) {
+        if (OnlineWallpaperService.isPending(path)) {
             const waiting = Object.assign({}, pinAfterDownload);
             waiting[path] = point || null;
             pinAfterDownload = waiting;
-            WallhavenService.download(path);
+            OnlineWallpaperService.download(path);
             return;
         }
         materializePositions();
@@ -923,9 +945,6 @@ PanelWindow {
         pageEntries = fanItems.slice(start, start + pageSize);
         WallpaperService.requestThumbs(pageEntries.map(entry => entry.path));
         computeFanCards();
-        // Fetch the next Wallhaven page while the last loaded one is still a page away.
-        if (openStack === "online" && fanPage >= lastPage() - 1)
-            WallhavenService.loadMore();
     }
 
     // keepFocus: the drawer keeps the keyboard (switching folders with ←/→ while one is open).
@@ -953,6 +972,7 @@ PanelWindow {
     function gatherFan() {
         if (openStack === "" || boardState !== "board")
             return;
+        searchMode = false;
         fanInAnim.stop();
         if (sweeping) {
             stopSweep();
@@ -967,10 +987,6 @@ PanelWindow {
     }
 
     function clearFan() {
-        if (openStack === "online" && query.length > 0) {
-            onlineQueryTimer.stop();
-            query = "";
-        }
         fanInAnim.stop();
         fanGatherAnim.stop();
         stopSweep();
@@ -1038,13 +1054,10 @@ PanelWindow {
 
     function openFolder(stack, keepFocus) {
         if (stack.id === "online") {
-            // A query only lives while the fan is open; reopening starts from the plain listing.
-            if (WallhavenService.error.length > 0)
-                WallhavenService.retry();
-            else if (!WallhavenService.started || WallhavenService.query.length > 0)
-                WallhavenService.search("");
+            onlineBrowserRequested();
+            return;
         }
-        openFan(stack.id, stack.id === "online" ? (WallhavenService.entries || []) : stack.items, keepFocus);
+        openFan(stack.id, stack.items, keepFocus);
         revealStack(stackIndexOf(stack.id));
     }
 
@@ -1163,17 +1176,15 @@ PanelWindow {
     // ---- search ----------------------------------------------------------
     function setQuery(value) {
         query = value;
-        if (openStack === "online") {
-            onlineQueryTimer.restart();
-            return;
-        }
         if (value.length > 0) {
             const needle = value.toLowerCase();
-            const matches = (WallpaperService.imageIndex || []).filter(entry =>
+            localMatches = (WallpaperService.imageIndex || []).filter(entry =>
                 entry.name.toLowerCase().indexOf(needle) >= 0 || entry.path.toLowerCase().indexOf(needle) >= 0);
-            openFan("search", matches);
-        } else if (openStack === "search") {
-            gatherFan();
+            openFan("search", localMatches);
+        } else {
+            localMatches = [];
+            if (openStack === "search")
+                gatherFan();
         }
     }
 
@@ -1280,7 +1291,10 @@ PanelWindow {
         if (contextPaths.length < 2)
             return;
         const index = contextPaths.indexOf(inspectPath);
-        const next = contextPaths[(index + step + contextPaths.length) % contextPaths.length];
+        browseTo(contextPaths[(index + step + contextPaths.length) % contextPaths.length], step);
+    }
+
+    function browseTo(next, step) {
         slideAnim.stop();
         // The outgoing layer must hold pixels that are already on screen: a photo that hadn't
         // decoded yet (fast browsing) left it empty, and the board showed through the gap. When
@@ -1332,24 +1346,192 @@ PanelWindow {
         focusKind = inFan ? "fan" : "pin";
         focusPath = inspectPath;
         pinInPhoto(inspectPath);
+        if (returnRefocus) {
+            returnRefocus = false;
+            if (openStack !== "" && pageEntries.length > 0) {
+                focusKind = "fan";
+                focusPath = pageEntries[0].path;
+            } else {
+                focusKind = "pin";
+                focusPath = pinned.length > 0 ? pinned[0] : "";
+            }
+        }
+    }
+
+    // Cropped range aware sources. Reading cropRevision makes bindings re-run when a render lands.
+    function thumbOf(path) {
+        WallpaperService.cropRevision;
+        return WallpaperService.thumbFor(path);
+    }
+
+    function fullUrl(path) {
+        const revision = WallpaperService.cropRevision;
+        if (revision < 0 || OnlineWallpaperService.isPending(path))
+            return WallpaperService.fileUrl(path);
+        return WallpaperService.displayUrl(path);
+    }
+
+    // True for a saved photo that doesn't fill the screen.
+    function inspectNeedsCrop() {
+        if (inspectPath.length === 0 || OnlineWallpaperService.isPending(inspectPath))
+            return false;
+        const info = WallpaperService.imageInfo(inspectPath);
+        return info.width > 0 && info.height > 0 && WallpaperService.needsCrop(info.width, info.height);
+    }
+
+    function beginCrop(thenApply) {
+        cropSource = inspectPath;
+        cropInitial = WallpaperService.cropFor(inspectPath) || null;
+        cropThenApply = thenApply;
+        cropping = true;
     }
 
     function applyCurrent() {
-        if (boardState !== "inspect" || inspectPath.length === 0)
+        if (boardState !== "inspect" || inspectPath.length === 0 || cropping)
             return;
         // An online photo is saved into the library first; the shutter fires once it is on disk.
-        if (WallhavenService.isPending(inspectPath)) {
+        if (OnlineWallpaperService.isPending(inspectPath)) {
             applyAfterDownload = inspectPath;
-            WallhavenService.download(inspectPath);
+            OnlineWallpaperService.download(inspectPath);
             return;
         }
+        // A photo that doesn't fill the screen gets its range first (unless it already has one).
+        if (inspectNeedsCrop() && !WallpaperService.cropFor(inspectPath)) {
+            beginCrop(true);
+            return;
+        }
+        applyInspected();
+    }
+
+    // C in inspect: move the stored range of a photo that needs one.
+    function recropCurrent() {
+        if (boardState !== "inspect" || cropping || !inspectNeedsCrop())
+            return;
+        beginCrop(false);
+    }
+
+    function endCrop() {
+        cropping = false;
+        cropSource = "";
+        cropInitial = null;
+        cropThenApply = false;
+        keyTarget.forceActiveFocus();
+    }
+
+    function cropAccepted(rect) {
+        if (!cropping)
+            return;
+        const path = cropSource;
+        const thenApply = cropThenApply;
+        endCrop();
+        WallpaperService.setCrop(path, rect);
+        if (thenApply && boardState === "inspect" && inspectPath === path)
+            applyInspected();
+    }
+
+    // The service finished rendering a crop; the photo being applied shows it under the iris.
+    function cropRenderedFor(path) {
+        if (boardState === "applying" && inspectPath === path)
+            baseImage.source = fullUrl(path);
+    }
+
+    function applyInspected() {
+        if (boardState !== "inspect" || inspectPath.length === 0)
+            return;
         boardState = "applying";
         // Load the new wallpaper now, hidden under the full-screen photo, so it is ready the
         // moment the iris is closed.
-        baseImage.source = WallpaperService.fileUrl(inspectPath);
+        baseImage.source = fullUrl(inspectPath);
         viewfinder.shutter();
         playShutterSound();
         applyAnim.restart();
+    }
+
+    // ---- delete ----------------------------------------------------------
+    function requestDelete() {
+        let path = "";
+        let kind = "";
+        if (boardState === "inspect" && !cropping) {
+            path = inspectPath;
+            kind = "inspect";
+        } else if (boardState === "board" && !sweeping && focusKind !== "stack" && hasFocus()) {
+            path = focusPath;
+            kind = focusKind;
+        }
+        if (path.length === 0 || trashCtx !== null || OnlineWallpaperService.isPending(path))
+            return;
+        if (path === Preferences.lastWallpaperPath) {
+            showNotice("Current wallpaper can't be deleted");
+            return;
+        }
+        confirmPath = path;
+        confirmKind = kind;
+    }
+
+    function cancelDelete() {
+        confirmPath = "";
+        confirmKind = "";
+    }
+
+    function confirmDelete() {
+        if (confirmPath.length === 0)
+            return;
+        trashCtx = { path: confirmPath, kind: confirmKind };
+        WallpaperService.trash(confirmPath);
+        cancelDelete();
+    }
+
+    function trashFailedFor(path, reason) {
+        if (!trashCtx || trashCtx.path !== path)
+            return;
+        trashCtx = null;
+        showNotice(reason === "current" ? "Current wallpaper can't be deleted" : "Couldn't delete");
+    }
+
+    // The open fan (or the search matches) loses a card; the page is dealt again in place.
+    function dropFromFan(path) {
+        localMatches = localMatches.filter(entry => entry.path !== path);
+        if (openStack === "" || !fanItems.some(entry => entry.path === path))
+            return;
+        const oldIndex = pageEntries.findIndex(entry => entry.path === path);
+        fanItems = fanItems.filter(entry => entry.path !== path);
+        if (fanItems.length === 0) {
+            clearFan();
+            return;
+        }
+        if (fanPage > lastPage())
+            fanPage = lastPage();
+        setPage();
+        if (focusKind === "fan" && focusPath === path)
+            focusPath = pageEntries.length > 0 ? pageEntries[Math.max(0, Math.min(oldIndex, pageEntries.length - 1))].path : "";
+    }
+
+    function trashedFor(path) {
+        const ctx = trashCtx;
+        if (!ctx || ctx.path !== path)
+            return;
+        trashCtx = null;
+        showNotice("Moved to Trash");
+        const pinIndex = pinned.indexOf(path);
+        const remaining = pinned.filter(p => p !== path);
+        unpin(path);
+        if (ctx.kind === "inspect" && boardState === "inspect" && inspectPath === path) {
+            const at = contextPaths.indexOf(path);
+            const rest = contextPaths.filter(p => p !== path);
+            dropFromFan(path);
+            contextPaths = rest;
+            if (rest.length === 0) {
+                returnRefocus = true;
+                returnToBoard();
+                return;
+            }
+            const forward = at >= 0 && at < rest.length;
+            browseTo(rest[forward ? at : rest.length - 1], forward ? 1 : -1);
+            return;
+        }
+        dropFromFan(path);
+        if (focusKind === "pin" && focusPath === path)
+            focusPath = remaining.length > 0 ? remaining[Math.max(0, Math.min(pinIndex, remaining.length - 1))] : "";
     }
 
     // Runs when the iris is fully closed (viewfinder.shutterClosed); the image swaps behind the blades.
@@ -1390,6 +1572,8 @@ PanelWindow {
         stopTransitions();
         watchdog.stop();
         query = "";
+        localMatches = [];
+        searchMode = false;
         openStack = "";
         fanItems = [];
         pageEntries = [];
@@ -1401,6 +1585,14 @@ PanelWindow {
         inspectPath = "";
         inspectEntry = ({});
         contextPaths = [];
+        confirmPath = "";
+        confirmKind = "";
+        trashCtx = null;
+        returnRefocus = false;
+        cropping = false;
+        cropSource = "";
+        cropInitial = null;
+        cropThenApply = false;
         windows = [];
         curtainProgress = 0;
         boardFade = 0;
@@ -1438,11 +1630,9 @@ PanelWindow {
         // Rescanned on every open so files copied in by hand show up; parseIndex keeps the old
         // array when nothing changed, so an unchanged folder doesn't rebuild the drawer.
         WallpaperService.refreshIndex();
-        if (!WallhavenService.started)
-            WallhavenService.search("");
         rebuildIndexMap();
         rebuildModels();
-        const url = currentPath.length > 0 ? WallpaperService.fileUrl(currentPath) : "";
+        const url = currentPath.length > 0 ? fullUrl(currentPath) : "";
         baseImage.source = url;
         backdropImage.source = url;
         if (!snapshotProcess.running)
@@ -1601,8 +1791,11 @@ PanelWindow {
         case Qt.Key_Enter:
         case Qt.Key_Space: return "↵";
         case Qt.Key_Escape: return "Esc";
+        case Qt.Key_Delete: return "Del";
+        case Qt.Key_Tab:
+        case Qt.Key_Backtab: return "Tab";
         }
-        return letter === "F" || letter === "G" ? letter : "";
+        return letter === "F" || letter === "G" || letter === "O" || letter === "C" || letter === "/" ? letter : "";
     }
 
     function handleKey(event) {
@@ -1611,6 +1804,22 @@ PanelWindow {
         const letter = text.toUpperCase();
         const label = keyLabel(key, letter);
         hints.press(label);
+
+        // The confirm card and the cropper own the keyboard: nothing reaches the board.
+        if (confirmPath.length > 0) {
+            if (key === Qt.Key_Return || key === Qt.Key_Enter)
+                confirmDelete();
+            else if (key === Qt.Key_Escape)
+                cancelDelete();
+            event.accepted = true;
+            return;
+        }
+        if (cropping) {
+            if (key === Qt.Key_Escape)
+                endCrop();
+            event.accepted = true;
+            return;
+        }
 
         if (boardState === "capturing" || boardState === "opening") {
             if (key === Qt.Key_Escape) {
@@ -1637,6 +1846,10 @@ PanelWindow {
                 toggleFavoriteFor(inspectPath);
             else if (letter === "S")
                 saveToLibrary(inspectPath);
+            else if (letter === "C")
+                recropCurrent();
+            else if (key === Qt.Key_Delete)
+                requestDelete();
             event.accepted = true;
             return;
         }
@@ -1647,7 +1860,10 @@ PanelWindow {
 
         const directions = { [Qt.Key_Left]: "left", [Qt.Key_Right]: "right", [Qt.Key_Up]: "up", [Qt.Key_Down]: "down" };
         if (key === Qt.Key_Escape) {
-            if (query.length > 0)
+            if (searchMode) {
+                searchMode = false;
+                setQuery("");
+            } else if (query.length > 0)
                 setQuery("");
             else if (openStack !== "")
                 gatherFan();
@@ -1658,8 +1874,10 @@ PanelWindow {
                 enterFocusedStack();
             else
                 inspectFocused();
+        } else if (key === Qt.Key_Delete) {
+            requestDelete();
         } else if (key === Qt.Key_Backspace) {
-            if (query.length > 0)
+            if (searchMode && query.length > 0)
                 setQuery(query.slice(0, -1));
         } else if (key === Qt.Key_PageDown) {
             pageBy(1);
@@ -1679,13 +1897,16 @@ PanelWindow {
                 else if (openStack !== "" && direction === "right" && fanPage < lastPage())
                     pageBy(1);
             }
-        } else if (key === Qt.Key_Tab && openStack === "online" && query.length === 0) {
-            WallhavenService.cycleSorting();
-        } else if (letter === "F" && query.length === 0) {
+        } else if (text === "/") {
+            searchMode = !searchMode;
+        } else if (searchMode) {
+            if (text.length === 1 && text.charCodeAt(0) >= 0x20)
+                setQuery(query + text);
+            else
+                return;
+        } else if (letter === "F") {
             if (focusKind !== "stack")
                 toggleFavoriteFor(focusPath);
-        } else if (text.length === 1 && text !== " " && text.charCodeAt(0) >= 0x21) {
-            setQuery(query + text);
         } else {
             return;
         }
@@ -1693,15 +1914,18 @@ PanelWindow {
     }
 
     function hintGroups() {
+        if (confirmPath.length > 0)
+            return [{ keys: ["↵"], label: "Delete" }, { keys: ["Esc"], label: "Cancel" }];
         const move = { keys: ["←", "→", "↑", "↓"], label: "Move" };
         const inspectHint = { keys: ["↵"], label: "Inspect" };
         const pinHint = { keys: ["F"], label: "Pin" };
         if (boardState === "inspect" || boardState === "lifting" || boardState === "returning" || boardState === "applying") {
-            const save = WallhavenService.isPending(inspectPath) ? [{ keys: ["S"], label: "Save" }] : [];
+            const save = OnlineWallpaperService.isPending(inspectPath) ? [{ keys: ["S"], label: "Save" }] : [{ keys: ["Del"], label: "Delete" }];
+            const crop = inspectNeedsCrop() ? [{ keys: ["C"], label: "Crop" }] : [];
             return [
                 { keys: ["←", "→"], label: "Browse" },
                 { keys: ["G"], label: "Grid" },
-                { keys: ["F"], label: "Pin" }].concat(save).concat([
+                { keys: ["F"], label: "Pin" }].concat(save).concat(crop).concat([
                 { keys: ["↵"], label: "Shutter" },
                 { keys: ["Esc"], label: "Back" }
             ]);
@@ -1713,19 +1937,20 @@ PanelWindow {
                 { keys: ["↑"], label: openStack !== "" ? "Sheet" : "Board" },
                 { keys: ["Esc"], label: openStack !== "" ? "Close Folder" : "Close" }
             ];
+        const searchHint = { keys: ["/"], label: "Search" };
+        const deleteHint = { keys: ["Del"], label: "Delete" };
+        if (searchMode)
+            return [move, inspectHint, { keys: ["/"], label: "Done" }, { keys: ["Esc"], label: "Cancel" }];
         if (openStack === "search")
-            return [move, inspectHint, pinHint, { keys: ["Esc"], label: "Clear" }];
-        if (openStack === "online")
-            return query.length > 0 ? [move, inspectHint, pinHint, { keys: ["Esc"], label: "Clear" }]
-                : [move, inspectHint, pinHint, { keys: ["Tab"], label: WallhavenService.sortingLabel() }, { keys: ["Esc"], label: "Gather" }];
+            return [move, inspectHint, pinHint, deleteHint, searchHint, { keys: ["Esc"], label: "Clear" }];
         if (openStack !== "")
-            return [move, inspectHint, pinHint, { keys: ["Esc"], label: "Gather" }];
-        return [move, inspectHint, pinHint, { keys: ["Esc"], label: "Close" }];
+            return [move, inspectHint, pinHint, deleteHint, searchHint, { keys: ["Esc"], label: "Gather" }];
+        return [move, inspectHint, pinHint, deleteHint, searchHint, { keys: ["Esc"], label: "Close" }];
     }
 
     // ---- index / favourites ---------------------------------------------
     Connections {
-        target: WallhavenService
+        target: OnlineWallpaperService
         function onEntriesChanged() { board.rebuildModels(); }
         function onDownloaded(path) {
             WallpaperService.queuePalette(path, true);
@@ -1754,10 +1979,11 @@ PanelWindow {
         }
     }
 
-    Timer {
-        id: onlineQueryTimer
-        interval: 600
-        onTriggered: WallhavenService.search(board.query)
+    Connections {
+        target: WallpaperService
+        function onTrashed(path) { board.trashedFor(path); }
+        function onTrashFailed(path, reason) { board.trashFailedFor(path, reason); }
+        function onCropRendered(path) { board.cropRenderedFor(path); }
     }
 
     Timer {
@@ -2072,7 +2298,7 @@ PanelWindow {
                     thumbs: { WallpaperService.thumbRevision; return board.stackThumbs(stack); }
                     focused: board.focusKind === "stack" && board.focusPath === modelData
                     count: stack.count
-                    label: modelData === "online" ? "Online · " + WallhavenService.statusText() : stack.label
+                    label: stack.label
                     iconName: stack.icon
                     open: board.openStack === modelData
                     pageText: open ? board.pageText() : ""
@@ -2105,8 +2331,8 @@ PanelWindow {
                     readonly property string path: modelData
                     readonly property var home: board.pinnedHome(path, index)
                     readonly property bool dragged: board.dragging && board.dragKind === "pin" && board.dragKey === path
-                    readonly property bool searchHit: board.query.length > 0 && board.openStack !== "online" && board.matchesQuery(path)
-                    readonly property bool searchMiss: board.query.length > 0 && board.openStack !== "online" && !board.matchesQuery(path)
+                    readonly property bool searchHit: board.query.length > 0 && board.matchesQuery(path)
+                    readonly property bool searchMiss: board.query.length > 0 && !board.matchesQuery(path)
                     readonly property real vanish: board.pinVanish(index)
                     readonly property real tiltNow: pinPhoto.rotation
                     readonly property var photo: pinPhoto
@@ -2122,7 +2348,7 @@ PanelWindow {
 
                     WallpaperBoardPhoto {
                         id: pinPhoto
-                        source: WallpaperService.thumbFor(pinSlot.path)
+                        source: board.thumbOf(pinSlot.path)
                         tilt: pinSlot.dragged ? board.carryTilt : board.pinnedTilt(pinSlot.path)
                         lean: pinSlot.dragged ? 0 : board.leanFor(pinSlot.x + pinSlot.width / 2, pinSlot.y + pinSlot.height / 2)
                         swayAmount: Tokens.wallpaperBoardAmbientMotion && !hovered && !focused && !flipped && !pinSlot.dragged ? Tokens.wallpaperBoardSwayAmount : 0
@@ -2157,7 +2383,7 @@ PanelWindow {
                     z: 2
                     iconName: modelData < 0 ? "chevron-left" : "chevron-right"
                     iconSize: Tokens.iconMedium
-                    iconColor: board.textColor
+                    iconColor: board.backdropTextColor
                     opacity: more ? 0.7 : 0
                     Behavior on opacity { NumberAnimation { duration: Tokens.durFast } }
                     MouseArea {
@@ -2241,7 +2467,7 @@ PanelWindow {
                     readonly property var photo: fanPhoto
                     // An online print waits hidden in the folder until its thumbnail has downloaded,
                     // then deals out on its own clock like the rest; otherwise it would land blank.
-                    readonly property bool revealed: !WallhavenService.isPending(path) || fanPhoto.imageReady
+                    readonly property bool revealed: !OnlineWallpaperService.isPending(path) || fanPhoto.imageReady
                     property real ownDeal: revealed ? 1 : 0
                     Behavior on ownDeal { NumberAnimation { duration: Tokens.wallpaperBoardFanDuration; easing.type: Easing.OutCubic } }
                     // Dealt cards leave the stack's photo centre and land with a small overshoot.
@@ -2257,7 +2483,7 @@ PanelWindow {
 
                     WallpaperBoardPhoto {
                         id: fanPhoto
-                        source: WallpaperService.thumbFor(fanSlot.path)
+                        source: board.thumbOf(fanSlot.path)
                         tilt: fanSlot.dragged ? board.carryTilt : board.stackTilt * (1 - fanSlot.deal) + fanSlot.card.tilt * fanSlot.deal
                         lean: fanSlot.dragged ? 0 : board.leanFor(fanSlot.x + fanSlot.width / 2, fanSlot.y + fanSlot.height / 2)
                         showFocusRing: false
@@ -2335,7 +2561,7 @@ PanelWindow {
                 Image {
                     anchors.fill: parent
                     anchors.margins: Tokens.wallpaperBoardPrintBorder
-                    source: board.dragKey.length > 0 ? WallpaperService.thumbFor(board.dragKey) : ""
+                    source: board.dragKey.length > 0 ? board.thumbOf(board.dragKey) : ""
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
                     opacity: 0.2
@@ -2395,7 +2621,7 @@ PanelWindow {
                 x: board.boardLeft
                 y: board.topMargin - (Tokens.space5 - Tokens.space1)
                 text: "WALLPAPERS"
-                color: Qt.rgba(board.textColor.r, board.textColor.g, board.textColor.b, 0.7)
+                color: Qt.rgba(board.backdropTextColor.r, board.backdropTextColor.g, board.backdropTextColor.b, 0.7)
                 font.family: board.textFamily
                 font.pixelSize: Tokens.textCaption
                 font.letterSpacing: 1.4
@@ -2406,7 +2632,7 @@ PanelWindow {
                 x: board.boardLeft
                 y: board.topMargin
                 text: board.pinned.length + " pinned · " + board.stackList.length + " folders"
-                color: board.faintTextColor
+                color: Qt.rgba(board.backdropTextColor.r, board.backdropTextColor.g, board.backdropTextColor.b, 0.55)
                 font.family: board.textFamily
                 font.pixelSize: Tokens.textSmall
                 z: 8
@@ -2416,7 +2642,7 @@ PanelWindow {
                 id: searchChip
                 x: board.boardLeft
                 y: board.topMargin + Tokens.space5
-                visible: board.query.length > 0 || charModel.count > 0
+                visible: board.searchMode || board.query.length > 0 || charModel.count > 0
                 height: Tokens.controlSmall + Tokens.space0
                 width: chipRow.implicitWidth + Tokens.space4
                 radius: height / 2
@@ -2424,6 +2650,14 @@ PanelWindow {
                 border.width: Tokens.borderThin
                 border.color: Qt.rgba(board.textColor.r, board.textColor.g, board.textColor.b, 0.10)
                 z: 8
+
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: {
+                        if (board.boardState === "board")
+                            board.searchMode = true;
+                    }
+                }
 
                 Row {
                     id: chipRow
@@ -2476,9 +2710,30 @@ PanelWindow {
                     }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
-                        text: board.openStack === "online"
-                            ? " · " + (WallhavenService.loading && board.fanItems.length === 0 ? "Searching…" : "Wallhaven")
-                            : " · " + board.fanItems.length + (board.fanItems.length === 1 ? " match" : " matches")
+                        visible: board.searchMode && board.query.length === 0 && charModel.count === 0
+                        text: "Search"
+                        color: board.faintTextColor
+                        font.family: board.textFamily
+                        font.pixelSize: Tokens.textSmall
+                    }
+                    Rectangle {
+                        id: caret
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: board.searchMode
+                        width: Tokens.borderThin * 2
+                        height: Tokens.textSmall
+                        color: board.textColor
+                        SequentialAnimation on opacity {
+                            running: board.searchMode
+                            loops: Animation.Infinite
+                            NumberAnimation { to: 0; duration: Tokens.durSlow * 3 }
+                            NumberAnimation { to: 1; duration: Tokens.durSlow * 3 }
+                        }
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: board.query.length > 0
+                        text: " · " + board.fanItems.length + (board.fanItems.length === 1 ? " match" : " matches")
                         color: board.textColor
                         font.family: board.textFamily
                         font.pixelSize: Tokens.textSmall
@@ -2520,7 +2775,7 @@ PanelWindow {
                 id: liftThumb
                 anchors.fill: parent
                 anchors.margins: liftLayer.printInset
-                source: board.inspectPath.length > 0 ? WallpaperService.thumbFor(board.inspectPath) : ""
+                source: board.inspectPath.length > 0 ? board.thumbOf(board.inspectPath) : ""
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: true
                 scale: board.inspectEnterScale
@@ -2530,7 +2785,7 @@ PanelWindow {
                 id: liftFull
                 anchors.fill: parent
                 anchors.margins: liftLayer.printInset
-                source: board.inspectPath.length > 0 ? WallpaperService.fileUrl(board.inspectPath) : ""
+                source: board.inspectPath.length > 0 ? board.fullUrl(board.inspectPath) : ""
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: true
                 sourceSize: Qt.size(board.width, board.height)
@@ -2571,14 +2826,14 @@ PanelWindow {
                 visible: false
 
                 Image {
-                    source: parent.path.length > 0 ? WallpaperService.fileUrl(parent.path) : ""
+                    source: parent.path.length > 0 ? board.fullUrl(parent.path) : ""
                     sourceSize: Qt.size(board.width, board.height)
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
                 }
                 Image {
                     // Only real thumbs: thumbFor falls back to the original at full size.
-                    source: parent.path.length > 0 && WallpaperService.hasThumb(parent.path) ? WallpaperService.thumbFor(parent.path) : ""
+                    source: parent.path.length > 0 && WallpaperService.hasThumb(parent.path) ? board.thumbOf(parent.path) : ""
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
                 }
@@ -2608,6 +2863,177 @@ PanelWindow {
             onShutterClosed: board.applyWallpaperNow()
         }
 
+        // Portrait photo about to be applied: crop it to the screen first. Above the viewfinder,
+        // below the key hints and the shutter; the cropper brings its own hint row.
+        Loader {
+            id: cropperLoader
+            anchors.fill: parent
+            z: 12.5
+            active: board.cropping
+            onLoaded: item.start()
+            sourceComponent: Component {
+                Item {
+                    function start() { cropper.start(); }
+                    Rectangle {
+                        anchors.fill: parent
+                        color: "black"
+                    }
+                    WallpaperCropper {
+                        id: cropper
+                        anchors.fill: parent
+                        source: WallpaperService.fileUrl(board.cropSource)
+                        initialRect: board.cropInitial
+                        imageWidth: WallpaperService.imageInfo(board.cropSource).width || 0
+                        imageHeight: WallpaperService.imageInfo(board.cropSource).height || 0
+                        targetAspect: board.height > 0 ? board.width / board.height : 16 / 9
+                        textColor: board.textColor
+                        mutedTextColor: board.mutedTextColor
+                        accentColor: board.accentColor
+                        backgroundColor: "black"
+                        textFamily: board.textFamily
+                        onAccepted: rect => board.cropAccepted(rect)
+                        onCancelled: board.endCrop()
+                    }
+                }
+            }
+        }
+
+        // "Move to Trash?" over the board (or the inspected photo).
+        Item {
+            id: confirmLayer
+            anchors.fill: parent
+            z: 15
+            visible: board.confirmPath.length > 0
+
+            // Ink with the higher WCAG contrast against fill c (relative luminance, sRGB linearised).
+            function readableOn(c) {
+                function lin(v) { return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+                var L = 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+                var contrastWithBlack = (L + 0.05) / 0.05;
+                var contrastWithWhite = 1.05 / (L + 0.05);
+                return contrastWithBlack >= contrastWithWhite ? "#101010" : "#FFFFFF";
+            }
+            readonly property color dangerInk: readableOn(board.warningColor)
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: board.cancelDelete()
+            }
+            Rectangle {
+                anchors.fill: parent
+                color: "#66000000"
+            }
+            Rectangle {
+                id: confirmCard
+                anchors.centerIn: parent
+                width: 360
+                height: confirmColumn.implicitHeight + Tokens.space5 * 2
+                radius: Tokens.radiusCard
+                color: Qt.rgba(board.backgroundColor.r, board.backgroundColor.g, board.backgroundColor.b, 0.92)
+                border.width: Tokens.borderThin
+                border.color: board.borderColor
+                MouseArea { anchors.fill: parent }
+
+                Column {
+                    id: confirmColumn
+                    anchors.centerIn: parent
+                    width: parent.width - Tokens.space5 * 2
+                    spacing: Tokens.space3
+
+                    Text {
+                        text: "Move to Trash?"
+                        color: board.textColor
+                        font.family: board.titleFamily
+                        font.pixelSize: Tokens.textBody + 5
+                        font.bold: true
+                    }
+                    Row {
+                        spacing: Tokens.space3
+                        Rectangle {
+                            id: thumbFrame
+                            width: 96
+                            height: 54
+                            color: "transparent"
+                            border.width: Tokens.borderThin
+                            border.color: board.borderColor
+                            Image {
+                                anchors.fill: parent
+                                anchors.margins: Tokens.borderThin
+                                source: board.confirmPath.length > 0 ? board.thumbOf(board.confirmPath) : ""
+                                fillMode: Image.PreserveAspectCrop
+                                asynchronous: true
+                            }
+                        }
+                        Text {
+                            width: confirmColumn.width - thumbFrame.width - Tokens.space3
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: board.confirmPath.split("/").pop()
+                            color: board.mutedTextColor
+                            font.family: board.textFamily
+                            font.pixelSize: Tokens.textSmall
+                            wrapMode: Text.WrapAnywhere
+                            maximumLineCount: 3
+                            elide: Text.ElideRight
+                        }
+                    }
+                    Row {
+                        spacing: Tokens.space2
+                        Repeater {
+                            model: [{ key: "↵", label: "Delete", danger: true }, { key: "Esc", label: "Cancel", danger: false }]
+                            delegate: Rectangle {
+                                id: confirmButton
+                                required property var modelData
+                                width: buttonRow.implicitWidth + Tokens.space3 * 2
+                                height: Tokens.textBody + Tokens.space3 * 2
+                                radius: height / 2
+                                color: modelData.danger
+                                    ? (buttonArea.containsMouse ? Qt.darker(board.warningColor, 1.12) : board.warningColor)
+                                    : Qt.rgba(board.textColor.r, board.textColor.g, board.textColor.b, buttonArea.containsMouse ? 0.14 : 0.08)
+                                Row {
+                                    id: buttonRow
+                                    anchors.centerIn: parent
+                                    spacing: Tokens.space2
+                                    Rectangle {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: keyText.implicitWidth + Tokens.space2 * 2
+                                        height: keyText.implicitHeight + 2
+                                        radius: 4
+                                        color: "transparent"
+                                        border.width: Tokens.borderThin
+                                        border.color: confirmButton.modelData.danger
+                                            ? Qt.rgba(confirmLayer.dangerInk.r, confirmLayer.dangerInk.g, confirmLayer.dangerInk.b, 0.8)
+                                            : Qt.rgba(board.textColor.r, board.textColor.g, board.textColor.b, 0.35)
+                                        Text {
+                                            id: keyText
+                                            anchors.centerIn: parent
+                                            text: confirmButton.modelData.key
+                                            color: confirmButton.modelData.danger ? confirmLayer.dangerInk : board.mutedTextColor
+                                            font.family: board.textFamily
+                                            font.pixelSize: Tokens.textSmall - 1
+                                        }
+                                    }
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: confirmButton.modelData.label
+                                        color: confirmButton.modelData.danger ? confirmLayer.dangerInk : board.textColor
+                                        font.family: board.textFamily
+                                        font.pixelSize: Tokens.textSmall
+                                    }
+                                }
+                                MouseArea {
+                                    id: buttonArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: confirmButton.modelData.danger ? board.confirmDelete() : board.cancelDelete()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         KeycapHintRow {
             id: hints
             anchors.right: parent.right
@@ -2620,6 +3046,7 @@ PanelWindow {
             fontFamily: board.textFamily
             // Above the lifted photo and the viewfinder, so the keys stay visible in inspect.
             z: 13
+            visible: !board.cropping
             opacity: board.boardFade
         }
     }
@@ -2640,7 +3067,7 @@ PanelWindow {
     // Saving an online photo before it can be pinned or applied, or a failed save.
     Rectangle {
         readonly property string text: board.onlineNotice.length > 0 ? board.onlineNotice
-            : WallhavenService.downloadingPath.length > 0 ? "Saving to library…" : ""
+            : OnlineWallpaperService.downloadingPath.length > 0 ? "Saving to library…" : ""
         visible: text.length > 0 && board.open
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom

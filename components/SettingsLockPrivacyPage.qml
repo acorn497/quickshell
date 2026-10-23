@@ -47,7 +47,8 @@ Item {
 
                         SvgIcon {
                             anchors.verticalCenter: parent.verticalCenter
-                            iconName: "timer"
+                            iconName: "clock"
+                            iconColor: settings.textColor
                             iconSize: Tokens.iconSmall
                             opacity: 0.74
                         }
@@ -158,7 +159,8 @@ Item {
 
                     SvgIcon {
                         anchors.verticalCenter: parent.verticalCenter
-                        iconName: "moon"
+                        iconName: "laptop"
+                        iconColor: settings.textColor
                         iconSize: Tokens.iconSmall
                         opacity: 0.74
                     }
@@ -266,7 +268,8 @@ Item {
 
                         SvgIcon {
                             anchors.verticalCenter: parent.verticalCenter
-                            iconName: "shield-check"
+                            iconName: "radar"
+                            iconColor: settings.textColor
                             iconSize: Tokens.iconSmall
                             opacity: 0.74
                         }
@@ -512,6 +515,7 @@ Item {
                         SvgIcon {
                             anchors.verticalCenter: parent.verticalCenter
                             iconName: "eye-off"
+                            iconColor: settings.textColor
                             iconSize: Tokens.iconSmall
                             opacity: 0.74
                         }

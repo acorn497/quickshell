@@ -234,7 +234,7 @@ def trim_surface_for_white(surface, panel_alpha, region_y):
 
 TEXT_HEX = '#F4FAEE'  # Light UI text; dark and dim schemes never draw dark text or buttons.
 TEXT_Y = ylab(parsehex(TEXT_HEX))
-TEXT_CONTRAST_FLOOR = 4.5
+TEXT_CONTRAST_FLOOR = 3.0  # Light text on the tint fill; 4.5 pinned peach tints on bright wallpapers to rust brown.
 BRIGHT_TEXT_Y = ylab(parsehex(BRIGHT_TEXT_Y_HEX))
 WHITE_Y = ylab(parsehex('#FFFFFF'))
 SUPPORT_LIFT_L = 0.65
@@ -459,7 +459,8 @@ def main():
         primary = adjhex(vivid, 86, 218, 70)
     else:
         primary = adjhex(chromatic, 82, 208, 34)
-    neutral = adjhex(neutral, 84, 190, 0 if mode == 'monochrome' else 8)
+    # 219 keeps light wallpaper colours (peach L~0.83) intact; 190 darkened them and inflated chroma into burnt orange.
+    neutral = adjhex(neutral, 84, 219, 0 if mode == 'monochrome' else 8)
     # Light text on the panel: dark, dim, and the bright liquid light glass. Only classic light draws dark text.
     light_text = scheme in ('dark', 'dim') or (scheme == 'light' and style == 'liquid')
     if style == 'classic':

@@ -18,7 +18,7 @@ Item {
 
         SettingsSliderRow {
             settings: inputPage.settings
-            title: "Cursor Size"
+            title: "Cursor Size"; iconName: "mouse-pointer-2"
             subtitle: "Bibata Modern Classic · 16–48 px"
             resetKeys: ["cursorSize"]
             value: settings.cursorSize
@@ -39,7 +39,7 @@ Item {
 
         SettingsRow {
             settings: inputPage.settings
-            iconName: "monitor"
+            iconName: "mouse-pointer-ban"
             title: "No Cursor Warps"
             subtitle: "Set cursor:no_warps at runtime"
             resetKeys: ["hyprlandCursorNoWarps"]

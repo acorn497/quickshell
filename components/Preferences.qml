@@ -32,8 +32,12 @@ Singleton {
         wallpaperTransitionFps: 60,
         wallpaperPickerStyle: "board",
         wallpaperBoardPositions: {},
+        wallpaperCrops: {},
         wallpaperOrganizerInbox: ["", "hyprland_wallpapers", "New Folder"],
         wallpaperOrganizerLastJournal: "",
+        wallpaperOnlineDisabled: [],
+        wallpaperOnlineKeys: ({ unsplash: "", pexels: "", apod: "" }),
+        wallpaperOnlineFit: "landscape",
         blurEnabled: true,
         blurStrength: 50,
         panelOpacity: 50,
@@ -99,8 +103,12 @@ Singleton {
     property int wallpaperTransitionFps: defaults.wallpaperTransitionFps
     property string wallpaperPickerStyle: defaults.wallpaperPickerStyle
     property var wallpaperBoardPositions: defaults.wallpaperBoardPositions
+    property var wallpaperCrops: defaults.wallpaperCrops
     property var wallpaperOrganizerInbox: defaults.wallpaperOrganizerInbox
     property string wallpaperOrganizerLastJournal: defaults.wallpaperOrganizerLastJournal
+    property var wallpaperOnlineDisabled: defaults.wallpaperOnlineDisabled
+    property var wallpaperOnlineKeys: defaults.wallpaperOnlineKeys
+    property string wallpaperOnlineFit: defaults.wallpaperOnlineFit
     property bool blurEnabled: defaults.blurEnabled
     property int blurStrength: defaults.blurStrength
     property int panelOpacity: defaults.panelOpacity
@@ -165,8 +173,12 @@ Singleton {
         wallpaperTransitionFps: ({ normalize: prefs.normalizeWallpaperFps }),
         wallpaperPickerStyle: ({ normalize: raw => raw === "board" || raw === "classic" ? raw : undefined }),
         wallpaperBoardPositions: ({ normalize: prefs.normalizeWallpaperBoardPositions }),
+        wallpaperCrops: ({ normalize: prefs.normalizeWallpaperCrops }),
         wallpaperOrganizerInbox: ({ normalize: prefs.normalizeOrganizerInbox }),
         wallpaperOrganizerLastJournal: ({ normalize: raw => typeof raw === "string" ? raw : undefined }),
+        wallpaperOnlineDisabled: ({ normalize: prefs.normalizeOnlineDisabled }),
+        wallpaperOnlineKeys: ({ normalize: prefs.normalizeOnlineKeys }),
+        wallpaperOnlineFit: ({ normalize: raw => raw === "screen" || raw === "landscape" || raw === "any" ? raw : undefined }),
         blurEnabled: ({ normalize: raw => typeof raw === "boolean" ? raw : undefined }),
         blurStrength: ({ normalize: prefs.normalizeBlurStrength }),
         panelOpacity: ({ normalize: prefs.normalizeBlurStrength }),
@@ -260,6 +272,19 @@ Singleton {
         return typeof raw === "string" && PlayerTargetService.targets.some(target => target.label === raw) ? raw : undefined;
     }
 
+    function normalizeOnlineDisabled(raw) {
+        return Array.isArray(raw) ? raw.filter((id, index) => typeof id === "string" && id.length > 0 && raw.indexOf(id) === index) : undefined;
+    }
+
+    function normalizeOnlineKeys(raw) {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw))
+            return undefined;
+        const keys = {};
+        for (const name of ["unsplash", "pexels", "apod"])
+            keys[name] = typeof raw[name] === "string" ? raw[name].trim() : "";
+        return keys;
+    }
+
     function normalizeFavoriteWallpapers(raw) {
         return Array.isArray(raw) ? raw.filter(path => typeof path === "string" && path.length > 0) : undefined;
     }
@@ -309,6 +334,24 @@ Singleton {
                 positions[path] = [point[0], point[1]];
         }
         return positions;
+    }
+
+    // { "<original path>": { x, y, w, h, iw, ih } }, integers in pixels of the EXIF-rotated image.
+    function normalizeWallpaperCrops(raw) {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw))
+            return undefined;
+        const crops = {};
+        for (const path of Object.keys(raw)) {
+            const r = raw[path];
+            if (path.length === 0 || !r || typeof r !== "object")
+                continue;
+            const keys = ["x", "y", "w", "h", "iw", "ih"];
+            if (!keys.every(k => typeof r[k] === "number" && Number.isFinite(r[k]) && Math.round(r[k]) === r[k]))
+                continue;
+            if (r.w > 0 && r.h > 0 && r.x >= 0 && r.y >= 0 && r.x + r.w <= r.iw && r.y + r.h <= r.ih)
+                crops[path] = { x: r.x, y: r.y, w: r.w, h: r.h, iw: r.iw, ih: r.ih };
+        }
+        return crops;
     }
 
     function normalizePresenceDevice(raw) {

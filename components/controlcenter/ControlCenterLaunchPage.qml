@@ -645,7 +645,7 @@ Item {
         ControlCenterSmallButton {
             host: launchPage.host
             label: "Clipboard"
-            iconName: "layers"
+            iconName: "clipboard"
             selected: launchPage.selectedTab === 2
             onClicked: {
                 launchPage.requestMode(2);

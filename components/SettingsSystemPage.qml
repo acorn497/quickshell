@@ -41,6 +41,7 @@ Item {
                     SvgIcon {
                         anchors.verticalCenter: parent.verticalCenter
                         iconName: PowerProfileService.icon
+                        iconColor: settings.textColor
                         iconSize: Tokens.iconSmall
                         opacity: 0.74
                     }
@@ -162,7 +163,7 @@ Item {
             height: Tokens.settingsRowHeight + Tokens.space3
             enabled: settings.soundsEnabled
             opacity: settings.soundsEnabled ? 1 : 0.5
-            iconName: "bell"
+            iconName: "bell-ring"
             title: "Notification Sounds"
             subtitle: "Chime on new notifications, muted by Do Not Disturb"
             resetKeys: ["soundAlertsEnabled"]
@@ -198,7 +199,7 @@ Item {
             height: Tokens.settingsRowHeight + Tokens.space3
             enabled: settings.soundsEnabled
             opacity: settings.soundsEnabled ? 1 : 0.5
-            iconName: "plug-zap"
+            iconName: "monitor-speaker"
             title: "System Sounds"
             subtitle: "Charger, low battery and Bluetooth devices"
             resetKeys: ["soundSystemEnabled"]
@@ -234,7 +235,7 @@ Item {
             height: Tokens.settingsRowHeight + Tokens.space3
             enabled: settings.soundsEnabled
             opacity: settings.soundsEnabled ? 1 : 0.5
-            iconName: "volume-1"
+            iconName: "mouse-pointer-click"
             title: "Interface Feedback"
             subtitle: "Volume slider, window and wallpaper drags"
             resetKeys: ["soundFeedbackEnabled"]

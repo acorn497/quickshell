@@ -60,7 +60,7 @@ Singleton {
         "message": { "key": "message", "label": "Messages", "icon": "message-circle" },
         "email": { "key": "email", "label": "Mail", "icon": "mail" },
         "transfer": { "key": "transfer", "label": "File transfers", "icon": "download" },
-        "media": { "key": "media", "label": "Media", "icon": "volume-2" },
+        "media": { "key": "media", "label": "Media", "icon": "music" },
         "system": { "key": "system", "label": "System", "icon": "settings" },
         "general": { "key": "general", "label": "General", "icon": "bell" },
         "urgent": { "key": "urgent", "label": "Urgent", "icon": "circle-alert" }

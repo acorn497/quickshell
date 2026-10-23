@@ -9,7 +9,7 @@ Column {
 
     SettingsRow {
         settings: wallpaperPage.settings
-        iconName: "layout-grid"
+        iconName: "images"
         title: "Picker Style"
         resetKeys: ["wallpaperPickerStyle"]
         labelWidth: Tokens.settingsLabelWidth - Tokens.space0
@@ -58,7 +58,8 @@ SectionLabel {
 
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.left: parent.left
-                            iconName: "image"
+                            iconName: "replace"
+                            iconColor: settings.textColor
                             iconSize: Tokens.iconSmall
                             opacity: 0.74
                         }
@@ -131,7 +132,7 @@ SectionLabel {
 
     SettingsRow {
             settings: wallpaperPage.settings
-            iconName: "gauge"
+            iconName: "hourglass"
             title: "Duration"
             resetKeys: ["wallpaperTransitionDuration"]
             labelWidth: Tokens.settingsLabelWidth - Tokens.space0
@@ -149,7 +150,7 @@ SectionLabel {
 
     SettingsRow {
             settings: wallpaperPage.settings
-            iconName: "activity"
+            iconName: "film"
             title: "FPS"
             resetKeys: ["wallpaperTransitionFps"]
             labelWidth: Tokens.settingsLabelWidth - Tokens.space0
@@ -240,5 +241,128 @@ SectionLabel {
             cursorShape: Qt.PointingHandCursor
             onClicked: WallpaperOrganizerService.undo()
         }
+    }
+
+    SectionLabel {
+        text: "Online Sources"
+        textColor: settings.textColor
+        textFamily: settings.textFamily
+    }
+
+    Repeater {
+        model: OnlineWallpaperService.sources
+
+        SettingsRow {
+            id: onlineRow
+
+            required property var modelData
+
+            settings: wallpaperPage.settings
+            title: modelData.label
+            subtitle: wallpaperPage.onlineCaption(modelData)
+            labelWidth: Tokens.settingsLabelWidth - Tokens.space0
+            contentSpacing: Tokens.space3
+
+            Rectangle {
+                id: keyField
+
+                visible: modelData.keyName.length > 0
+                implicitWidth: 170
+                implicitHeight: Tokens.controlMedium
+                radius: Tokens.radiusTile
+                color: wallpaperPage.settings.mutedCardColor
+                border.width: keyInput.activeFocus ? Tokens.borderThin : 0
+                border.color: wallpaperPage.settings.accentColor
+
+                TextInput {
+                    id: keyInput
+
+                    anchors.fill: parent
+                    anchors.leftMargin: Tokens.padRow
+                    anchors.rightMargin: Tokens.padRow
+                    text: wallpaperPage.keyFor(modelData)
+                    echoMode: TextInput.Password
+                    inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
+                    color: wallpaperPage.settings.textColor
+                    selectionColor: wallpaperPage.settings.activeFillColor
+                    selectedTextColor: wallpaperPage.settings.textColor
+                    font.family: wallpaperPage.settings.textFamily
+                    font.pixelSize: Tokens.textSmall
+                    verticalAlignment: TextInput.AlignVCenter
+                    selectByMouse: true
+                    clip: true
+                    onEditingFinished: wallpaperPage.saveKey(modelData.keyName, text.trim())
+                }
+
+                Text {
+                    anchors.fill: keyInput
+                    visible: keyInput.text.length === 0 && !keyInput.activeFocus
+                    text: modelData.keyName === "apod" ? "DEMO_KEY" : "API key"
+                    color: wallpaperPage.settings.mutedTextColor
+                    font.family: wallpaperPage.settings.textFamily
+                    font.pixelSize: Tokens.textSmall
+                    verticalAlignment: Text.AlignVCenter
+                    elide: Text.ElideRight
+                }
+            }
+
+            Text {
+                id: keyLink
+
+                visible: modelData.keyName.length > 0
+                text: "Get key  ↗"
+                color: keyLinkMouse.containsMouse ? wallpaperPage.settings.textColor : wallpaperPage.settings.mutedTextColor
+                font.family: wallpaperPage.settings.textFamily
+                font.weight: Tokens.weightBody
+                font.pixelSize: Tokens.textSmall
+
+                MouseArea {
+                    id: keyLinkMouse
+
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: Qt.openUrlExternally(modelData.keyUrl)
+                }
+            }
+
+            ToggleSwitch {
+                checked: wallpaperPage.sourceEnabled(modelData.id)
+                onColor: wallpaperPage.settings.activeFillColor
+                offColor: wallpaperPage.settings.offFillColor
+                knobColor: wallpaperPage.settings.textColor
+                onToggled: function(on) {
+                    wallpaperPage.setSourceEnabled(modelData.id, on);
+                }
+            }
+        }
+    }
+
+    function sourceEnabled(id) {
+        return (Preferences.wallpaperOnlineDisabled || []).indexOf(id) < 0;
+    }
+
+    function setSourceEnabled(id, enabled) {
+        const disabled = (Preferences.wallpaperOnlineDisabled || []).filter(entry => entry !== id);
+        if (!enabled)
+            disabled.push(id);
+        Preferences.set("wallpaperOnlineDisabled", disabled);
+    }
+
+    function keyFor(source) {
+        if (!source.keyName)
+            return "";
+        const keys = Preferences.wallpaperOnlineKeys || {};
+        return keys[source.keyName] || "";
+    }
+
+    function saveKey(name, value) {
+        Preferences.set("wallpaperOnlineKeys", Object.assign({}, Preferences.wallpaperOnlineKeys || {}, { [name]: value }));
+    }
+
+    function onlineCaption(source) {
+        if (source.keyRequired && keyFor(source).length === 0)
+            return "Needs key";
+        return source.search ? "Search" : "Daily / feed";
     }
 }
