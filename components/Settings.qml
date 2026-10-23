@@ -144,6 +144,15 @@ PopupWindow {
     signal englishInputFocusChanged(bool focused)
 
     property bool open: false
+    // One popup, two faces: "settings" (730x640) and "browser" (the online wallpaper browser,
+    // opened on its own key like the control center, never from a Settings control). The surface
+    // is always browser-sized; only the panel inside animates, via `morph` (0 = settings, 1 = browser).
+    property string mode: "settings"
+    property real morph: 0
+    property bool browserLoaded: false
+    readonly property bool settingsActive: open && mode === "settings"
+    readonly property real settingsOpacity: Math.max(0, Math.min(1, (0.6 - morph) / 0.4))
+    readonly property real browserOpacity: Math.max(0, Math.min(1, (morph - 0.5) / 0.4))
     property real contentOpacity: open ? 1 : 0
     property var anchorWindow
     readonly property var settingsRootContext: settings
@@ -217,6 +226,67 @@ PopupWindow {
         return null;
     }
 
+    function setMode(next, animate) {
+        if (animate && mode === next)
+            return;
+        mode = next;
+        if (next === "browser")
+            browserLoaded = true;
+        morphGrow.stop();
+        morphShrink.stop();
+        if (!animate) {
+            morph = next === "browser" ? 1 : 0;
+            return;
+        }
+        if (next === "browser")
+            morphGrow.restart();
+        else
+            morphShrink.restart();
+        Qt.callLater(focusActiveMode);
+    }
+
+    function focusActiveMode() {
+        if (!open)
+            return;
+        if (mode === "browser" && browserLoader.item)
+            browserLoader.item.focusEntry();
+        else
+            panel.forceActiveFocus();
+    }
+
+    function openBrowser() {
+        if (!open) {
+            setMode("browser", false);
+            open = true;
+            return;
+        }
+        setMode("browser", true);
+    }
+
+    function toggleBrowser() {
+        if (open && mode === "browser") {
+            closeSettings();
+            return;
+        }
+        openBrowser();
+    }
+
+    // Opens the Settings face on a tab and, when `section` names a heading on that page, scrolls to it.
+    function openSettingsPage(tab, section) {
+        if (searchOverlay.searchActive)
+            searchOverlay.leaveSearch();
+        if (!open) {
+            setMode("settings", false);
+            open = true;
+        } else {
+            setMode("settings", true);
+        }
+        selectedSettingsTab = tab;
+        pendingSearchResult = section ? { "tab": tab, "title": section, "noHighlight": true } : null;
+        Qt.callLater(jumpToSearchResult);
+        jumpTimer.restart();
+    }
+
     function jumpToSearchResult() {
         const entry = pendingSearchResult;
         if (!entry || !settingsPageLoader.item || selectedSettingsTab !== entry.tab)
@@ -233,11 +303,18 @@ PopupWindow {
                 break;
             }
         }
+        // A bare section heading sits directly in the page column, whose "row" would be the whole page.
+        if (entry.noHighlight)
+            row = match;
         const position = row.mapToItem(settingsPageLoader, 0, 0);
         const scrollRange = Math.max(0, settingsPageLoader.height - settingsContentScroll.height);
         if (scrollRange > 0)
             settingsContentScroll.ScrollBar.vertical.position = Math.max(0, Math.min(1, position.y / scrollRange * (1 - settingsContentScroll.ScrollBar.vertical.size)));
-        const panelPosition = row.mapToItem(panel, 0, 0);
+        if (entry.noHighlight) {
+            pendingSearchResult = null;
+            return;
+        }
+        const panelPosition = row.mapToItem(settingsLayer, 0, 0);
         searchHighlight.x = panelPosition.x;
         searchHighlight.y = panelPosition.y;
         searchHighlight.width = row.width;
@@ -277,11 +354,11 @@ PopupWindow {
 
     readonly property var dynamicAccentBaseOptions: ["#1F2A24", "#202A36", "#302638", "#382A24"]
 
-    // Half the room the entrance overshoot needs, in px. The panel is inset by
-    // this so that at the peak it grows out to exactly the window edge instead
-    // of being clipped by the Wayland surface, which would square off the
-    // rounded corners for those frames.
-    readonly property int overshootRoom: Math.ceil(Math.max(730, 640) * Tokens.modalOvershootRoom / 2)
+    // Room the entrance overshoot (and the Settings -> browser morph overshoot) needs on each side,
+    // in px. The surface is allocated at the browser size plus this on every side and the panel
+    // sits centred inside it, so at the peak it grows into the margin instead of being clipped by
+    // the Wayland surface, which would square off the rounded corners for those frames.
+    readonly property int overshootRoom: Math.ceil(Tokens.wallpaperBrowserWidth * Tokens.modalOvershootRoom / 2) + Tokens.space1
 
     readonly property int headerHeight: Tokens.settingsHeaderHeight
     readonly property int contentTopMargin: Tokens.settingsContentTop
@@ -688,15 +765,21 @@ PopupWindow {
 
     onOpenChanged: {
         if (open)
-            Qt.callLater(() => panel.forceActiveFocus());
+            Qt.callLater(focusActiveMode);
     }
 
+    // From the browser face this morphs back to Settings instead of closing.
     function toggle() {
         if (open) {
+            if (mode === "browser") {
+                setMode("settings", true);
+                return;
+            }
             closeSettings();
             return;
         }
 
+        setMode("settings", false);
         open = true;
     }
 
@@ -704,15 +787,25 @@ PopupWindow {
         if (!open)
             return;
 
+        morphGrow.stop();
+        morphShrink.stop();
         open = false;
     }
 
     anchor.window: anchorWindow
     anchor.rect.x: anchorWindow && anchorWindow.screen ? (anchorWindow.screen.width - implicitWidth) / 2 : 0
     anchor.rect.y: anchorWindow && anchorWindow.screen ? (anchorWindow.screen.height - implicitHeight) / 2 : 0
-    implicitWidth: 730
-    implicitHeight: 640
+    implicitWidth: Tokens.wallpaperBrowserWidth + overshootRoom * 2
+    implicitHeight: Tokens.wallpaperBrowserHeight + overshootRoom * 2
     color: "transparent"
+    // The surface is browser-sized in both faces; only the panel takes input.
+    mask: Region {
+        x: panel.x
+        y: panel.y
+        width: panel.width
+        height: panel.height
+        radius: panel.radius
+    }
     // Unmaps immediately on close instead of staying mapped through a QML
     // opacity fade — Hyprland's own fadePopupsOut (window-rules.lua /
     // look-and-feel.lua) now owns the exit animation, since only a real
@@ -723,6 +816,35 @@ PopupWindow {
         active: settings.open
         windows: [settings]
         onCleared: settings.closeSettings()
+    }
+
+    NumberAnimation {
+        id: morphGrow
+
+        target: settings
+        property: "morph"
+        to: 1
+        duration: Tokens.durBarExpand
+        easing.type: Tokens.easeEmphasis
+        easing.overshoot: Tokens.overshootBar
+    }
+
+    NumberAnimation {
+        id: morphShrink
+
+        target: settings
+        property: "morph"
+        to: 0
+        duration: Tokens.durBarCollapse
+        easing.type: Tokens.easeStandard
+    }
+
+    // The page loader needs a layout pass before a section can be scrolled to.
+    Timer {
+        id: jumpTimer
+
+        interval: 80
+        onTriggered: settings.jumpToSearchResult()
     }
 
     Timer {
@@ -744,7 +866,7 @@ PopupWindow {
     Shortcut {
         sequence: "Ctrl+F"
         context: Qt.WindowShortcut
-        enabled: settings.open
+        enabled: settings.settingsActive
         onActivated: searchOverlay.activateSearch()
     }
     function selectTabFromShortcut(index) {
@@ -762,7 +884,7 @@ PopupWindow {
     Shortcut {
         sequence: "Ctrl+Tab"
         context: Qt.WindowShortcut
-        enabled: settings.open
+        enabled: settings.settingsActive
         onActivated: settings.cycleSettingsTab(1)
     }
 
@@ -770,56 +892,56 @@ PopupWindow {
         // Qt reports Shift+Tab as Backtab on most keyboards.
         sequences: ["Ctrl+Shift+Tab", "Ctrl+Backtab"]
         context: Qt.WindowShortcut
-        enabled: settings.open
+        enabled: settings.settingsActive
         onActivated: settings.cycleSettingsTab(-1)
     }
 
     Shortcut {
         sequence: "Ctrl+1"
         context: Qt.WindowShortcut
-        enabled: settings.open
+        enabled: settings.settingsActive
         onActivated: settings.selectTabFromShortcut(0)
     }
 
     Shortcut {
         sequence: "Ctrl+2"
         context: Qt.WindowShortcut
-        enabled: settings.open
+        enabled: settings.settingsActive
         onActivated: settings.selectTabFromShortcut(1)
     }
 
     Shortcut {
         sequence: "Ctrl+3"
         context: Qt.WindowShortcut
-        enabled: settings.open
+        enabled: settings.settingsActive
         onActivated: settings.selectTabFromShortcut(2)
     }
 
     Shortcut {
         sequence: "Ctrl+4"
         context: Qt.WindowShortcut
-        enabled: settings.open
+        enabled: settings.settingsActive
         onActivated: settings.selectTabFromShortcut(3)
     }
 
     Shortcut {
         sequence: "Ctrl+5"
         context: Qt.WindowShortcut
-        enabled: settings.open
+        enabled: settings.settingsActive
         onActivated: settings.selectTabFromShortcut(4)
     }
 
     Shortcut {
         sequence: "Ctrl+6"
         context: Qt.WindowShortcut
-        enabled: settings.open
+        enabled: settings.settingsActive
         onActivated: settings.selectTabFromShortcut(5)
     }
 
     Shortcut {
         sequence: "Ctrl+7"
         context: Qt.WindowShortcut
-        enabled: settings.open
+        enabled: settings.settingsActive
         onActivated: settings.selectTabFromShortcut(6)
     }
 
@@ -880,6 +1002,17 @@ PopupWindow {
         }
     }
 
+    Component {
+        id: browserComponent
+
+        WallpaperBrowser {
+            settings: settingsRootContext
+            active: settings.open && (settings.mode === "browser" || settings.browserOpacity > 0)
+            onCloseRequested: settings.closeSettings()
+            onSettingsRequested: settings.openSettingsPage(1, "Online Sources")
+        }
+    }
+
     Rectangle {
         id: panel
 
@@ -891,10 +1024,12 @@ PopupWindow {
         Keys.onEscapePressed: settings.closeSettings()
         onFocusedItemChanged: {
             if (settings.open && (focusedItem === null || focusedItem === Window.contentItem))
-                Qt.callLater(() => panel.forceActiveFocus());
+                Qt.callLater(settings.focusActiveMode);
         }
-        anchors.fill: parent
-        anchors.margins: settings.overshootRoom
+        anchors.centerIn: parent
+        width: Math.round(Tokens.settingsPanelWidth + (Tokens.wallpaperBrowserWidth - Tokens.settingsPanelWidth) * settings.morph)
+        height: Math.round(Tokens.settingsPanelHeight + (Tokens.wallpaperBrowserHeight - Tokens.settingsPanelHeight) * settings.morph)
+        clip: true
         opacity: settings.contentOpacity
         // Same entrance as PowerLaunchpad/WorkspaceCamera/PowerConfirmation,
         // so the settings popup doesn't read as flatter than every other
@@ -934,230 +1069,256 @@ PopupWindow {
             }
         }
 
-        Rectangle {
-            height: 1
-            radius: 1
-            color: Qt.rgba(settings.textColor.r, settings.textColor.g, settings.textColor.b, 0.333)
-            opacity: 0.36
+        Item {
+            id: settingsLayer
 
-            anchors {
-                left: parent.left
-                right: parent.right
-                top: parent.top
-                topMargin: settings.headerHeight
-            }
-        }
+            width: Tokens.settingsPanelWidth
+            height: Tokens.settingsPanelHeight
+            anchors.centerIn: parent
+            opacity: settings.settingsOpacity
+            visible: opacity > 0
+            enabled: settings.mode === "settings"
 
-        Row {
-            visible: !searchOverlay.searchActive
-            height: settings.headerHeight
-            spacing: Tokens.space1
-            anchors {
-                top: parent.top
-                horizontalCenter: parent.horizontalCenter
-            }
+            Rectangle {
+                height: 1
+                radius: 1
+                color: Qt.rgba(settings.textColor.r, settings.textColor.g, settings.textColor.b, 0.333)
+                opacity: 0.36
 
-            Text {
-                height: parent.height
-                text: "Settings"
-                color: settings.textColor
-                font.family: settings.textFamily
-                font.weight: Tokens.weightTitle
-                font.pixelSize: Tokens.textTitle
-                verticalAlignment: Text.AlignVCenter
+                anchors {
+                    left: parent.left
+                    right: parent.right
+                    top: parent.top
+                    topMargin: settings.headerHeight
+                }
             }
 
-            Text {
-                height: parent.height
-                text: "· " + settings.railTabs[settings.selectedSettingsTab].label
-                color: settings.mutedTextColor
-                font.family: settings.textFamily
-                font.weight: Tokens.weightTitle
-                font.pixelSize: Tokens.textTitle
-                verticalAlignment: Text.AlignVCenter
-            }
-        }
+            Row {
+                visible: !searchOverlay.searchActive
+                height: settings.headerHeight
+                spacing: Tokens.space1
+                anchors {
+                    top: parent.top
+                    horizontalCenter: parent.horizontalCenter
+                }
 
-        IconButton {
-            buttonSize: Tokens.tileSmall
-            iconName: "x"
-            iconSize: Tokens.iconSmall
-            backgroundColor: "transparent"
-            hoverColor: settings.backgroundColorAlt
-            pressedColor: settings.backgroundColorAlt
-            borderColor: "transparent"
-            hoverBorderWidth: 0
-            tooltipText: "Close"
-            tooltipDirection: "left"
-            tooltipBackgroundColor: settings.backgroundColor
-            tooltipBorderColor: settings.borderColor
-            tooltipTextColor: settings.textColor
-            tooltipTextFamily: settings.textFamily
+                Text {
+                    height: parent.height
+                    text: "Settings"
+                    color: settings.textColor
+                    font.family: settings.textFamily
+                    font.weight: Tokens.weightTitle
+                    font.pixelSize: Tokens.textTitle
+                    verticalAlignment: Text.AlignVCenter
+                }
 
-            anchors {
-                right: parent.right
-                top: parent.top
-                rightMargin: Tokens.padPanel
-                topMargin: Math.round((settings.headerHeight - height) / 2)
-            }
-            onClicked: settings.toggle()
-        }
-
-        Row {
-            spacing: 0
-
-            anchors {
-                fill: parent
-                leftMargin: 0
-                rightMargin: settings.contentRightMargin
-                topMargin: settings.contentTopMargin
-                bottomMargin: Tokens.space5
+                Text {
+                    height: parent.height
+                    text: "· " + settings.railTabs[settings.selectedSettingsTab].label
+                    color: settings.mutedTextColor
+                    font.family: settings.textFamily
+                    font.weight: Tokens.weightTitle
+                    font.pixelSize: Tokens.textTitle
+                    verticalAlignment: Text.AlignVCenter
+                }
             }
 
-            Item {
-                id: rail
+            IconButton {
+                buttonSize: Tokens.tileSmall
+                iconName: "x"
+                iconColor: settings.textColor
+                iconSize: Tokens.iconSmall
+                backgroundColor: "transparent"
+                hoverColor: settings.backgroundColorAlt
+                pressedColor: settings.backgroundColorAlt
+                borderColor: "transparent"
+                hoverBorderWidth: 0
+                tooltipText: "Close"
+                tooltipDirection: "left"
+                tooltipBackgroundColor: settings.backgroundColor
+                tooltipBorderColor: settings.borderColor
+                tooltipTextColor: settings.textColor
+                tooltipTextFamily: settings.textFamily
 
-                width: settings.railWidth
-                height: parent.height
+                anchors {
+                    right: parent.right
+                    top: parent.top
+                    rightMargin: Tokens.padPanel
+                    topMargin: Math.round((settings.headerHeight - height) / 2)
+                }
+                onClicked: settings.toggle()
+            }
 
-                Column {
-                    anchors.centerIn: parent
-                    spacing: Tokens.padPanel
+            Row {
+                spacing: 0
 
-                    Repeater {
-                        model: settings.railTabs
+                anchors {
+                    fill: parent
+                    leftMargin: 0
+                    rightMargin: settings.contentRightMargin
+                    topMargin: settings.contentTopMargin
+                    bottomMargin: Tokens.space5
+                }
 
-                        Rectangle {
-                            id: railTab
+                Item {
+                    id: rail
 
-                            required property int index
-                            required property var modelData
+                    width: settings.railWidth
+                    height: parent.height
 
-                            width: Tokens.settingsRailTabWidth
-                            height: Tokens.tileMedium
-                            radius: Tokens.radiusTile
-                            color: index === settings.selectedSettingsTab ? settings.backgroundColorAlt : "transparent"
-                            border.width: 0
+                    Column {
+                        anchors.centerIn: parent
+                        spacing: Tokens.padPanel
 
-                            SvgIcon {
-                                anchors.centerIn: parent
-                                iconName: modelData.icon
-                                iconSize: Tokens.settingsRailIcon
-                                opacity: index === settings.selectedSettingsTab ? 1 : 0.68
-                            }
+                        Repeater {
+                            model: settings.railTabs
 
-                            MouseArea {
-                                id: railTabMouse
+                            Rectangle {
+                                id: railTab
 
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: settings.selectedSettingsTab = index
-                            }
+                                required property int index
+                                required property var modelData
 
-                            MinimalTooltip {
-                                parent: railTab
-                                visible: railTabMouse.containsMouse
-                                text: modelData.label
-                                direction: "right"
-                                backgroundColor: settings.backgroundColor
-                                borderColor: settings.borderColor
-                                textColor: settings.textColor
-                                textFamily: settings.textFamily
+                                width: Tokens.settingsRailTabWidth
+                                height: Tokens.tileMedium
+                                radius: Tokens.radiusTile
+                                color: index === settings.selectedSettingsTab ? settings.backgroundColorAlt : "transparent"
+                                border.width: 0
+
+                                SvgIcon {
+                                    anchors.centerIn: parent
+                                    iconName: modelData.icon
+                                    iconColor: settings.textColor
+                                    iconSize: Tokens.settingsRailIcon
+                                    opacity: index === settings.selectedSettingsTab ? 1 : 0.68
+                                }
+
+                                MouseArea {
+                                    id: railTabMouse
+
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: settings.selectedSettingsTab = index
+                                }
+
+                                MinimalTooltip {
+                                    parent: railTab
+                                    visible: railTabMouse.containsMouse
+                                    text: modelData.label
+                                    direction: "right"
+                                    backgroundColor: settings.backgroundColor
+                                    borderColor: settings.borderColor
+                                    textColor: settings.textColor
+                                    textFamily: settings.textFamily
+                                }
                             }
                         }
                     }
                 }
+
+                Rectangle {
+                    id: contentDivider
+
+                    width: 1
+                    y: settings.headerHeight - settings.contentTopMargin
+                    height: parent.height - y + 24
+                    color: settings.softBorderColor
+                    opacity: 0.58
+                }
+
+                Item {
+                    width: settings.contentGapWidth
+                    height: 1
+                }
+
+                ScrollView {
+                    id: settingsContentScroll
+
+                    width: parent.width - rail.width - contentDivider.width - settings.contentGapWidth
+                    height: parent.height
+                    clip: true
+                    contentWidth: availableWidth
+                    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                    ScrollBar.vertical: ScrollBar {
+                        policy: ScrollBar.AsNeeded
+                        width: 6
+                        padding: 0
+
+                        contentItem: Rectangle {
+                            implicitWidth: 3
+                            radius: 2
+                            color: settings.mutedTextColor
+                            opacity: 0.62
+                        }
+
+                        background: Item {}
+                    }
+
+                    Loader {
+                        id: settingsPageLoader
+
+                        width: settingsContentScroll.availableWidth
+                        height: (item ? item.implicitHeight : 1) + 18
+                        active: true
+                        sourceComponent: [appearancePageComponent, wallpaperPageComponent, workspacePageComponent, inputPageComponent, motionPageComponent, lockPrivacyPageComponent, systemPageComponent][settings.selectedSettingsTab]
+
+                        Binding {
+                            target: settingsPageLoader.item
+                            property: "width"
+                            value: settingsContentScroll.availableWidth
+                            when: settingsPageLoader.item !== null
+                        }
+
+                        onLoaded: Qt.callLater(settings.jumpToSearchResult)
+
+                    }
+                }
+            }
+
+            SettingsSearch {
+                id: searchOverlay
+                anchors.fill: parent
+                z: 10
+                settings: settingsRootContext
+                onResultActivated: function(entry) { searchOverlay.settings.openSearchResult(entry); }
             }
 
             Rectangle {
-                id: contentDivider
-
-                width: 1
-                y: settings.headerHeight - settings.contentTopMargin
-                height: parent.height - y + 24
-                color: settings.softBorderColor
-                opacity: 0.58
+                id: searchHighlight
+                z: 5
+                radius: Tokens.radiusCard
+                color: settings.activeFillColor
+                opacity: 0
             }
 
-            Item {
-                width: settings.contentGapWidth
-                height: 1
+            NumberAnimation {
+                id: searchHighlightFade
+                target: searchHighlight
+                property: "opacity"
+                to: 0
+                duration: Tokens.durSlow * 3
+                easing.type: Tokens.easeStandard
             }
 
-            ScrollView {
-                id: settingsContentScroll
-
-                width: parent.width - rail.width - contentDivider.width - settings.contentGapWidth
-                height: parent.height
-                clip: true
-                contentWidth: availableWidth
-                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-                ScrollBar.vertical: ScrollBar {
-                    policy: ScrollBar.AsNeeded
-                    width: 6
-                    padding: 0
-
-                    contentItem: Rectangle {
-                        implicitWidth: 3
-                        radius: 2
-                        color: settings.mutedTextColor
-                        opacity: 0.62
-                    }
-
-                    background: Item {}
-                }
-
-                Loader {
-                    id: settingsPageLoader
-
-                    width: settingsContentScroll.availableWidth
-                    height: (item ? item.implicitHeight : 1) + 18
-                    active: true
-                    sourceComponent: [appearancePageComponent, wallpaperPageComponent, workspacePageComponent, inputPageComponent, motionPageComponent, lockPrivacyPageComponent, systemPageComponent][settings.selectedSettingsTab]
-
-                    Binding {
-                        target: settingsPageLoader.item
-                        property: "width"
-                        value: settingsContentScroll.availableWidth
-                        when: settingsPageLoader.item !== null
-                    }
-
-                    onLoaded: Qt.callLater(settings.jumpToSearchResult)
-
-                }
+            Timer {
+                id: searchHighlightTimer
+                interval: Tokens.durSlow
+                onTriggered: searchHighlightFade.restart()
             }
         }
 
-        SettingsSearch {
-            id: searchOverlay
-            anchors.fill: parent
-            z: 10
-            settings: settingsRootContext
-            onResultActivated: function(entry) { searchOverlay.settings.openSearchResult(entry); }
-        }
+        Loader {
+            id: browserLoader
 
-        Rectangle {
-            id: searchHighlight
-            z: 5
-            radius: Tokens.radiusCard
-            color: settings.activeFillColor
-            opacity: 0
-        }
-
-        NumberAnimation {
-            id: searchHighlightFade
-            target: searchHighlight
-            property: "opacity"
-            to: 0
-            duration: Tokens.durSlow * 3
-            easing.type: Tokens.easeStandard
-        }
-
-        Timer {
-            id: searchHighlightTimer
-            interval: Tokens.durSlow
-            onTriggered: searchHighlightFade.restart()
+            width: Tokens.wallpaperBrowserWidth
+            height: Tokens.wallpaperBrowserHeight
+            anchors.centerIn: parent
+            active: settings.browserLoaded
+            opacity: settings.browserOpacity
+            visible: opacity > 0
+            enabled: settings.mode === "browser"
+            sourceComponent: browserComponent
         }
     }
 

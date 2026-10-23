@@ -19,7 +19,7 @@ Item {
 
         SettingsRow {
             settings: appearancePage.settings
-            iconName: "moon"
+            iconName: "swatch-book"
             title: "UI Style"
             subtitle: settings.uiStyle === "classic" ? "Opaque panels" : "Translucent with blur"
             resetKeys: ["uiStyle"]
@@ -37,7 +37,7 @@ Item {
 
         SettingsRow {
             settings: appearancePage.settings
-            iconName: "sun-dim"
+            iconName: "sun-moon"
             title: "Mode"
             resetKeys: ["colorScheme"]
             contentSpacing: Tokens.space3
@@ -63,8 +63,6 @@ Item {
             id: accentOptionsGrid
 
             width: parent.width
-            // Two rows of pills; keep in sync with PillButton.implicitHeight.
-            height: accentOptionsRepeater.itemAt(0) ? accentOptionsRepeater.itemAt(0).implicitHeight * 2 + rowSpacing : 0
             columns: 4
             columnSpacing: Tokens.space2
             rowSpacing: Tokens.space2
@@ -94,7 +92,7 @@ Item {
 
         SettingsRow {
             settings: appearancePage.settings
-            iconName: "sparkles"
+            iconName: "wand-sparkles"
             title: "Dynamic Accent"
             subtitle: settings.dynamicAccentEnabled ? settings.dynamicAccentStatus : "Manual"
             resetKeys: ["dynamicAccentEnabled", "dynamicAccentMode"]
@@ -155,6 +153,7 @@ Item {
             IconButton {
                 buttonSize: Tokens.tileSmall
                 iconName: "refresh-cw"
+                iconColor: settings.textColor
                 iconSize: Tokens.iconSmall
                 backgroundColor: settings.mutedCardColor
                 hoverColor: settings.backgroundColorAlt
@@ -201,6 +200,7 @@ Item {
                     SvgIcon {
                         anchors.verticalCenter: parent.verticalCenter
                         iconName: "palette"
+                        iconColor: settings.textColor
                         iconSize: Tokens.iconSmall
                         opacity: 0.74
                     }
@@ -395,7 +395,7 @@ Item {
 
         SettingsRow {
             settings: appearancePage.settings
-            iconName: "wind"
+            iconName: "droplets"
             title: "Background Blur"
             subtitle: settings.blurEnabled ? blurStrengthSlider.pendingValue + "% · " + settings.blurPassLabel(settings.blurPasses) : "Off"
             resetKeys: ["blurEnabled", "blurStrength", "blurPasses"]
@@ -414,7 +414,7 @@ Item {
         SettingsSliderRow {
             id: blurStrengthSlider
             settings: appearancePage.settings
-            iconName: "gauge"
+            iconName: "sliders-horizontal"
             title: "Strength"
             value: settings.blurStrength
             from: 0
@@ -448,7 +448,7 @@ Item {
         SettingsSliderRow {
             settings: appearancePage.settings
             title: "Opacity"
-            iconName: "eye-off"
+            iconName: "blend"
             resetKeys: ["panelOpacity"]
             value: settings.panelOpacity
             from: 0

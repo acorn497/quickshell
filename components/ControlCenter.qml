@@ -370,7 +370,7 @@ Item {
                 spacing: Tokens.space1
 
                 TabButton {
-                    iconName: "layout-grid"
+                    iconName: "layout-dashboard"
                     tooltipText: "Overview"
                     selected: controlCenter.activeTab === "overview"
                     onClicked: controlCenter.tabRequested("overview", "")
@@ -802,7 +802,7 @@ Item {
                     QuickAction {
                         x: quickActions.tile1X
                         width: quickActions.tile1W
-                        iconName: "moon"
+                        iconName: "sunset"
                         tooltipText: NightLightService.enabled ? "Night Light · on" : "Night Light"
                         active: NightLightService.enabled
                         // Literally the shader's own multiply applied to the

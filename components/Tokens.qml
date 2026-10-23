@@ -27,6 +27,20 @@ Singleton {
     readonly property int settingsSliderThumbSize: 12
     readonly property int settingsSliderHitMargin: 7
     readonly property int settingsPillPadding: 32
+    // Settings and the online wallpaper browser share one popup window: the surface is allocated at
+    // the browser size and the panel inside animates between the two sizes.
+    readonly property int settingsPanelWidth: 730
+    readonly property int settingsPanelHeight: 640
+    readonly property int wallpaperBrowserWidth: 1440
+    readonly property int wallpaperBrowserHeight: 820
+    readonly property int wallpaperBrowserHeaderHeight: 60
+    readonly property int wallpaperBrowserRailWidth: 188
+    readonly property int wallpaperBrowserGridGap: 10
+    readonly property int wallpaperBrowserColumns: 5
+    readonly property int wallpaperBrowserHintHeight: 44
+    readonly property int wallpaperBrowserHeroHeight: 300
+    readonly property int wallpaperBrowserSearchWidth: 480
+    readonly property int wallpaperBrowserTitleWidth: 200
     // Icon-to-title gap shared by every settings row, whatever contentSpacing its controls use.
     readonly property int settingsIconGap: space2
 

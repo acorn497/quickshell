@@ -140,7 +140,8 @@ Item {
 
                         SvgIcon {
                             anchors.verticalCenter: parent.verticalCenter
-                            iconName: "activity"
+                            iconName: "mouse"
+                            iconColor: settings.textColor
                             iconSize: Tokens.iconSmall
                             opacity: 0.74
                         }

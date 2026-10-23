@@ -36,7 +36,7 @@ Item {
 
         SettingsRow {
             settings: motionPage.settings
-            iconName: "gauge"
+            iconName: "unfold-vertical"
             title: "Expand / Collapse Speed"
             subtitle: settings.barResizeDuration > 0 ? "Custom " + settings.barResizeDuration + " ms" : "Auto — follows Animation Speed"
             resetKeys: ["barResizeDuration"]
@@ -54,7 +54,7 @@ Item {
 
         SettingsSliderRow {
             settings: motionPage.settings
-            title: "Duration"
+            title: "Duration"; iconName: "hourglass"
             value: settings.barResizeDuration
             from: 80
             to: 400
@@ -87,7 +87,7 @@ Item {
 
         SettingsSliderRow {
             settings: motionPage.settings
-            title: "Duration"
+            title: "Duration"; iconName: "hourglass"
             value: settings.modalEnterDuration
             from: 100
             to: 400

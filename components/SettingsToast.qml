@@ -243,6 +243,7 @@ PopupWindow {
 
                 anchors.centerIn: parent
                 iconName: toast.iconName
+                iconColor: toast.textColor
                 iconSize: Tokens.iconSmall
                 visible: toast.mode !== "brightness"
             }
@@ -256,6 +257,7 @@ PopupWindow {
 
                 anchors.centerIn: parent
                 iconName: "sun"
+                iconColor: toast.textColor
                 iconSize: Tokens.iconSmall
                 visible: toast.mode === "brightness"
                 // A full turn across the whole range, so the brightness keys'

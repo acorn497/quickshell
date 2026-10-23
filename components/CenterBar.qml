@@ -748,7 +748,7 @@ Rectangle {
 
         AnimatedStatusIcon {
             active: PrivacyService.screenActive
-            iconName: "monitor"
+            iconName: "screen-share"
             iconColor: centerBar.warningColor
             tooltipText: PrivacyService.summary("Screen is being shared", PrivacyService.screenApps)
             tooltipBackgroundColor: centerBar.backgroundColor
